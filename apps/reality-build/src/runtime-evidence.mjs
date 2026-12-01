@@ -211,7 +211,7 @@ export function buildRuntimeEvidence({project,request,identity,presentationCandi
     ...(presentation.sequence_camera_playback ? {
       presentation_sequence_camera_playback_root: presentation.sequence_camera_playback.playback_root,
       presentation_sequence_camera_playback_cut_count: presentation.sequence_camera_playback.cuts.length,
-      presentation_sequence_camera_playback_initial_cut_root: presentation.sequence_camera_cut.studio_frame_root,
+      presentation_sequence_camera_playback_initial_cut_root: presentation.sequence_camera_cut?.studio_frame_root??null,
     } : {}),
     presentation_camera_id:spatialFramePlan.camera?.id??null,
     presentation_event_delivery_plan_root:eventPlan?.deliveryPlanRoot??null,

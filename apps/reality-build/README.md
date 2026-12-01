@@ -187,7 +187,7 @@ Reality Studio evaluateSequence()
 
 ### 固定 tick 镜头切换
 
-Studio camera clip 通过 `payload.camera_id` 绑定场景中已有的镜头。Build 用 Studio evaluator 生成切换表，目标运行时根据 RSR tick 选择镜头。片段间隙和序列结束后使用场景的默认镜头。重叠镜头在同一 tick 生效时构建报错，`stepHz` 须与目标 RSR 时钟一致。
+Studio camera clip 通过 `payload.camera_id` 绑定场景中已有的镜头。Build 根据候选包内的 Studio 序列重新计算切换表并校验每个切换点，目标运行时收到的切换表只包含镜头绑定和对应的 Studio 帧哈希。片段间隙和序列结束后使用场景的默认镜头。重叠镜头在同一 tick 生效时构建报错，`stepHz` 须与目标 RSR 时钟一致。
 
 ```js
 const playback = createSpatialSequenceCameraPlayback({scene, sequence, stepHz: 60});

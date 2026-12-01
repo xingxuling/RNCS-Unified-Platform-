@@ -51,6 +51,11 @@ export function evaluateSequence(sequence,time,{previousTime=-Infinity}={}){
   return evaluateNormalizedSequence(normalizeSequence(sequence), time, previousTime);
 }
 
+export function* sampleSequenceFrames(sequence, times) {
+  const authored = normalizeSequence(sequence);
+  for (const time of times) yield evaluateNormalizedSequence(authored, time, time);
+}
+
 export function verifySequenceFrame(frame, {sequence, sequenceRoot = sequence?.sequence_root} = {}) {
   try {
     if (frame?.format !== 'reality-studio.sequence-frame.v1.6' || typeof frame.sequence_id !== 'string' || !frame.sequence_id
