@@ -36,6 +36,7 @@ Formal definitions live with their executable packages:
 npm run verify:world-body
 npm run verify:version-contract
 npm run verify:world-body-webgpu
+npm run verify:world-body-network
 ```
 
 Current candidate verdict: **F4.5 Partial Production Parity**.

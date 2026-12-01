@@ -30,11 +30,21 @@ The selected RSR step relation allows at most `1 mm` axis error; the observed fi
 
 The command requires Python Playwright and Chromium. Set `RNCS_CHROMIUM_EXECUTABLE` to select a specific browser. The rendered target is an offscreen WebGPU texture. Canvas presentation, target GPU coverage, and CPU/WebGPU pixel equivalence still require separate runs.
 
+## Network loopback differential
+
+`npm run verify:world-body-network` sends the generated temporal envelopes and
+real RSR authority packets through the RNCS loopback transport. A separate RSR
+world provides the authoritative reference at every tick. The fixture verifies
+an applied delta, packet loss, duplication, disconnect and reconnect, and a
+snapshot delivered after a newer snapshot. The recovered client must match the
+reference state and VSR frame roots. The command writes
+`artifacts/world-body-network.json`.
+
 ## Explicit exclusions
 
-- Browser or target GPU adapter execution and pixel equivalence.
+- Canvas presentation, target GPU adapters, and cross-backend pixel equivalence.
 - PhysX, Jolt, Chaos, Unity, Unreal, or other external physics-engine equivalence.
-- Packet loss, latency, reordering, distributed recovery, and real transport behavior.
+- Distributed recovery and physical network transport behavior.
 - Production asset stores, streaming providers, databases, filesystems, and device drivers.
 - Target-hardware performance or budget compliance.
 - Universal equivalence outside the declared fixture and observables.

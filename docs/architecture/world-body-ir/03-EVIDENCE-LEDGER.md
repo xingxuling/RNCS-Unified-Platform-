@@ -15,13 +15,16 @@ Committed deterministic evidence lives in `docs/verification/world-body-v0.1/`:
 | `formal-proof-bundles.json` | 43 PASS, 0 FAIL, 3 UNVERIFIED | all executable RSR/VSR/WB reference theorems pass; three external claims stay open |
 | `rcl-kernel-evidence.json` | PASS | aggregate kernel plus eight requested RCL drafts record source/RBC hashes, disassembly, and reference/native-VM state-root parity |
 | `production-differential.json` | 12 PASS, 0 FAIL | selected real RSR/VSR production path refines declared observables |
-| `external-boundaries.json` | UNVERIFIED | real GPU/pixels, external physics, lossy network, providers, and target hardware remain open |
+| `external-boundaries.json` | UNVERIFIED | target GPU/pixels, external physics, distributed network, providers, and target hardware remain open |
 | `world-body-evidence-ledger.json` | sealed | claim-to-evidence index and maturity decision |
 | `validation-summary.json` | PASS_WITH_EXTERNAL_BOUNDARIES | compact machine-readable result |
 
 Every evidence file is content-bound from `world-body-evidence-ledger.json`; `validation-summary.json` then binds the ledger root, so its `evidenceRoot` is the top-level deterministic receipt for this candidate evidence set.
 
 `docs/verification/world-body-v0.1/VALIDATION.md` records the broader package and release checks from the candidate run. It is a run record, not part of the deterministic sealed theorem ledger.
+
+The offscreen Chromium and RNCS loopback receipts are written to
+`artifacts/world-body-webgpu.json` and `artifacts/world-body-network.json`.
 
 Maturity is computed, not handwritten:
 
