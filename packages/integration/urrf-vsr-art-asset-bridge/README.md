@@ -40,3 +40,9 @@ write RNCS authoritative state. The fixed neural-field, Gaussian, SDF, voxel,
 curve, and point-cloud profiles are bounded CPU candidates; this package does
 not prove arbitrary model training, GPU-native rendering, target-device
 performance, or AAA art direction.
+
+From the RNCS workspace root, run `npm run verify:vfx-webgpu-offscreen` with
+Python Playwright and a WebGPU-capable Chromium. The command compares the
+browser receipts against the Node frame plans and verifies read-back pixels
+for all four RAGF VFX representations. It writes the receipts and PNGs to
+`artifacts/vfx-webgpu/`.
