@@ -66,11 +66,23 @@ function applyCommand(body, command) {
       ...body,
       linearVelocityMmPerSecond: Object.fromEntries(['x', 'y', 'z'].map(axis => [
         axis,
-        velocity[axis] + Math.round(command.impulseGramMmPerSecond[axis] / body.massGrams),
+        velocity[axis] + (body.massQ === undefined
+          ? Math.round(command.impulseGramMmPerSecond[axis] / body.massGrams)
+          : roundFixedPointImpulse(command.impulseGramMmPerSecond[axis], body.massQ)),
       ])),
     };
   }
   throw Object.assign(new Error(`RSR_FORMAL_COMMAND_UNSUPPORTED:${command.kind}`), { code: 'RSR_FORMAL_COMMAND_UNSUPPORTED' });
+}
+
+function roundFixedPointImpulse(impulseGramMmPerSecond, massQ) {
+  const numerator = BigInt(impulseGramMmPerSecond) * 1000n;
+  const denominator = BigInt(massQ);
+  const whole = numerator / denominator;
+  const twiceRemainder = 2n * (numerator % denominator);
+  if (twiceRemainder >= denominator) return Number(whole + 1n);
+  if (twiceRemainder < -denominator) return Number(whole - 1n);
+  return Number(whole);
 }
 
 export function rsrReferenceStep(state, commands = []) {

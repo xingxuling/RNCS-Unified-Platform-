@@ -40,6 +40,8 @@ Changing a `visualOnlyOffset` may change visual/body-map/frame roots, but it mus
 
 The optional `physicalBodyState.joints` collection uses the RSR distance, ball, and hinge specifications. Both ends reference physical body IDs, and the collection contributes to the physical and World Body roots. The generated RSR configuration carries those specifications into the production solver. The executable RSR reference step reports joint solving outside its supported scope.
 
+Physical bodies can include native RSR `massQ` alongside the whole-gram field. Codegen uses the fixed-point value when supplied, and the reference impulse calculation preserves that precision.
+
 This runtime is a routing and evidence boundary, not an audio decoder, haptic driver, renderer, network transport, or authority commit path. Providers must be admitted by the caller, and browser/Build targets remain candidate-only until their concrete consumer providers and real-device evidence exist.
 
 ## Run

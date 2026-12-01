@@ -44,6 +44,18 @@ test('the RSR reference excludes worlds that require a physical joint solver', (
   assert.throws(() => worldBodyToRsrReferenceState(ir), {code: 'RSR_FORMAL_JOINT_SOLVER_UNSUPPORTED'});
 });
 
+test('reference impulse uses exact RSR mass and rounds signed half steps consistently', () => {
+  const input = structuredClone(minimalWorldBodyInput);
+  const hero = input.physicalBodyState.bodies.find(body => body.id === 'body:hero');
+  hero.massGrams = 2;
+  hero.massQ = 1600;
+  const state = worldBodyToRsrReferenceState(createWorldBodyIR(input));
+  const after = rsrReferenceStep(state, [{id: 'command:test-impulse', kind: 'apply-impulse', bodyId: hero.id,
+    tick: state.tick + 1, sequence: 0, impulseGramMmPerSecond: {x: 4, y: -4, z: 0}}]);
+  const velocity = after.bodies.find(body => body.id === hero.id).linearVelocityMmPerSecond;
+  assert.deepEqual(velocity, {x: 1003, y: -2, z: 0});
+});
+
 test('fixed-step replay is deterministic and static body is unchanged', () => {
   const state = worldBodyToRsrReferenceState(minimalWorldBodyIR);
   const first = rsrReferenceStep(state, []);

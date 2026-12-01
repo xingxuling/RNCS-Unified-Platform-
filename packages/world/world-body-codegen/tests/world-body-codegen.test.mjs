@@ -96,6 +96,21 @@ test('generated RSR world executes a declared joint and retains the other varian
   assert.notDeepEqual(unbound.bodies.find(body => body.id === bodyA).position, snapshot.bodies.find(body => body.id === bodyA).position);
 });
 
+test('generated RSR carries exact dynamic mass values below and between whole grams', () => {
+  for (const [massQ, grams] of [[1, 1], [1_234_567, 1235]]) {
+    const input = structuredClone(declaration);
+    const hero = input.entities.find(entity => entity.physical?.bodyId === 'body:hero');
+    delete hero.physical.massGrams;
+    hero.physical.massQ = massQ;
+    const compilation = compileWorldDeclaration(input);
+    const physical = compilation.ir.physicalBodyState.bodies.find(body => body.id === 'body:hero');
+    const config = compileRsrWorldConfig(compilation, input);
+    assert.equal(physical.massGrams, grams);
+    assert.equal(physical.massQ, massQ);
+    assert.equal(new SpatialEmbodimentWorld(config).snapshot().bodies.find(body => body.id === 'body:hero').massQ, massQ);
+  }
+});
+
 test('generated RCL artifact compiles with the repository real RCL compiler', () => {
   const bundle = generateWorldBodyArtifacts(declaration);
   const source = bundle.artifacts.find(item => item.path.endsWith('.rcl')).content;

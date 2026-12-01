@@ -324,7 +324,15 @@ function validatePhysical(ir, errors) {
     if (body.linearVelocityMmPerSecond !== undefined) validateVector3(body.linearVelocityMmPerSecond, `/physicalBodyState/bodies/${id}/linearVelocityMmPerSecond`, errors);
     if (body.angularVelocityMilliDegPerSecond !== undefined) validateVector3(body.angularVelocityMilliDegPerSecond, `/physicalBodyState/bodies/${id}/angularVelocityMilliDegPerSecond`, errors);
     if (body.fixedRotation !== undefined) push(errors, typeof body.fixedRotation === 'boolean', 'WBIR_FIXED_ROTATION_INVALID', `/physicalBodyState/bodies/${id}/fixedRotation`, 'fixedRotation must be a boolean');
-    if (body.kind === 'dynamic') push(errors, Number.isSafeInteger(body.massGrams) && body.massGrams > 0 && body.massGrams <= Math.floor(Number.MAX_SAFE_INTEGER / 1000), 'WBIR_DYNAMIC_MASS_INVALID', `/physicalBodyState/bodies/${id}/massGrams`, 'dynamic body mass must be positive and safely convertible to RSR massQ');
+    if (body.kind === 'dynamic') {
+      const safeGramFallback = Number.isSafeInteger(body.massGrams) && body.massGrams > 0
+        && (body.massQ !== undefined || body.massGrams <= Math.floor(Number.MAX_SAFE_INTEGER / 1000));
+      push(errors, safeGramFallback, 'WBIR_DYNAMIC_MASS_INVALID', `/physicalBodyState/bodies/${id}/massGrams`, 'dynamic body requires a positive whole-gram value');
+    }
+    if (body.massQ !== undefined) {
+      const validMass = Number.isSafeInteger(body.massQ) && (body.kind === 'dynamic' ? body.massQ > 0 : body.massQ >= 0);
+      push(errors, validMass, 'WBIR_FIXED_POINT_MASS_INVALID', `/physicalBodyState/bodies/${id}/massQ`, 'massQ must match the RSR integer mass contract');
+    }
     const fixtures = unique(body.fixtures, `/physicalBodyState/bodies/${id}/fixtures`, 'id', errors);
     push(errors, fixtures.size > 0, 'WBIR_BODY_FIXTURE_REQUIRED', `/physicalBodyState/bodies/${id}/fixtures`, 'at least one fixture is required');
     for (const [fixtureId, fixture] of fixtures) {

@@ -340,6 +340,9 @@ function createDeclaration(project, options = {}) {
     const scaleQ = scaleMilli * 1000;
     const mappedAsset = node?.asset_id && assetIds.has(node.asset_id) ? node.asset_id : undefined;
     const characterTags = characters.filter(character => character.bodyId === body.id).map(character => `character:${character.id}`);
+    const massQ = body.kind === 'dynamic'
+      ? integer(body.massQ, 'STUDIO_WB_DYNAMIC_MASS_INVALID', `Studio dynamic body ${body.id} has no valid massQ`, { minimum: 1 }) : 0;
+    const massGrams = massQ > 0 ? Math.max(1, Math.round(massQ / 1000)) : 0;
     return {
       id: `entity:studio:${body.id}`,
       authorityMode: 'authoritative',
@@ -350,9 +353,8 @@ function createDeclaration(project, options = {}) {
         rotationEulerMilliDegrees: mapRotation(body.rotationDeg),
         ...(body.velocity === undefined ? {} : { linearVelocityMmPerSecond: mapVector3(body.velocity, 'STUDIO_WB_VELOCITY_INVALID', `Studio body ${body.id} has invalid velocity`) }),
         ...(body.angularVelocityDeg === undefined ? {} : { angularVelocityMilliDegPerSecond: mapVector3(body.angularVelocityDeg, 'STUDIO_WB_ANGULAR_VELOCITY_INVALID', `Studio body ${body.id} has invalid angular velocity`) }),
-        massGrams: body.kind === 'dynamic'
-          ? integer(Math.round((integer(body.massQ, 'STUDIO_WB_DYNAMIC_MASS_INVALID', `Studio dynamic body ${body.id} has no valid massQ`, { minimum: 1 })) / 1000), 'STUDIO_WB_DYNAMIC_MASS_INVALID', `Studio dynamic body ${body.id} has an invalid gram mass`, { minimum: 1 })
-          : 0,
+        massGrams,
+        ...(massQ % 1000 === 0 ? {} : {massQ}),
         ...(body.fixedRotation === undefined ? {} : { fixedRotation: body.fixedRotation }),
         fixtures,
         ...(body.tags === undefined ? {} : { tags: clone(body.tags) }),
@@ -412,7 +414,8 @@ function createDeclaration(project, options = {}) {
       source_scene_2d_transform: 'preserved-only-not-converted-to-3d',
       source_spatial_coordinates: 'millimetre-preserved',
       source_spatial_rotation: 'milli-degree-preserved-when-present',
-      source_massQ: 'converted-to-grams-by-round(massQ/1000)',
+      source_massQ: entities.some(entity => entity.physical.massQ !== undefined)
+        ? 'exact-rsr-massQ-with-whole-gram-value' : 'converted-to-grams-by-round(massQ/1000)',
       asset_kind: 'explicit-closed-world-body-kind-map',
       temporal: options.temporalPolicy ? 'caller-supplied' : 'adapter-default-hold',
     },
@@ -933,12 +936,15 @@ function createAetherEntityStateProjection(bundle, options = {}) {
     const source = sourcesByBodyId.get(body.id);
     const facets = source?.source_body_facets ?? {};
     const fixtureFacets = new Map((source?.source_fixture_facets ?? []).map(fixture => [fixture.id, fixture]));
-    const bodySettings = Object.fromEntries(Object.entries(BODY_RUNTIME_FIELDS).filter(([key]) => facets[key] !== undefined && facets[key] !== null && (key !== 'massQ' || facets[key] > 0)).map(([key, field]) => [field, facets[key]]));
+    const {mass_q: sourceMassQ, ...bodySettings} = Object.fromEntries(Object.entries(BODY_RUNTIME_FIELDS)
+      .filter(([key]) => facets[key] !== undefined && facets[key] !== null && (key !== 'massQ' || facets[key] > 0))
+      .map(([key, field]) => [field, facets[key]]));
+    const massQ = body.massQ ?? sourceMassQ ?? (body.massGrams > 0 ? body.massGrams * 1000 : undefined);
     const fragments = {
       'spatial.body': {
         kind: body.kind,
         position: body.transform.positionMm,
-        ...(body.massGrams > 0 ? { mass_q: body.massGrams * 1000 } : {}),
+        ...(massQ === undefined ? {} : {mass_q: massQ}),
         rotation: quaternionToEulerMilliDegrees(body.transform.rotation),
         velocity: body.linearVelocityMmPerSecond ?? { x: 0, y: 0, z: 0 },
         angular_velocity: body.angularVelocityMilliDegPerSecond ?? { x: 0, y: 0, z: 0 },

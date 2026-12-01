@@ -44,6 +44,8 @@ function fixtureFromDeclaration(fixture) {
 
 function physicalBody(entity) {
   if (!entity.physical) return null;
+  const massQ = entity.physical.massQ;
+  const massGrams = Number.isSafeInteger(massQ) && massQ > 0 ? Math.max(1, Math.round(massQ / 1000)) : 0;
   return canonicalClone({
     id: entity.physical.bodyId ?? `body:${entity.id}`,
     entityId: entity.id,
@@ -54,7 +56,8 @@ function physicalBody(entity) {
     },
     ...(entity.physical.linearVelocityMmPerSecond === undefined ? {} : { linearVelocityMmPerSecond: entity.physical.linearVelocityMmPerSecond }),
     ...(entity.physical.angularVelocityMilliDegPerSecond === undefined ? {} : { angularVelocityMilliDegPerSecond: entity.physical.angularVelocityMilliDegPerSecond }),
-    massGrams: entity.physical.massGrams ?? 0,
+    massGrams: entity.physical.massGrams ?? massGrams,
+    ...(massQ === undefined ? {} : {massQ}),
     ...(entity.physical.fixedRotation === undefined ? {} : { fixedRotation: entity.physical.fixedRotation }),
     fixtures: (entity.physical.fixtures ?? []).map(fixtureFromDeclaration),
     ...(entity.physical.tags === undefined ? {} : { tags: entity.physical.tags }),
@@ -221,7 +224,7 @@ export function compileRsrWorldConfig(compilation, declaration) {
       rotationDeg: quaternionToEulerMilliDegrees(body.transform.rotation),
       ...(body.linearVelocityMmPerSecond === undefined ? {} : { velocity: body.linearVelocityMmPerSecond }),
       ...(body.angularVelocityMilliDegPerSecond === undefined ? {} : { angularVelocityDeg: body.angularVelocityMilliDegPerSecond }),
-      ...(body.kind !== 'dynamic' ? {} : { massQ: Math.round(body.massGrams * 1_000_000 / 1000) }),
+      ...(body.kind !== 'dynamic' && body.massQ === undefined ? {} : {massQ: body.massQ ?? body.massGrams * 1000}),
       ...(body.fixedRotation === undefined ? {} : { fixedRotation: body.fixedRotation }),
       fixtures: body.fixtures.map(compileRsrFixture),
       ...(body.tags === undefined ? {} : { tags: body.tags }),
