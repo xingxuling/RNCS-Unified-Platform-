@@ -1,11 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {
   createVfxReferenceProvider,
   deriveGenomeFromIntent,
   normalizeIntent,
+  rootHash,
+  seal,
   verifyRepresentationRef,
   verifyVfxAssetContract,
+  verifyVfxReferenceBundle,
   VFX_PROVIDER_ID,
   VFX_REPRESENTATION_KINDS
 } from '../src/index.mjs';
@@ -70,6 +74,11 @@ test('VFX reference provider emits four typed representations without a mesh sho
   }).valid, true);
   assert.equal(contract.authority.canonical_owner, 'RNCS');
   assert.equal(contract.authority.provider_can_write_authoritative_world_state, false);
+  const bundle = verifyVfxReferenceBundle(execution.result, {genome});
+  assert.equal(bundle.valid, true, bundle.errors.join(','));
+  assert.equal(bundle.effect_graph_root, contract.artifact_roots['vfx-effect-graph']);
+  assert.equal(bundle.effect_graph.simulation.step_seconds, contract.simulation_budget.fixed_step_seconds);
+  assert.ok(contract.artifact_roots['vfx-flipbook-metadata']);
 });
 
 test('VFX reference output is deterministic and contract tampering fails closed', () => {
@@ -87,4 +96,25 @@ test('VFX contract rejects a partial representation set', () => {
   const contract = structuredClone(execution.result.format_output.vfx_contract);
   contract.representation_kinds = ['particle'];
   assert.equal(verifyVfxAssetContract(contract, {genome, requiredKinds: VFX_REPRESENTATION_KINDS}).valid, false);
+});
+
+test('VFX reference verification binds metadata bytes and rejects an altered graph with valid hashes', () => {
+  const {genome, execution} = generate('vfx-reference-graph-verification');
+  const metadataSwap = structuredClone(execution.result);
+  metadataSwap.files.find(file => file.role === 'vfx-flipbook-metadata').content = Buffer.from('{}').toString('base64');
+  assert.equal(verifyVfxReferenceBundle(seal(metadataSwap, 'result_root'), {genome}).valid, false);
+
+  const redirected = structuredClone(execution.result);
+  const graphFile = redirected.files.find(file => file.role === 'vfx-effect-graph');
+  const graph = JSON.parse(Buffer.from(graphFile.content, 'base64'));
+  graph.edges[1].to = graph.edges[2].to;
+  const bytes = Buffer.from(JSON.stringify(graph));
+  Object.assign(graphFile, {content: bytes.toString('base64'), size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex')});
+  const {role, sha256, size, format} = graphFile;
+  const roots = redirected.format_output.artifact_roots;
+  roots[role] = rootHash({role, sha256, size, format});
+  redirected.format_output.vfx_contract = seal({...redirected.format_output.vfx_contract, artifact_roots: roots}, 'contract_root');
+  const result = verifyVfxReferenceBundle(seal(redirected, 'result_root'), {genome});
+  assert.deepEqual(result.errors, ['VFX_EFFECT_GRAPH_CONTRACT_INVALID']);
+  assert.equal(result.effect_graph, null);
 });

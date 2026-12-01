@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
-import {createAssetProviderManifest} from './asset-provider-contract.mjs';
+import {ASSET_PROVIDER_RESULT_FORMAT, createAssetProviderManifest} from './asset-provider-contract.mjs';
 import {AssetProviderAdapter} from './external-asset-providers.mjs';
-import {clone, GenesisError, rootHash, seal, stableId} from './canonical.mjs';
+import {clone, GenesisError, rootHash, seal, stableId, verifySeal} from './canonical.mjs';
 import {circle, encodePng, line, parseHex, polygon, rect, surface} from './png.mjs';
 
 export const VFX_ASSET_CONTRACT_FORMAT = 'ragf.vfx-asset-contract.v0.1';
@@ -29,6 +29,10 @@ const VFX_KIND_TO_FORMAT = Object.freeze({
   flipbook: 'image/png',
   curve: 'application/vnd.urrf.vfx.curve+json'
 });
+
+const EFFECT_GRAPH_ROLE = 'vfx-effect-graph';
+const FLIPBOOK_METADATA_ROLE = 'vfx-flipbook-metadata';
+const MAX_ARTIFACT_BYTES = 2 * 1024 * 1024;
 
 const VFX_KIND_TO_PROFILE = Object.freeze({
   particle: {profile_id: 'urrf.vfx.particle.fixed-step.v0.1', encoding: 'sparse-emitter-graph', fidelity: 'reference', precision: 'float32'},
@@ -69,6 +73,10 @@ function fileRecord({path, role, format, bytes}) {
     sha256: hashBytes(bytes),
     base64: bytes.toString('base64')
   };
+}
+
+function artifactRoot({role, sha256, size, format}) {
+  return rootHash({role, sha256, size, format});
 }
 
 function makeParticlePayload({genome, maxParticles}) {
@@ -189,7 +197,7 @@ function makeCurvePayload({genome}) {
   };
 }
 
-function makeEffectGraph({genome, kinds, maxParticles}) {
+function makeEffectGraph({assetId, kinds, maxParticles}) {
   const nodes = [
     {node_id: 'event-source', kind: 'event', event: 'spawn'},
     ...kinds.map(kind => ({node_id: `${kind}-representation`, kind, role: VFX_KIND_TO_ROLE[kind]})),
@@ -198,7 +206,7 @@ function makeEffectGraph({genome, kinds, maxParticles}) {
   return {
     format: 'urrf.vfx-effect-graph.v0.1',
     version: VFX_ASSET_CONTRACT_VERSION,
-    asset_id: genome.identity.asset_id,
+    asset_id: assetId,
     simulation: {clock: 'world-time-derived', step_seconds: 1 / 60, max_particles: maxParticles},
     nodes,
     edges: [
@@ -295,6 +303,49 @@ export function verifyVfxAssetContract(contract, {genome = null, artifactRoots =
   return {valid: errors.length === 0, errors, contract_root: contract.contract_root ?? null};
 }
 
+/** Verify the normalized reference output and materialized graph before runtime projection. */
+export function verifyVfxReferenceBundle(result, {genome = null} = {}) {
+  try {
+    if (result?.format !== ASSET_PROVIDER_RESULT_FORMAT || result.version !== VFX_ASSET_CONTRACT_VERSION || result.provider_id !== VFX_PROVIDER_ID
+      || result.authoritative !== false || result.evidence?.candidate_only !== true || result.format_output?.format !== VFX_PROVIDER_RESULT_FORMAT) {
+      throw new GenesisError('VFX_PROVIDER_RESULT_FORMAT_INVALID');
+    }
+    const contract = result.format_output.vfx_contract;
+    const validation = verifyVfxAssetContract(contract, {genome});
+    if (!validation.valid) throw new GenesisError('VFX_PROVIDER_CONTRACT_INVALID', validation.errors.join(','));
+    const kinds = normalizeKinds(contract.representation_kinds);
+    const maxParticles = contract.simulation_budget?.max_particles;
+    if (typeof result.asset_id !== 'string' || !result.asset_id || contract.asset_id !== result.asset_id || !Number.isSafeInteger(maxParticles) || maxParticles < 1 || maxParticles > 96
+      || contract.simulation_budget?.fixed_step_seconds !== 1 / 60 || rootHash(contract.representation_kinds) !== rootHash(kinds) || rootHash(result.format_output.representation_kinds) !== rootHash(kinds)) {
+      throw new GenesisError('VFX_PROVIDER_CONTRACT_BINDING_INVALID');
+    }
+    const formats = new Map(kinds.map(kind => [VFX_KIND_TO_ROLE[kind], VFX_KIND_TO_FORMAT[kind]]));
+    formats.set(EFFECT_GRAPH_ROLE, 'application/json');
+    if (kinds.includes('flipbook')) formats.set(FLIPBOOK_METADATA_ROLE, 'application/json');
+    if (!Array.isArray(result.files) || result.files.length !== formats.size) throw new GenesisError('VFX_PROVIDER_FILES_INVALID');
+    const roots = {};
+    const paths = new Set();
+    let effectGraph;
+    for (const file of result.files) {
+      if (!file || !formats.has(file.role) || formats.get(file.role) !== file.format || Object.hasOwn(roots, file.role)
+        || typeof file.path !== 'string' || !file.path || paths.has(file.path) || !Number.isSafeInteger(file.size)
+        || file.size < 1 || file.size > MAX_ARTIFACT_BYTES || typeof file.content !== 'string' || file.content.length !== 4 * Math.ceil(file.size / 3)) {
+        throw new GenesisError('VFX_PROVIDER_FILE_CONTRACT_INVALID', file?.role);
+      }
+      const bytes = Buffer.from(file.content, 'base64');
+      if (bytes.length !== file.size || bytes.toString('base64') !== file.content || hashBytes(bytes) !== file.sha256) throw new GenesisError('VFX_PROVIDER_FILE_BYTES_INVALID', file.role);
+      paths.add(file.path);
+      roots[file.role] = artifactRoot(file);
+      if (file.role === EFFECT_GRAPH_ROLE) effectGraph = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
+    }
+    if (!verifySeal(result, 'result_root') || rootHash(roots) !== rootHash(contract.artifact_roots) || rootHash(roots) !== rootHash(result.format_output.artifact_roots)) throw new GenesisError('VFX_PROVIDER_ARTIFACT_BINDING_INVALID');
+    if (rootHash(effectGraph) !== rootHash(makeEffectGraph({assetId: result.asset_id, kinds, maxParticles}))) throw new GenesisError('VFX_EFFECT_GRAPH_CONTRACT_INVALID');
+    return {valid: true, errors: [], result_root: result.result_root, effect_graph_root: roots[EFFECT_GRAPH_ROLE], effect_graph: effectGraph};
+  } catch (error) {
+    return {valid: false, errors: [error.code ?? error.message], result_root: result?.result_root ?? null, effect_graph_root: null, effect_graph: null};
+  }
+}
+
 function representationRef({provider, kind, contentRoot, fileFormat, genome, metadata}) {
   return {
     representation_id: stableId('urrf-vfx-representation', {asset_id: genome.identity.asset_id, kind, content_root: contentRoot}),
@@ -327,12 +378,8 @@ export function createVfxReferenceResult({genome, request = {}, provider} = {}) 
   const kinds = normalizeKinds(visualEffect.required_kinds ?? visualEffect.representation_kinds);
   const maxParticles = Math.min(Number(genome.budgets?.max_particles ?? 96), 96);
   if (!Number.isSafeInteger(maxParticles) || maxParticles < 1) throw new GenesisError('VFX_PARTICLE_BUDGET_INVALID');
-  const payloads = {
-    particle: makeParticlePayload({genome, maxParticles}),
-    volume: makeVolumePayload({genome}),
-    flipbook: makeFlipbookPayload({genome}),
-    curve: makeCurvePayload({genome})
-  };
+  const generators = {particle: makeParticlePayload, volume: makeVolumePayload, flipbook: makeFlipbookPayload, curve: makeCurvePayload};
+  const payloads = Object.fromEntries(kinds.map(kind => [kind, generators[kind]({genome, maxParticles})]));
   const files = [];
   const artifactRoots = {};
   const representationRefs = [];
@@ -350,7 +397,7 @@ export function createVfxReferenceResult({genome, request = {}, provider} = {}) 
       bytes
     });
     files.push(file);
-    artifactRoots[role] = rootHash({role, sha256: file.sha256, size: file.size, format});
+    artifactRoots[role] = artifactRoot(file);
     representationRefs.push(representationRef({
       provider,
       kind,
@@ -363,13 +410,15 @@ export function createVfxReferenceResult({genome, request = {}, provider} = {}) 
     }));
     if (kind === 'flipbook') {
       const metadataBytes = jsonBytes(payloads.flipbook.metadata);
-      files.push(fileRecord({path: 'vfx/flipbook/metadata.json', role: 'vfx-flipbook-metadata', format: 'application/json', bytes: metadataBytes}));
+      const metadata = fileRecord({path: 'vfx/flipbook/metadata.json', role: FLIPBOOK_METADATA_ROLE, format: 'application/json', bytes: metadataBytes});
+      files.push(metadata);
+      artifactRoots[FLIPBOOK_METADATA_ROLE] = artifactRoot(metadata);
     }
   }
-  const effectGraph = makeEffectGraph({genome, kinds, maxParticles});
-  const effectGraphBytes = jsonBytes(effectGraph);
-  files.push(fileRecord({path: 'vfx/effect-graph.json', role: 'vfx-effect-graph', format: 'application/json', bytes: effectGraphBytes}));
-  artifactRoots['vfx-effect-graph'] = rootHash({role: 'vfx-effect-graph', sha256: hashBytes(effectGraphBytes), size: effectGraphBytes.length, format: 'application/json'});
+  const effectGraph = makeEffectGraph({assetId: genome.identity.asset_id, kinds, maxParticles});
+  const graphFile = fileRecord({path: 'vfx/effect-graph.json', role: EFFECT_GRAPH_ROLE, format: 'application/json', bytes: jsonBytes(effectGraph)});
+  files.push(graphFile);
+  artifactRoots[EFFECT_GRAPH_ROLE] = artifactRoot(graphFile);
   const vfxContract = createVfxAssetContract({genome, kinds, artifactRoots, maxParticles});
   return {
     asset_id: genome.identity.asset_id,
