@@ -361,6 +361,8 @@ Unified Project.project.network
 
 浏览器支持 Web Worker 时，观察页在后台验证快照和渲染画面。Worker 无法启动时，页面在主线程使用同一渲染器。
 
+观察页从构建包读取绑定的 GLB 和内嵌纹理。材质所需的纹理缺失时，页面显示对应刚体的碰撞几何。
+
 这是 `CANDIDATE_LOCAL_HTTP_AUTHORITY_VERIFIED`，不是 WAN、真实跨设备/跨节点 transport、安全密钥、压测、生产部署或 release promotion 证据。Web/Android embedded targets 只保持自身的 presentation/runtime 路径，没有被静默改成网络客户端。
 
 ## 诚实边界

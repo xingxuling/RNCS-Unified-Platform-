@@ -30,7 +30,7 @@ export interface VSRGltfImageResolverInput {imageIndex:number;image:Json;id:stri
 export type VSRGltfImageResolver=(input:VSRGltfImageResolverInput)=>VSRSpatialTexture|undefined;
 export interface VSRGltfImageDecoderInput extends VSRGltfImageResolverInput {bytes:Uint8Array;mimeType?:string}
 export type VSRGltfImageDecoder=(input:VSRGltfImageDecoderInput)=>Promise<VSRSpatialTexture|undefined>;
-export interface VSRGltfImportOptions {sceneId?:string;title?:string;buffers?:Record<string,Uint8Array>;imageBytes?:Record<string,Uint8Array>;defaultCamera?:boolean;imageResolver?:VSRGltfImageResolver;imageDecoder?:VSRGltfImageDecoder;sourceRoot?:string}
+export interface VSRGltfImportOptions {sceneId?:string;title?:string;buffers?:Record<string,Uint8Array>;imageBytes?:Record<string,Uint8Array>;defaultCamera?:boolean;imageResolver?:VSRGltfImageResolver;imageDecoder?:VSRGltfImageDecoder;sourceRoot?:string;requireMaterialTextureBindings?:boolean}
 export interface VSRGltfImportReceipt {format:typeof VSR_GLTF_IMPORT_FORMAT;assetVersion:string;sceneId:string;meshCount:number;nodeCount:number;materialCount:number;textureCount:number;materialTextureBindingCount:number;animationCount:number;skinCount:number;morphTargetCount:number;sourceRoot:string;sceneRoot:string;warnings:string[];componentCount?:number;componentAssetIds?:string[];componentSceneRoots?:string[];compositionRoot?:string;receiptRoot:string}
 export interface VSRGltfImportResult {scene:VSRSpatialScene3D;receipt:VSRGltfImportReceipt}
 export interface VSRGlbParseResult {gltf:Json;binaryChunk?:Uint8Array}
@@ -497,6 +497,11 @@ export function importGltfToSpatialScene(gltf:Json,options:VSRGltfImportOptions=
   for(let index=0;index<(gltf.textures??[]).length;index++){const texture=gltf.textures[index],source=resolveGltfTextureSource(texture),id=`texture:gltf:${index}`;if(!source){warnings.push(`texture:${index}:missing-image-source`);continue}const loaded=textureFromImage(gltf,source.imageIndex,id,warnings,gltf.samplers?.[texture.sampler]??{},options.imageResolver);if(loaded){textures.push(loaded);textureIds.set(index,id)}}
   const materials:VSRSpatialMaterial[]=(gltf.materials??[]).map((material:Json,index:number)=>{
     const pbr=material.pbrMetallicRoughness??{};
+    const materialTextureId=(info:Json|undefined):string|undefined=>{
+      const id=textureIds.get(info?.index);
+      if(options.requireMaterialTextureBindings&&info!==undefined&&id===undefined)throw new Error(`GLTF_MATERIAL_TEXTURE_UNAVAILABLE:${index}:${info?.index}`);
+      return id;
+    };
     return{
       id:`material:gltf:${index}`,
       baseColor:colorHex(pbr.baseColorFactor,'#ffffff'),
@@ -509,13 +514,13 @@ export function importGltfToSpatialScene(gltf:Json,options:VSRGltfImportOptions=
       ior:material.extensions?.KHR_materials_ior?.ior??1.5,
       doubleSided:material.doubleSided??false,
       opacity:pbr.baseColorFactor?.[3]??1,
-      baseColorTextureId:textureIds.get(pbr.baseColorTexture?.index),
-      metallicRoughnessTextureId:textureIds.get(pbr.metallicRoughnessTexture?.index),
-      normalTextureId:textureIds.get(material.normalTexture?.index),
+      baseColorTextureId:materialTextureId(pbr.baseColorTexture),
+      metallicRoughnessTextureId:materialTextureId(pbr.metallicRoughnessTexture),
+      normalTextureId:materialTextureId(material.normalTexture),
       normalScale:material.normalTexture?.scale??1,
-      occlusionTextureId:textureIds.get(material.occlusionTexture?.index),
+      occlusionTextureId:materialTextureId(material.occlusionTexture),
       occlusionStrength:material.occlusionTexture?.strength??1,
-      emissiveTextureId:textureIds.get(material.emissiveTexture?.index),
+      emissiveTextureId:materialTextureId(material.emissiveTexture),
       alphaMode:material.alphaMode??'OPAQUE',
       alphaCutoff:material.alphaCutoff??.5
     }

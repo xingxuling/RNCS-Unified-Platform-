@@ -28,7 +28,7 @@ export async function loadAuthorityObserverAssets({assetsSha256, compilationRoot
       const data = await readVerified(observerGlbFile(file.sha256), file.sha256);
       if (data.byteLength !== file.size) throw new Error('Observer asset size mismatch');
       const imported = await importGlbToSpatialSceneAsync(data, {
-        sourceRoot: file.sha256, imageDecoder: decodeGltfImageToSpatialTexture,
+        sourceRoot: file.sha256, imageDecoder: decodeGltfImageToSpatialTexture, requireMaterialTextureBindings: true,
       });
       return [file.sha256, imported];
     }));
