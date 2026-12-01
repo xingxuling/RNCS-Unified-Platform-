@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import {
   canonicalClone,
@@ -706,6 +707,31 @@ function aetherAssetBindingReady(bundle, options = {}, instances = aetherAssetIn
   }));
 }
 
+async function createEmbeddedAetherAssetRuntime(bundle, project, instances) {
+  if (project?.project_root !== bundle.manifest.source_roots.project_root) {
+    fail('STUDIO_WB_AETHER_EMBEDDED_PROJECT_MISMATCH', 'Embedded Aether assets must come from the Studio project bound to the World Body');
+  }
+  const assets = new Map(bundle.worldBody.ir.assetState.assets.map(asset => [asset.id, asset]));
+  const sources = new Map();
+  const catalog = sortedUnique(instances.map(instance => instance.assetId)).map(assetId => {
+    const expected = assets.get(assetId);
+    const source = project.assets?.registry?.[assetId];
+    const file = Array.isArray(source?.files) ? source.files.find(entry => entry?.mime === 'model/gltf-binary' && entry.sha256 === expected?.importReceiptRoot) : undefined;
+    if (expected?.kind !== 'mesh' || !expected.importReceiptRoot || source?.asset_root !== expected.contentRoot || typeof file?.embedded_base64 !== 'string') {
+      fail('STUDIO_WB_AETHER_EMBEDDED_ASSET_MISSING', `Studio asset ${assetId} requires the embedded GLB named by the World Body`);
+    }
+    const bytes = Buffer.from(file.embedded_base64, 'base64');
+    if (bytes.length === 0 || (file.size !== undefined && file.size !== bytes.length)
+      || createHash('sha256').update(bytes).digest('hex') !== expected.importReceiptRoot) {
+      fail('STUDIO_WB_AETHER_EMBEDDED_ASSET_INVALID', `Embedded Studio asset ${assetId} does not match its World Body payload`);
+    }
+    sources.set(assetId, bytes);
+    return {id: assetId, kind: 'mesh', format: 'glb', uri: `embedded://${encodeURIComponent(assetId)}.glb`, sha256: expected.importReceiptRoot, byteLength: bytes.length};
+  });
+  const { createRealityCellAssetRuntime } = await import('@taowind/aether-rncs-bridge');
+  return createRealityCellAssetRuntime(catalog, asset => new Uint8Array(sources.get(asset.id)));
+}
+
 function aetherJointBindings(bundle) {
   const ids = new Map(bundle.worldBody.ir.physicalBodyState.bodies.map(body => [body.id, body.entityId]));
   const {joints: sourceJoints, joint_count: expectedCount = 0} = bundle.sidecar.preserved_source_facets ?? {};
@@ -885,7 +911,6 @@ export function inspectStudioWorldBodyAetherProjection(bundle) {
 }
 
 function createAetherEntityStateProjection(bundle, options = {}) {
-  requireStudioWorldBodyCandidate(bundle);
   const ir = bundle.worldBody.ir;
   const assetInstances = aetherAssetInstancePlan(bundle);
   const networkBinding = aetherNetworkBindingPlan(bundle);
@@ -1016,13 +1041,23 @@ function createAetherEntityStateProjection(bundle, options = {}) {
 }
 
 export function compileStudioWorldBodyAetherProjection(bundle, options = {}) {
+  requireStudioWorldBodyCandidate(bundle);
   return createAetherEntityStateProjection(bundle, options);
 }
 
 export async function projectStudioWorldBodyCandidateToRealityCell(bundle, options = {}) {
-  const { allowLossyProjection, bindNetworkObserver = false, ...runtimeOptions } = options;
+  requireStudioWorldBodyCandidate(bundle);
+  const { allowLossyProjection, bindNetworkObserver = false, studioProject, ...runtimeOptions } = options;
   const assetInstances = aetherAssetInstancePlan(bundle);
   const networkBinding = aetherNetworkBindingPlan(bundle);
+  if (studioProject && assetInstances.length && !runtimeOptions.assetRuntime && !runtimeOptions.assetSceneRuntime) {
+    runtimeOptions.assetRuntime = await createEmbeddedAetherAssetRuntime(bundle, studioProject, assetInstances);
+    runtimeOptions.assetCatalog = runtimeOptions.assetRuntime.catalog;
+    runtimeOptions.assetStreamingRequest = {
+      ...runtimeOptions.assetStreamingRequest,
+      requestedAssetIds: sortedUnique([...(runtimeOptions.assetStreamingRequest?.requestedAssetIds ?? []), ...assetInstances.map(instance => instance.assetId)]),
+    };
+  }
   const assetBindingReady = aetherAssetBindingReady(bundle, runtimeOptions, assetInstances);
   const networkBindingReady = bindNetworkObserver === true && networkBinding !== null;
   const worldSettings = aetherWorldSettings(bundle, runtimeOptions);

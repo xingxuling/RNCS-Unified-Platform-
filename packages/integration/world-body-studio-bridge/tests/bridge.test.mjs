@@ -260,6 +260,38 @@ test('Aether projection receipt tampering is detected', async () => {
   assert.equal(verifyStudioWorldBodyAetherProjection(tampered), false);
 });
 
+test('Aether can load a Studio project’s embedded GLB through the sealed World Body asset binding', async () => {
+  const { project } = fixture();
+  const bundle = compileStudioWorldBodyCandidate(project);
+  const bodyIds = bundle.worldBody.ir.physicalBodyState.bodies.map(body => body.entityId);
+  const sourceAssetId = 'asset:studio-network-player';
+  const sourceAsset = project.assets.registry[sourceAssetId];
+  const sourceFile = sourceAsset.files.find(file => file.mime === 'model/gltf-binary');
+  const options = {cellCatalog: [{id: 'cell:studio-world', center: [0, 0, 0], radius: 100, bodyIds}], width: 192, height: 108};
+  const projection = await projectStudioWorldBodyCandidateToRealityCell(bundle, {...options, studioProject: project});
+  assert.deepEqual(projection.losses, []);
+  assert.deepEqual(projection.runtime.cellState.assetStreaming.requestedAssetIds, [sourceAssetId]);
+  assert.deepEqual(projection.runtime.assetBinding.receipt.readyAssetIds, [sourceAssetId]);
+  assert.equal(projection.assetBindingPlan.instances.length, 2);
+  assert.ok(projection.runtime.assetBinding.assetBindings.every(item => item.payloadRoot === sourceFile.sha256));
+  const assetNodeIds = new Set(projection.runtime.assetBinding.assetBindings.flatMap(binding => binding.nodeIds));
+  assert.ok(projection.runtime.projection.framePlan.drawPackets.some(packet => assetNodeIds.has(packet.nodeId)));
+  assert.equal(verifyStudioWorldBodyAetherProjection(projection), true);
+
+  const unrelated = {...project, project_root: '0'.repeat(64)};
+  await assert.rejects(projectStudioWorldBodyCandidateToRealityCell(bundle, {...options, studioProject: unrelated}), {
+    code: 'STUDIO_WB_AETHER_EMBEDDED_PROJECT_MISMATCH',
+  });
+  const tampered = structuredClone(project);
+  const invalidFile = tampered.assets.registry[sourceAssetId].files.find(file => file.mime === 'model/gltf-binary');
+  const bytes = Buffer.from(invalidFile.embedded_base64, 'base64');
+  bytes[bytes.length - 1] ^= 1;
+  invalidFile.embedded_base64 = bytes.toString('base64');
+  await assert.rejects(projectStudioWorldBodyCandidateToRealityCell(bundle, {...options, studioProject: tampered}), {
+    code: 'STUDIO_WB_AETHER_EMBEDDED_ASSET_INVALID',
+  });
+});
+
 test('Studio clock and solver settings reach both generated RSR and Aether', async () => {
   const {project} = fixture();
   const world = project.spatial3d.worlds[project.spatial3d.active_world_id];
