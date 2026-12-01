@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createRealityCellAssetRuntime } from '@taowind/aether-rncs-bridge';
+import { compileRsrWorldConfig } from '@taowind/world-body-codegen';
+import { sealUnifiedProject } from '../../../../apps/reality-studio/src/scene-studio.mjs';
 import { createStudioNetworkWorld } from '../../../../examples/studio-authored-network-world-v03/project.mjs';
 import {
   StudioWorldBodyBridgeError,
@@ -240,6 +242,33 @@ test('Aether projection receipt tampering is detected', async () => {
   const tampered = structuredClone(result);
   tampered.receipt.runtimeRoots.vsr_frame_root = '0'.repeat(64);
   assert.equal(verifyStudioWorldBodyAetherProjection(tampered), false);
+});
+
+test('Studio clock and solver settings reach both generated RSR and Aether', async () => {
+  const {project} = fixture();
+  const world = project.spatial3d.worlds[project.spatial3d.active_world_id];
+  const settings = {
+    stepHz: 75, floorY: -310, gravity: {x: 100, y: -6400, z: 250}, velocityIterations: 9,
+    positionIterations: 7, maxSubsteps: 13, broadPhaseCellSize: 1800, contactPersistenceDistance: 28,
+  };
+  Object.assign(world, settings);
+  const bundle = compileStudioWorldBodyCandidate(sealUnifiedProject(project));
+  const generated = compileRsrWorldConfig({ir: bundle.worldBody.ir}, bundle.declaration);
+  const projection = compileStudioWorldBodyAetherProjection(bundle, {allowLossyProjection: true});
+  const runtime = await projectStudioWorldBodyCandidateToRealityCell(bundle, {
+    allowLossyProjection: true,
+    cellCatalog: [{id: 'cell:studio-world', center: [0, 0, 0], radius: 1_000_000, bodyIds: projection.batch.entity_ids}],
+    width: 160, height: 96,
+  });
+  for (const [key, value] of Object.entries(settings)) {
+    assert.deepEqual(generated[key], value);
+    assert.deepEqual(runtime.runtime.snapshot[key], value);
+  }
+  assert.equal(runtime.worldSettings.step_hz, 75);
+  assert.equal(verifyStudioWorldBodyAetherProjection(runtime), true);
+  const explicit = compileStudioWorldBodyAetherProjection(bundle, {allowLossyProjection: true, step_hz: 59.94});
+  assert.equal(explicit.worldSettings.step_hz, '59.94');
+  assert.notEqual(explicit.projectionRoot, projection.projectionRoot);
 });
 
 test('closed asset-kind lowering and 2D transform preservation are explicit', () => {

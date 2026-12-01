@@ -106,6 +106,8 @@ export interface KernelSpatialBindingOptions {
   velocity_iterations?: number;
   position_iterations?: number;
   max_substeps?: number;
+  broad_phase_cell_size?: number;
+  contact_persistence_distance?: number;
 }
 
 export interface KernelSpatialEntityBinding {
@@ -506,6 +508,8 @@ export function materializeKernelStateBatch(batch: KernelStateBatch, options: Ke
     velocityIterations: options.velocity_iterations ?? 6,
     positionIterations: options.position_iterations ?? 4,
     maxSubsteps: options.max_substeps ?? 16,
+    ...(options.broad_phase_cell_size === undefined ? {} : {broadPhaseCellSize: options.broad_phase_cell_size}),
+    ...(options.contact_persistence_distance === undefined ? {} : {contactPersistenceDistance: options.contact_persistence_distance}),
     bodies,
     ...(characters.length > 0 ? { characters: characters.sort((a, b) => a.id.localeCompare(b.id)) } : {}),
     ...(joints.length > 0 ? { joints } : {}),

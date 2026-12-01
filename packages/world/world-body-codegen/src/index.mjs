@@ -189,6 +189,8 @@ export function compileRsrWorldConfig(compilation, declaration) {
     velocityIterations: declaration.world.solver?.velocityIterations ?? 6,
     positionIterations: declaration.world.solver?.positionIterations ?? 4,
     maxSubsteps: declaration.world.solver?.maxSubsteps ?? 16,
+    ...(declaration.world.solver?.broadPhaseCellSize === undefined ? {} : {broadPhaseCellSize: declaration.world.solver.broadPhaseCellSize}),
+    ...(declaration.world.solver?.contactPersistenceDistance === undefined ? {} : {contactPersistenceDistance: declaration.world.solver.contactPersistenceDistance}),
     bodies: ir.physicalBodyState.bodies.map(body => ({
       id: body.id,
       kind: body.kind,

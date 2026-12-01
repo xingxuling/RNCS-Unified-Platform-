@@ -29,4 +29,8 @@ authored physical materials and listener definitions. The bridge restores
 fixture material IDs and body settings from the sealed Studio sidecar. This
 preserves the original fixed-point mass and friction values in RSR.
 
+The projection also carries the declared tick rate, gravity, floor height,
+and solver settings into RSR. Explicit projection options can override those
+defaults. The receipt binds the effective configuration.
+
 The `model-3d` Studio asset kind is explicitly lowered to the closed World Body `mesh` kind. The original kind, asset root, file root, and mapping reason remain in the sidecar. Studio's 2D scene transform is also preserved as source metadata; it is not silently treated as a 3D transform.

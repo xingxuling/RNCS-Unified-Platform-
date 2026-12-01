@@ -45,6 +45,11 @@ const BODY_RUNTIME_FIELDS = Object.freeze({
   fixedRotation: 'fixed_rotation', enabled: 'enabled', allowSleep: 'allow_sleep', sleepSpeedThreshold: 'sleep_speed_threshold',
   sleepTicks: 'sleep_ticks', bullet: 'bullet',
 });
+const WORLD_SOLVER_FIELDS = Object.freeze({
+  velocity_iterations: 'velocityIterations', position_iterations: 'positionIterations', max_substeps: 'maxSubsteps',
+  broad_phase_cell_size: 'broadPhaseCellSize', contact_persistence_distance: 'contactPersistenceDistance',
+});
+const WORLD_CONFIG_FIELDS = Object.freeze({step_hz: 'stepHz', floor_y: 'floorY', gravity: 'gravity', ...WORLD_SOLVER_FIELDS});
 
 export class StudioWorldBodyBridgeError extends Error {
   constructor(code, message, details = undefined) {
@@ -423,6 +428,8 @@ function createDeclaration(project, options = {}) {
         velocityIterations: integer(sourceWorld.velocityIterations, 'STUDIO_WB_SOLVER_INVALID', 'Studio velocityIterations must be a positive safe integer', { minimum: 1 }),
         positionIterations: integer(sourceWorld.positionIterations, 'STUDIO_WB_SOLVER_INVALID', 'Studio positionIterations must be a positive safe integer', { minimum: 1 }),
         maxSubsteps: integer(sourceWorld.maxSubsteps, 'STUDIO_WB_SOLVER_INVALID', 'Studio maxSubsteps must be a positive safe integer', { minimum: 1 }),
+        ...(sourceWorld.broadPhaseCellSize === undefined ? {} : {broadPhaseCellSize: integer(sourceWorld.broadPhaseCellSize, 'STUDIO_WB_SOLVER_INVALID', 'Studio broadPhaseCellSize must be a safe integer')}),
+        ...(sourceWorld.contactPersistenceDistance === undefined ? {} : {contactPersistenceDistance: integer(sourceWorld.contactPersistenceDistance, 'STUDIO_WB_SOLVER_INVALID', 'Studio contactPersistenceDistance must be a safe integer')}),
       },
     },
     assets: declarationAssets,
@@ -712,6 +719,32 @@ function verifyRuntimeWorldCollections(batch, runtime) {
   });
 }
 
+function aetherWorldSettings(bundle, options) {
+  const world = bundle.declaration.world;
+  const authored = {
+    step_hz: world.tickHz,
+    floor_y: world.floorY,
+    gravity: world.gravityMmPerSecondSquared,
+    ...Object.fromEntries(Object.entries(WORLD_SOLVER_FIELDS).map(([option, field]) => [option, world.solver?.[field]])),
+  };
+  return Object.fromEntries(Object.keys(WORLD_CONFIG_FIELDS).map(key => [key, options[key] ?? authored[key]]).filter(([, value]) => value !== undefined));
+}
+
+function worldSettingsReceipt(settings) {
+  const encodeNumber = value => Number.isSafeInteger(value) ? value : typeof value === 'number' && Number.isFinite(value) ? String(value) : fail('STUDIO_WB_SOLVER_INVALID', 'RSR world settings must contain finite numbers');
+  return Object.fromEntries(Object.entries(settings).map(([key, value]) => [key, key === 'gravity'
+    ? {x: encodeNumber(value.x), y: encodeNumber(value.y), z: encodeNumber(value.z)}
+    : encodeNumber(value)]));
+}
+
+function verifyRuntimeWorldSettings(expected, runtime) {
+  if (!expected) return true;
+  const config = runtime?.binding?.config;
+  if (!config) return false;
+  const actual = Object.fromEntries(Object.keys(expected).map(key => [key, config[WORLD_CONFIG_FIELDS[key]]]));
+  return rootHash(expected) === rootHash(worldSettingsReceipt(actual));
+}
+
 function aetherProjectionLosses(bundle, { assetBindingReady = false, networkBindingReady = false, jointBindings = aetherJointBindings(bundle), worldCollections = aetherWorldCollections(bundle) } = {}) {
   const ir = bundle.worldBody.ir;
   const losses = [];
@@ -900,6 +933,7 @@ function createAetherEntityStateProjection(bundle, options = {}) {
     },
     losses,
     batch,
+    worldSettings: worldSettingsReceipt(aetherWorldSettings(bundle, options)),
     ...(assetBindingReady && assetInstances.length > 0 ? {
       assetBindingPlan: {
         format: 'taowind.world-body.aether-asset-instance-plan.v0.1',
@@ -927,10 +961,12 @@ export async function projectStudioWorldBodyCandidateToRealityCell(bundle, optio
   const networkBinding = aetherNetworkBindingPlan(bundle);
   const assetBindingReady = aetherAssetBindingReady(bundle, runtimeOptions, assetInstances);
   const networkBindingReady = bindNetworkObserver === true && networkBinding !== null;
-  const projection = createAetherEntityStateProjection(bundle, { allowLossyProjection, assetBindingReady, networkBindingReady });
+  const worldSettings = aetherWorldSettings(bundle, runtimeOptions);
+  const projection = createAetherEntityStateProjection(bundle, { ...worldSettings, allowLossyProjection, assetBindingReady, networkBindingReady });
   const { projectKernelStateToRealityCell, verifyRealityCellState } = await import('@taowind/aether-rncs-bridge');
   const runtimeOptionsWithBindings = {
     ...runtimeOptions,
+    ...worldSettings,
     ...(assetBindingReady && assetInstances.length > 0 ? {
       assetCatalog: runtimeOptions.assetCatalog ?? aetherAssetRuntimeCatalog(runtimeOptions),
       assetSceneInstances: assetInstances.map(instance => ({ assetId: instance.assetId, instanceId: instance.instanceId, placement: instance.placement })),
@@ -943,6 +979,7 @@ export async function projectStudioWorldBodyCandidateToRealityCell(bundle, optio
     } : {}),
   };
   const runtime = await projectKernelStateToRealityCell(projection.batch, runtimeOptionsWithBindings);
+  if (!verifyRuntimeWorldSettings(projection.worldSettings, runtime)) fail('STUDIO_WB_AETHER_WORLD_SETTINGS_MISMATCH', 'Aether Reality Cell solver settings differ from the projection');
   if (!verifyRuntimeJointBindings(projection.batch, runtime)) fail('STUDIO_WB_AETHER_JOINT_BINDING_INCOMPLETE', 'Aether Reality Cell joint constraints differ from the projected batch');
   if (!verifyRuntimeWorldCollections(projection.batch, runtime)) fail('STUDIO_WB_AETHER_WORLD_COLLECTION_INCOMPLETE', 'Aether Reality Cell materials or listeners differ from the projected batch');
   const cellVerification = verifyRealityCellState(runtime.cellState);
@@ -984,6 +1021,7 @@ export function verifyStudioWorldBodyAetherProjection(result) {
     if (rootHash(batchBase) !== batchRoot) return false;
     const { projectionRoot, runtime, receipt, ...projectionBase } = result;
     if (rootHash(projectionBase) !== projectionRoot) return false;
+    if (!verifyRuntimeWorldSettings(result.worldSettings, runtime)) return false;
     if (!verifyRuntimeJointBindings(result.batch, runtime)) return false;
     if (!verifyRuntimeWorldCollections(result.batch, runtime)) return false;
     if (result.assetBindingPlan) {
