@@ -36,7 +36,7 @@ Changing a `visualOnlyOffset` may change visual/body-map/frame roots, but it mus
 
 ## Event delivery candidate
 
-`src/event-runtime.mjs` exposes the candidate delivery runtime for `worldEventState`. `createWorldBodyEventDeliveryPlan()` assigns a unique delivery key to each authority-bound route. Use `dispatchTickAsync()` or `dispatchAllAsync()` to wait for Promise-based providers. `dispatchTick()` reports `provider-pending` when a provider has yet to finish. While delivery is pending, retries leave the active delivery in progress. A completed receipt can bind the provider's SHA-256 `outputRoot`. Missing, rejected, and failed deliveries can be retried.
+`src/event-runtime.mjs` exposes the candidate delivery runtime for `worldEventState`. `createWorldBodyEventDeliveryPlan()` assigns a unique delivery key to each authority-bound route and orders routes by tick and event sequence. Use `dispatchTickAsync()` or `dispatchAllAsync()` to wait for Promise-based providers. `dispatchTick()` reports `provider-pending` when a provider has yet to finish. While an asynchronous tick is running, overlapping retries leave its deliveries in progress. A completed receipt can bind the provider's SHA-256 `outputRoot`. Missing, rejected, and failed deliveries can be retried.
 
 This runtime is a routing and evidence boundary, not an audio decoder, haptic driver, renderer, network transport, or authority commit path. Providers must be admitted by the caller, and browser/Build targets remain candidate-only until their concrete consumer providers and real-device evidence exist.
 

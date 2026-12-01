@@ -168,4 +168,22 @@ test('the standalone World Body event dispatcher waits for providers and drops c
   assert.equal(good.receipts.at(-1).provider_id, 'test:visual');
   assert.equal(good.pending_count, 0);
   assert.equal(snapshotStatus(await retry()), 'duplicate-suppressed');
+
+  const reversed = [
+    {...delivery, eventId: 'event:later', sequence: 1, deliveryKey: 'event:00:later'},
+    {...delivery, eventId: 'event:early', sequence: 0, deliveryKey: 'event:99:early'},
+  ];
+  const causalRuntime = createEvents({...plan, deliveries: reversed});
+  const callsInOrder = [];
+  let finishFirst;
+  causalRuntime.setProvider('visual', ({delivery: current}) => {
+    callsInOrder.push(current.eventId);
+    if (current.sequence === 0) return new Promise(resolve => { finishFirst = resolve; });
+  });
+  const queued = dispatch(causalRuntime);
+  assert.equal(snapshotStatus(await dispatch(causalRuntime)), 'provider-pending');
+  assert.deepEqual(callsInOrder, ['event:early']);
+  finishFirst(true);
+  assert.equal((await queued).delivered_count, 2);
+  assert.deepEqual(callsInOrder, ['event:early', 'event:later']);
 });

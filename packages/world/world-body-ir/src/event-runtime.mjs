@@ -54,13 +54,17 @@ export function createWorldBodyEventDeliveryPlan(ir) {
     sourceAuthorityRoot: event.sourceAuthorityRoot,
     deliveryKey: `${event.exactlyOnceKey}:${route.id}`,
   })));
-  const ordered = deliveries.sort((left, right) => compareUtf8(left.deliveryKey, right.deliveryKey));
-  const collision = ordered.find((delivery, index) => delivery.deliveryKey === ordered[index - 1]?.deliveryKey);
-  if (collision) fail('WORLD_BODY_EVENT_DELIVERY_KEY_DUPLICATE', 'Delivery keys must identify one event route', { deliveryKey: collision.deliveryKey });
+  const seen = new Set();
+  for (const {deliveryKey} of deliveries) {
+    if (seen.has(deliveryKey)) fail('WORLD_BODY_EVENT_DELIVERY_KEY_DUPLICATE', 'Delivery keys must identify one event route', { deliveryKey });
+    seen.add(deliveryKey);
+  }
+  deliveries.sort((left, right) => left.tick - right.tick || left.sequence - right.sequence
+    || compareUtf8(left.eventId, right.eventId) || compareUtf8(left.routeId, right.routeId));
   const base = {
     format: WORLD_BODY_EVENT_DELIVERY_PLAN_FORMAT,
     sourceWorldBodyRoot: ir.roots.worldBodyRoot,
-    deliveries: ordered,
+    deliveries,
   };
   return canonicalClone({ ...base, deliveryPlanRoot: semanticHash(base) });
 }
@@ -83,6 +87,7 @@ function deliveryReceipt({ delivery, status, providerId, attempt }) {
 
 export class WorldBodyEventRuntime {
   #inFlight = new Set();
+  #activeAsyncTicks = new Set();
 
   constructor({ ir, providers = {} } = {}) {
     const verification = verifyWorldBodyIR(ir);
@@ -107,24 +112,44 @@ export class WorldBodyEventRuntime {
 
   dispatchTick(tick) {
     const targetTick = requiredTick(tick);
+    if (this.#activeAsyncTicks.has(targetTick)) return this.#pendingTick(targetTick);
     const receipts = this.plan.deliveries.filter(item => item.tick === targetTick).map(delivery => this.#dispatchDelivery(delivery).receipt);
     return this.#tickReceipt(targetTick, receipts);
   }
 
   async dispatchTickAsync(tick) {
     const targetTick = requiredTick(tick);
-    const receipts = [];
-    for (const delivery of this.plan.deliveries.filter(item => item.tick === targetTick)) {
-      const { receipt, completion } = this.#dispatchDelivery(delivery);
-      receipts.push(completion ? await completion : receipt);
+    if (this.#activeAsyncTicks.has(targetTick)) return this.#pendingTick(targetTick);
+    this.#activeAsyncTicks.add(targetTick);
+    try {
+      const receipts = [];
+      for (const delivery of this.plan.deliveries.filter(item => item.tick === targetTick)) {
+        const { receipt, completion } = this.#dispatchDelivery(delivery);
+        receipts.push(completion ? await completion : receipt);
+      }
+      return this.#tickReceipt(targetTick, receipts);
+    } finally {
+      this.#activeAsyncTicks.delete(targetTick);
     }
-    return this.#tickReceipt(targetTick, receipts);
+  }
+
+  #nextAttempt(deliveryKey) {
+    const attempt = (this.attempts.get(deliveryKey) ?? 0) + 1;
+    this.attempts.set(deliveryKey, attempt);
+    return attempt;
+  }
+
+  #pendingTick(tick) {
+    const receipts = this.plan.deliveries.filter(item => item.tick === tick).map(delivery => {
+      const status = this.delivered.has(delivery.deliveryKey) ? 'duplicate-suppressed' : 'provider-pending';
+      return deliveryReceipt({ delivery, status, attempt: this.#nextAttempt(delivery.deliveryKey) });
+    });
+    return this.#tickReceipt(tick, receipts);
   }
 
   #dispatchDelivery(delivery) {
     const key = delivery.deliveryKey;
-    const attempt = (this.attempts.get(key) ?? 0) + 1;
-    this.attempts.set(key, attempt);
+    const attempt = this.#nextAttempt(key);
     const receipt = (status, providerId) => deliveryReceipt({ delivery, status, providerId, attempt });
     if (this.delivered.has(key)) return { receipt: receipt('duplicate-suppressed') };
     if (this.#inFlight.has(key)) return { receipt: receipt('provider-pending') };
@@ -133,7 +158,7 @@ export class WorldBodyEventRuntime {
 
     const complete = result => {
       const accepted = result !== false && (result?.status === undefined || result.status === 'delivered');
-      const settled = receipt(accepted ? 'delivered' : 'provider-rejected', result?.providerId ?? provider.providerId);
+      const settled = receipt(accepted ? 'delivered' : 'provider-rejected', String(result?.providerId ?? provider.providerId));
       if (accepted) {
         if (result?.outputRoot !== undefined) {
           if (!isSha256(result.outputRoot)) return receipt('provider-error', provider.providerId);
@@ -200,7 +225,7 @@ export class WorldBodyEventRuntime {
   }
 
   reset() {
-    if (this.#inFlight.size > 0) fail('WORLD_BODY_EVENT_PROVIDER_PENDING', 'Cannot reset while event deliveries are in progress');
+    if (this.#inFlight.size > 0 || this.#activeAsyncTicks.size > 0) fail('WORLD_BODY_EVENT_PROVIDER_PENDING', 'Cannot reset while event deliveries are in progress');
     this.delivered.clear();
     this.attempts.clear();
     return this;

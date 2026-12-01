@@ -113,3 +113,31 @@ test('distinct event routes cannot share an ambiguous exactly-once delivery key'
   const ir = createWorldBodyIR(input);
   assert.throws(() => createWorldBodyEventDeliveryPlan(ir), { code: 'WORLD_BODY_EVENT_DELIVERY_KEY_DUPLICATE' });
 });
+
+test('event routes execute by tick and sequence even when their opaque keys sort in reverse order', async () => {
+  const input = structuredClone(minimalWorldBodyIR);
+  const [event] = input.worldEventState.events;
+  const route = {id: 'route:one', consumer: 'audio', target: 'audio:one'};
+  input.worldEventState.events = [
+    {...event, id: 'event:late', tick: 13, exactlyOnceKey: 'key:first-alphabetically', routes: [route]},
+    {...event, id: 'event:second', sequence: 1, exactlyOnceKey: 'key:second-alphabetically', routes: [route]},
+    {...event, id: 'event:first', sequence: 0, exactlyOnceKey: 'key:third-alphabetically', routes: [route]},
+  ];
+  const ir = createWorldBodyIR(input);
+  assert.deepEqual(createWorldBodyEventDeliveryPlan(ir).deliveries.map(delivery => delivery.eventId), ['event:first', 'event:second', 'event:late']);
+  let release;
+  const waitForFirst = new Promise(resolve => { release = resolve; });
+  const calls = [];
+  const runtime = createWorldBodyEventRuntime({ ir, providers: {audio: ({delivery}) => {
+    calls.push(delivery.eventId);
+    if (delivery.eventId === 'event:first') return waitForFirst;
+  }} });
+  const firstDispatch = runtime.dispatchTickAsync(12);
+  const overlapping = await runtime.dispatchTickAsync(12);
+  assert.deepEqual(overlapping.receipts.map(receipt => receipt.status), ['provider-pending', 'provider-pending']);
+  assert.deepEqual(calls, ['event:first']);
+  release(true);
+  assert.deepEqual((await firstDispatch).receipts.map(receipt => receipt.status), ['delivered', 'delivered']);
+  await runtime.dispatchTickAsync(13);
+  assert.deepEqual(calls, ['event:first', 'event:second', 'event:late']);
+});

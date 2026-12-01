@@ -5,9 +5,15 @@ export function createBrowserWorldBodyEvents(plan) {
     if (!deliveriesByTick.has(delivery.tick)) deliveriesByTick.set(delivery.tick, []);
     deliveriesByTick.get(delivery.tick).push(delivery);
   }
+  const compareId = (left, right) => left === right ? 0 : left < right ? -1 : 1;
+  for (const deliveries of deliveriesByTick.values()) {
+    deliveries.sort((left, right) => left.sequence - right.sequence
+      || compareId(left.eventId, right.eventId) || compareId(left.routeId, right.routeId));
+  }
   const session = new AbortController();
   const delivered = new Set();
   const pending = new Set();
+  const activeTicks = new Set();
   const providers = new Map();
   const receipts = [];
 
@@ -80,8 +86,26 @@ export function createBrowserWorldBodyEvents(plan) {
   function dispatchWorldBodyEventTick(tick) {
     const deliveries = deliveriesByTick.get(tick);
     if (!deliveries) return;
-    const completions = deliveries.map(dispatch).filter(Boolean);
-    if (completions.length > 0) return Promise.all(completions);
+    if (activeTicks.has(tick)) {
+      for (const delivery of deliveries) {
+        if (pending.has(delivery.deliveryKey)) append(delivery, {status: 'provider-pending'});
+      }
+      return;
+    }
+    function drain(fromIndex) {
+      for (let index = fromIndex; index < deliveries.length; index++) {
+        const completion = dispatch(deliveries[index]);
+        if (completion) return completion.then(() => drain(index + 1));
+      }
+    }
+    activeTicks.add(tick);
+    let completion;
+    try {
+      completion = drain(0);
+      return completion?.finally(() => activeTicks.delete(tick));
+    } finally {
+      if (!completion) activeTicks.delete(tick);
+    }
   }
 
   return {dispatchWorldBodyEventTick, setProvider, snapshot, dispose: () => session.abort()};
