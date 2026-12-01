@@ -153,6 +153,23 @@ function mergeBody(body,patch={}){
   return out;
 }
 
+function compileSpatialEditorFrame(editor, snapshot, {width=null,height=null,qualityTier=null,includeContacts=null,includeSensoryEvents=null}={}) {
+  const {position_milli:position,rotation_mdeg:rotation}=editor.camera;
+  const scene=spatialEmbodimentSnapshotToVSRScene(snapshot,{
+    cameraPosition:[position.x/1000,position.y/1000,position.z/1000],
+    cameraRotationDeg:[rotation.x/1000,rotation.y/1000,rotation.z/1000],
+    includeContacts:includeContacts??editor.show_contacts,
+    includeSensoryEvents:includeSensoryEvents??editor.show_sensory,
+  });
+  const framePlan=compileSpatialFrame(scene,{
+    width:width??editor.viewport.width,height:height??editor.viewport.height,
+    qualityTier:qualityTier??editor.viewport.quality_tier,enableShadows:true,
+  });
+  const verification=verifySpatialFrame(framePlan);
+  if(!verification.ok)throw new StudioError('SPATIAL_FRAME_INVALID','',verification);
+  return {scene,framePlan,verification};
+}
+
 export class SpatialStudioSession{
   constructor(workspace){
     const validation=validateSpatialWorkspace(workspace);if(!validation.valid)throw new StudioError('SPATIAL_WORKSPACE_INVALID','',validation);
@@ -163,29 +180,109 @@ export class SpatialStudioSession{
   syncWorkspace(){this.workspace=sealSpatialWorkspace(this.workspace);}
   resetRuntime(){this.world=new SpatialEmbodimentWorld(this.config);this.lastSnapshot=this.world.snapshot();this.lastProjection=null;this.record('spatial.runtime-reset',{state_root:this.lastSnapshot.stateRoot});return this.lastSnapshot}
   rebuild(){this.syncWorkspace();return this.resetRuntime()}
+  #editWorld(event,data,change) {
+    const worldId=this.workspace.active_world_id;
+    const config=deep(this.config);
+    const editor=deep(this.workspace.editor);
+    change(config,editor);
+    const workspace=sealSpatialWorkspace({...this.workspace,editor,worlds:{...this.workspace.worlds,[worldId]:config}});
+    const world=new SpatialEmbodimentWorld(workspace.worlds[worldId]);
+    const snapshot=world.snapshot();
+    const frame=compileSpatialEditorFrame(workspace.editor,snapshot);
+    this.workspace=workspace;
+    this.world=world;
+    this.lastSnapshot=snapshot;
+    this.lastProjection=frame;
+    this.record(event,data);
+    this.record('spatial.runtime-reset',{state_root:snapshot.stateRoot});
+    return this.#inspection(frame);
+  }
   selectBody(bodyId){if(bodyId&&!this.config.bodies.some(b=>b.id===bodyId))throw new StudioError('SPATIAL_BODY_NOT_FOUND',bodyId);this.workspace.editor.selected_body_id=bodyId;const body=this.config.bodies.find(b=>b.id===bodyId);this.workspace.editor.selected_fixture_id=body?.fixtures?.[0]?.id??null;this.workspace.editor.selected_joint_id=null;this.syncWorkspace();return this.inspect()}
   selectJoint(jointId){if(jointId&&!this.config.joints?.some(j=>j.id===jointId))throw new StudioError('SPATIAL_JOINT_NOT_FOUND',jointId);this.workspace.editor.selected_joint_id=jointId;if(jointId)this.workspace.editor.selected_body_id=null;this.syncWorkspace();return this.inspect()}
   addBody({id=null,name=null,kind='dynamic',shape='box',position=vec(0,1000,0),size=vec(500,500,500),radius=400,halfHeight=650,materialId='material:object',tags=[]}={}){
     const bodyId=id??`body:${safeId(name??kind)}:${randomUUID().slice(0,8)}`;if(this.config.bodies.some(b=>b.id===bodyId))throw new StudioError('SPATIAL_BODY_ID_DUPLICATE',bodyId);
     const fixtureShape=shape==='sphere'?{type:'sphere',radius:q(radius)}:shape==='capsule'?{type:'capsule',radius:q(radius),halfHeight:q(halfHeight)}:{type:'box',halfExtents:vec(size.x,size.y,size.z)};
     const body={id:bodyId,kind,position:vec(position.x,position.y,position.z),fixtures:[{id:`${bodyId}:shape`,shape:fixtureShape,materialId,bodyZone:kind==='dynamic'?'object':'environment'}],massQ:kind==='dynamic'?1000000:undefined,tags:[...tags]};
-    this.config.bodies.push(body);this.workspace.editor.selected_body_id=bodyId;this.workspace.editor.selected_fixture_id=body.fixtures[0].id;this.record('spatial.body-added',{body_id:bodyId,kind,shape});this.rebuild();return this.inspect()}
-  patchBody(bodyId,patch={}){const i=this.config.bodies.findIndex(b=>b.id===bodyId);if(i<0)throw new StudioError('SPATIAL_BODY_NOT_FOUND',bodyId);this.config.bodies[i]=mergeBody(this.config.bodies[i],patch);this.record('spatial.body-patched',{body_id:bodyId,patch});this.rebuild();return this.inspect()}
-  patchFixture(bodyId,fixtureId,patch={}){const body=this.config.bodies.find(b=>b.id===bodyId);if(!body)throw new StudioError('SPATIAL_BODY_NOT_FOUND',bodyId);const i=body.fixtures.findIndex(f=>f.id===fixtureId);if(i<0)throw new StudioError('SPATIAL_FIXTURE_NOT_FOUND',fixtureId);const current=body.fixtures[i];body.fixtures[i]={...deep(current),...deep(patch),shape:mergeShape(current.shape,patch.shape)};this.record('spatial.fixture-patched',{body_id:bodyId,fixture_id:fixtureId,patch});this.rebuild();return this.inspect()}
-  removeBody(bodyId){const i=this.config.bodies.findIndex(b=>b.id===bodyId);if(i<0)throw new StudioError('SPATIAL_BODY_NOT_FOUND',bodyId);this.config.bodies.splice(i,1);this.config.characters=(this.config.characters??[]).filter(c=>c.bodyId!==bodyId);this.config.joints=(this.config.joints??[]).filter(j=>j.bodyA!==bodyId&&j.bodyB!==bodyId);this.workspace.editor.selected_body_id=this.config.bodies[0]?.id??null;this.workspace.editor.selected_joint_id=null;this.record('spatial.body-removed',{body_id:bodyId});this.rebuild();return this.inspect()}
-  addJoint({id=null,type='distance',bodyA,bodyB,restLength=1800,axis=vec(0,0,1000000)}={}){if(!bodyA||!bodyB)throw new StudioError('SPATIAL_JOINT_BODIES_REQUIRED');if(bodyA===bodyB)throw new StudioError('SPATIAL_JOINT_SELF_REFERENCE',bodyA);const ids=bodyIds(this.config);if(!ids.has(bodyA)||!ids.has(bodyB))throw new StudioError('SPATIAL_JOINT_BODY_MISSING');const jointId=id??`joint:${safeId(bodyA)}:${safeId(bodyB)}:${randomUUID().slice(0,6)}`;let joint;if(type==='ball')joint={id:jointId,type,bodyA,bodyB,localAnchorA:vec(),localAnchorB:vec(),stiffnessQ:900000,dampingQ:320000,breakForce:800000};else if(type==='hinge')joint={id:jointId,type,bodyA,bodyB,localAnchorA:vec(),localAnchorB:vec(),axis:vec(axis.x,axis.y,axis.z),motorSpeedDeg:0,maxMotorTorque:4500,lowerAngleDeg:-90000,upperAngleDeg:90000,breakForce:800000};else joint={id:jointId,type:'distance',bodyA,bodyB,restLength:q(restLength),stiffnessQ:850000,dampingQ:260000,breakForce:900000};this.config.joints??=[];this.config.joints.push(joint);this.workspace.editor.selected_joint_id=jointId;this.workspace.editor.selected_body_id=null;this.record('spatial.joint-added',{joint_id:jointId,type:joint.type,bodyA,bodyB});this.rebuild();return this.inspect()}
-  patchJoint(jointId,patch={}){
-    const i=(this.config.joints??[]).findIndex(j=>j.id===jointId);
-    if(i<0)throw new StudioError('SPATIAL_JOINT_NOT_FOUND',jointId);
-    const next={...deep(this.config.joints[i]),...deep(patch)};
-    if(next.type==='hinge'&&!hasValidHingeLimits(next))throw new StudioError('SPATIAL_HINGE_LIMITS_INVALID',jointId);
-    this.config.joints[i]=next;
-    this.record('spatial.joint-patched',{joint_id:jointId,patch});
-    this.rebuild();
-    return this.inspect();
+    return this.#editWorld('spatial.body-added',{body_id:bodyId,kind,shape},(config,editor)=>{
+      config.bodies.push(body);
+      editor.selected_body_id=bodyId;
+      editor.selected_fixture_id=body.fixtures[0].id;
+    });
   }
-  removeJoint(jointId){const i=(this.config.joints??[]).findIndex(j=>j.id===jointId);if(i<0)throw new StudioError('SPATIAL_JOINT_NOT_FOUND',jointId);this.config.joints.splice(i,1);this.workspace.editor.selected_joint_id=null;this.record('spatial.joint-removed',{joint_id:jointId});this.rebuild();return this.inspect()}
-  upsertCharacter(spec){if(!spec?.id||!spec?.bodyId)throw new StudioError('SPATIAL_CHARACTER_INVALID');if(!this.config.bodies.some(b=>b.id===spec.bodyId))throw new StudioError('SPATIAL_CHARACTER_BODY_MISSING',spec.bodyId);this.config.characters??=[];const i=this.config.characters.findIndex(c=>c.id===spec.id),next={walkSpeed:4200,acceleration:18000,airControlQ:260000,jumpSpeed:5600,footstepDistance:620,leftFootZone:'foot.left',rightFootZone:'foot.right',...deep(spec)};if(i<0)this.config.characters.push(next);else this.config.characters[i]=next;this.workspace.editor.selected_character_id=next.id;this.record('spatial.character-upserted',{character_id:next.id,body_id:next.bodyId});this.rebuild();return this.inspect()}
+  patchBody(bodyId,patch={}) {
+    return this.#editWorld('spatial.body-patched',{body_id:bodyId,patch},config=>{
+      const index=config.bodies.findIndex(body=>body.id===bodyId);
+      if(index<0)throw new StudioError('SPATIAL_BODY_NOT_FOUND',bodyId);
+      config.bodies[index]=mergeBody(config.bodies[index],patch);
+    });
+  }
+  patchFixture(bodyId,fixtureId,patch={}) {
+    return this.#editWorld('spatial.fixture-patched',{body_id:bodyId,fixture_id:fixtureId,patch},config=>{
+      const body=config.bodies.find(body=>body.id===bodyId);
+      if(!body)throw new StudioError('SPATIAL_BODY_NOT_FOUND',bodyId);
+      const index=body.fixtures.findIndex(fixture=>fixture.id===fixtureId);
+      if(index<0)throw new StudioError('SPATIAL_FIXTURE_NOT_FOUND',fixtureId);
+      const current=body.fixtures[index];
+      body.fixtures[index]={...deep(current),...deep(patch),shape:mergeShape(current.shape,patch.shape)};
+    });
+  }
+  removeBody(bodyId) {
+    return this.#editWorld('spatial.body-removed',{body_id:bodyId},(config,editor)=>{
+      const index=config.bodies.findIndex(body=>body.id===bodyId);
+      if(index<0)throw new StudioError('SPATIAL_BODY_NOT_FOUND',bodyId);
+      config.bodies.splice(index,1);
+      config.characters=(config.characters??[]).filter(character=>character.bodyId!==bodyId);
+      config.joints=(config.joints??[]).filter(joint=>joint.bodyA!==bodyId&&joint.bodyB!==bodyId);
+      editor.selected_body_id=config.bodies[0]?.id??null;
+      editor.selected_joint_id=null;
+    });
+  }
+  addJoint({id=null,type='distance',bodyA,bodyB,restLength=1800,axis=vec(0,0,1000000)}={}) {
+    if(!bodyA||!bodyB)throw new StudioError('SPATIAL_JOINT_BODIES_REQUIRED');
+    if(bodyA===bodyB)throw new StudioError('SPATIAL_JOINT_SELF_REFERENCE',bodyA);
+    const ids=bodyIds(this.config);
+    if(!ids.has(bodyA)||!ids.has(bodyB))throw new StudioError('SPATIAL_JOINT_BODY_MISSING');
+    const jointId=id??`joint:${safeId(bodyA)}:${safeId(bodyB)}:${randomUUID().slice(0,6)}`;
+    let joint;
+    if(type==='ball')joint={id:jointId,type,bodyA,bodyB,localAnchorA:vec(),localAnchorB:vec(),stiffnessQ:900000,dampingQ:320000,breakForce:800000};
+    else if(type==='hinge')joint={id:jointId,type,bodyA,bodyB,localAnchorA:vec(),localAnchorB:vec(),axis:vec(axis.x,axis.y,axis.z),motorSpeedDeg:0,maxMotorTorque:4500,lowerAngleDeg:-90000,upperAngleDeg:90000,breakForce:800000};
+    else joint={id:jointId,type:'distance',bodyA,bodyB,restLength:q(restLength),stiffnessQ:850000,dampingQ:260000,breakForce:900000};
+    return this.#editWorld('spatial.joint-added',{joint_id:jointId,type:joint.type,bodyA,bodyB},(config,editor)=>{
+      config.joints??=[];
+      config.joints.push(joint);
+      editor.selected_joint_id=jointId;
+      editor.selected_body_id=null;
+    });
+  }
+  patchJoint(jointId,patch={}) {
+    return this.#editWorld('spatial.joint-patched',{joint_id:jointId,patch},config=>{
+      const index=(config.joints??[]).findIndex(joint=>joint.id===jointId);
+      if(index<0)throw new StudioError('SPATIAL_JOINT_NOT_FOUND',jointId);
+      const next={...deep(config.joints[index]),...deep(patch)};
+      if(next.type==='hinge'&&!hasValidHingeLimits(next))throw new StudioError('SPATIAL_HINGE_LIMITS_INVALID',jointId);
+      config.joints[index]=next;
+    });
+  }
+  removeJoint(jointId) {
+    return this.#editWorld('spatial.joint-removed',{joint_id:jointId},(config,editor)=>{
+      const index=(config.joints??[]).findIndex(joint=>joint.id===jointId);
+      if(index<0)throw new StudioError('SPATIAL_JOINT_NOT_FOUND',jointId);
+      config.joints.splice(index,1);
+      editor.selected_joint_id=null;
+    });
+  }
+  upsertCharacter(spec) {
+    if(!spec?.id||!spec?.bodyId)throw new StudioError('SPATIAL_CHARACTER_INVALID');
+    if(!this.config.bodies.some(body=>body.id===spec.bodyId))throw new StudioError('SPATIAL_CHARACTER_BODY_MISSING',spec.bodyId);
+    const next={walkSpeed:4200,acceleration:18000,airControlQ:260000,jumpSpeed:5600,footstepDistance:620,leftFootZone:'foot.left',rightFootZone:'foot.right',...deep(spec)};
+    return this.#editWorld('spatial.character-upserted',{character_id:next.id,body_id:next.bodyId},(config,editor)=>{
+      config.characters??=[];
+      const index=config.characters.findIndex(character=>character.id===next.id);
+      if(index<0)config.characters.push(next);
+      else config.characters[index]=next;
+      editor.selected_character_id=next.id;
+    });
+  }
   setCamera({positionMilli,rotationMdeg,fovMdeg,qualityTier,width,height,showContacts,showSensory,showGrid}={}){const e=this.workspace.editor;if(positionMilli)e.camera.position_milli={...e.camera.position_milli,...deep(positionMilli)};if(rotationMdeg)e.camera.rotation_mdeg={...e.camera.rotation_mdeg,...deep(rotationMdeg)};if(fovMdeg!==undefined)e.camera.fov_mdeg=q(fovMdeg);if(qualityTier)e.viewport.quality_tier=qualityTier;if(width)e.viewport.width=Math.max(160,q(width));if(height)e.viewport.height=Math.max(90,q(height));if(showContacts!==undefined)e.show_contacts=Boolean(showContacts);if(showSensory!==undefined)e.show_sensory=Boolean(showSensory);if(showGrid!==undefined)e.show_grid=Boolean(showGrid);this.syncWorkspace();this.record('spatial.camera-changed',{camera:e.camera,viewport:e.viewport});return this.inspect()}
   command(command){const next={...deep(command),id:command.id??`command:${randomUUID()}`,tick:command.tick??this.world.tick+1};const result=this.world.step([next]);this.lastSnapshot=result.snapshot;this.record('spatial.command',{command:next,event_count:result.events.length,state_root:this.lastSnapshot.stateRoot});return this.inspect()}
   step({commands=[]}={}){const normalized=commands.map(c=>({...deep(c),id:c.id??`command:${randomUUID()}`,tick:c.tick??this.world.tick+1}));const result=this.world.step(normalized);this.lastSnapshot=result.snapshot;this.record('spatial.step',{tick:this.lastSnapshot.tick,commands:normalized.length,events:result.events.length,state_root:this.lastSnapshot.stateRoot});return this.inspect()}
@@ -193,13 +290,18 @@ export class SpatialStudioSession{
   reset(){this.resetRuntime();return this.inspect()}
   createSnapshot(label='snapshot'){const snapshot=deep(this.lastSnapshot),entry={snapshot_id:`spatial-snapshot:${randomUUID()}`,label,tick:snapshot.tick,state_root:snapshot.stateRoot,snapshot};this.snapshots.push(entry);if(this.snapshots.length>50)this.snapshots.shift();this.record('spatial.snapshot-created',{snapshot_id:entry.snapshot_id,tick:entry.tick,state_root:entry.state_root});return entry}
   restoreSnapshot(snapshotId){const entry=this.snapshots.find(s=>s.snapshot_id===snapshotId);if(!entry)throw new StudioError('SPATIAL_SNAPSHOT_NOT_FOUND',snapshotId);this.world=SpatialEmbodimentWorld.fromSnapshot(entry.snapshot);this.lastSnapshot=this.world.snapshot();this.record('spatial.snapshot-restored',{snapshot_id:snapshotId,tick:this.lastSnapshot.tick,state_root:this.lastSnapshot.stateRoot});return this.inspect()}
-  compileFrame({width=null,height=null,qualityTier=null,includeContacts=null,includeSensoryEvents=null}={}){const e=this.workspace.editor,position=e.camera.position_milli,rotation=e.camera.rotation_mdeg;const scene=spatialEmbodimentSnapshotToVSRScene(this.lastSnapshot,{cameraPosition:[position.x/1000,position.y/1000,position.z/1000],cameraRotationDeg:[rotation.x/1000,rotation.y/1000,rotation.z/1000],includeContacts:includeContacts??e.show_contacts,includeSensoryEvents:includeSensoryEvents??e.show_sensory});const framePlan=compileSpatialFrame(scene,{width:width??e.viewport.width,height:height??e.viewport.height,qualityTier:qualityTier??e.viewport.quality_tier,enableShadows:true});const verification=verifySpatialFrame(framePlan);if(!verification.ok)throw new StudioError('SPATIAL_FRAME_INVALID','',verification);this.lastProjection={scene,framePlan,verification};return this.lastProjection}
+  compileFrame(options={}) {
+    const projection=compileSpatialEditorFrame(this.workspace.editor,this.lastSnapshot,options);
+    this.lastProjection=projection;
+    return projection;
+  }
   renderReference({width=480,height=270,qualityTier='balanced'}={}){const e=this.workspace.editor,position=e.camera.position_milli,rotation=e.camera.rotation_mdeg;const result=projectSpatialEmbodiment(this.lastSnapshot,{width,height,qualityTier,cameraPosition:[position.x/1000,position.y/1000,position.z/1000],cameraRotationDeg:[rotation.x/1000,rotation.y/1000,rotation.z/1000],includeContacts:e.show_contacts,includeSensoryEvents:e.show_sensory});this.lastProjection={scene:result.scene,framePlan:result.framePlan,verification:{ok:result.frameVerified,diagnostics:[]},pixelRoot:result.pixelRoot,projectionRoot:result.projectionRoot};return result}
   createReplayBundle({ticks=1,commands=[],checkpointEvery=1,branchId=null,metadata={}}={}){const e=this.workspace.editor,position=e.camera.position_milli,rotation=e.camera.rotation_mdeg,startTick=this.lastSnapshot.tick,normalized=commands.map((command,index)=>({...deep(command),id:command.id??`studio-replay-command:${startTick+1}:${index+1}`,tick:command.tick??startTick+1})),bundle=createSpatialReplayBundle({initialSnapshot:this.lastSnapshot,commands:normalized,ticks,checkpointEvery,branchId:branchId??`branch:studio:${this.config.worldId}:${startTick}`,projectionOptions:{width:e.viewport.width,height:e.viewport.height,qualityTier:e.viewport.quality_tier,cameraPosition:[position.x/1000,position.y/1000,position.z/1000],cameraRotationDeg:[rotation.x/1000,rotation.y/1000,rotation.z/1000],includeContacts:e.show_contacts,includeSensoryEvents:e.show_sensory},metadata:{workspace_root:this.workspace.workspace_root,world_id:this.config.worldId,source_state_root:this.lastSnapshot.stateRoot,...deep(metadata)}});this.record('spatial.replay-bundle-created',{bundle_root:bundle.bundle_root,branch_id:bundle.branch_id,checkpoint_count:bundle.checkpoints.length});return bundle}
   createReplayBranch(bundle,options={}){const branch=createSpatialReplayBranch(bundle,options);this.record('spatial.replay-branch-created',{bundle_root:branch.bundle_root,parent_bundle_root:branch.parent_bundle_root,branch_id:branch.branch_id});return branch}
   compareReplayBranches(left,right){const comparison=compareSpatialReplayBranches(left,right);this.record('spatial.replay-branches-compared',{comparison_root:comparison.comparison_root,same_state:comparison.same_state,same_frame:comparison.same_frame});return comparison}
   causalDelta(baseRealityRoot=this.config.reality?.realityRoot??'rfe:uncommitted'){return spatialEmbodimentSnapshotToCausalDelta(this.lastSnapshot,baseRealityRoot)}
-  inspect(){const selectedBody=this.config.bodies.find(b=>b.id===this.workspace.editor.selected_body_id)??null,selectedJoint=(this.config.joints??[]).find(j=>j.id===this.workspace.editor.selected_joint_id)??null;const frame=this.compileFrame();return{format:'reality-studio.spatial-session.v1.4',version:SPATIAL_STUDIO_VERSION,workspace:deep(this.workspace),validation:validateSpatialWorkspace(this.workspace),config:deep(this.config),snapshot:deep(this.lastSnapshot),selected_body:deep(selectedBody),selected_joint:deep(selectedJoint),frame:{frame_root:frame.framePlan.frameRoot,command_root:frame.framePlan.commandRoot,geometry_root:frame.framePlan.geometryRoot,material_root:frame.framePlan.materialRoot,stats:deep(frame.framePlan.stats),viewport:deep(frame.framePlan.viewport),verified:frame.verification.ok},causal_delta:this.causalDelta(),snapshots:this.snapshots.map(({snapshot,...x})=>deep(x)),event_tail:deep(this.events.slice(-80)),versions:{studio:SPATIAL_STUDIO_VERSION,rsr:SPATIAL_EMBODIMENT_VERSION,rsr_vsr:SPATIAL_EMBODIMENT_VSR_VERSION,vsr:VSR_SPATIAL_REALITY_VERSION}}}
+  inspect(){return this.#inspection(this.compileFrame());}
+  #inspection(frame){const selectedBody=this.config.bodies.find(b=>b.id===this.workspace.editor.selected_body_id)??null,selectedJoint=(this.config.joints??[]).find(j=>j.id===this.workspace.editor.selected_joint_id)??null;return{format:'reality-studio.spatial-session.v1.4',version:SPATIAL_STUDIO_VERSION,workspace:deep(this.workspace),validation:validateSpatialWorkspace(this.workspace),config:deep(this.config),snapshot:deep(this.lastSnapshot),selected_body:deep(selectedBody),selected_joint:deep(selectedJoint),frame:{frame_root:frame.framePlan.frameRoot,command_root:frame.framePlan.commandRoot,geometry_root:frame.framePlan.geometryRoot,material_root:frame.framePlan.materialRoot,stats:deep(frame.framePlan.stats),viewport:deep(frame.framePlan.viewport),verified:frame.verification.ok},causal_delta:this.causalDelta(),snapshots:this.snapshots.map(({snapshot,...x})=>deep(x)),event_tail:deep(this.events.slice(-80)),versions:{studio:SPATIAL_STUDIO_VERSION,rsr:SPATIAL_EMBODIMENT_VERSION,rsr_vsr:SPATIAL_EMBODIMENT_VSR_VERSION,vsr:VSR_SPATIAL_REALITY_VERSION}}}
   exportArtifacts(){const frame=this.compileFrame(),delta=this.causalDelta(),manifest=createSpatialRuntimeManifest({workspace:this.workspace,snapshot:this.lastSnapshot,framePlan:frame.framePlan,causalDelta:delta});return{spatial_workspace:deep(this.workspace),spatial_world:deep(this.config),spatial_snapshot:deep(this.lastSnapshot),spatial_scene:deep(frame.scene),spatial_frame_plan:deep(frame.framePlan),spatial_causal_delta:delta,spatial_runtime_manifest:manifest}}
 }
 

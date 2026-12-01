@@ -55,3 +55,34 @@ test('invalid hinge limits preserve the Studio joint and workspace root', () => 
   session.patchJoint('joint:limited', {lowerAngleDeg: -12000, upperAngleDeg: 34000});
   assert.equal(session.config.joints.find(joint => joint.id === 'joint:limited').lowerAngleDeg, -12000);
 });
+
+test('rejected spatial world edits preserve the Studio draft and running world', () => {
+  const session = new UnifiedManufacturingSession(project());
+  session.spatialAddJoint({id:'joint:atomic',bodyA:'avatar',bodyB:'crate-a'});
+  session.spatial.step();
+  const previous = {
+    project:structuredClone(session.project),
+    world:session.spatial.world,
+    inspection:session.spatial.inspect(),
+    history:session.history_index,
+  };
+  const rejected = [
+    [() => session.spatialPatchBody('crate-a',{inertiaQ:{x:0,y:5000000,z:5000000}}), /inertiaQ/],
+    [() => session.spatialPatchFixture('crate-a','crate-a:shape',{shape:{type:'sphere',radius:0}}), /radius/],
+    [() => session.spatialPatchJoint('joint:atomic',{bodyB:'missing'}), /references missing body/],
+    [() => session.spatialAddBody({id:'body:malformed',shape:'sphere',radius:0}), /radius/],
+  ];
+  for (const [operation, diagnostic] of rejected) {
+    assert.throws(operation, diagnostic);
+    assert.deepEqual(session.project, previous.project);
+    assert.equal(session.spatial.world, previous.world);
+    assert.deepEqual(session.spatial.inspect(), previous.inspection);
+    assert.equal(session.history_index, previous.history);
+  }
+  const inertiaQ={x:13000000,y:10000000,z:5000000};
+  const retry=session.spatialPatchBody('crate-a',{inertiaQ});
+  assert.deepEqual(retry.spatial.snapshot.bodies.find(body=>body.id==='crate-a').inertiaQ,inertiaQ);
+  assert.equal(retry.spatial.snapshot.tick,0);
+  assert.ok(retry.spatial.frame.verified);
+  assert.notEqual(session.project.project_root,previous.project.project_root);
+});
