@@ -100,3 +100,31 @@ test('a malformed build document is reported and rebuilt as a cache miss', t => 
     assert.equal(verifyBuild(directory).valid, true);
   }
 });
+
+test('a changed browser runtime invalidates the build cache without changing the project identity', t => {
+  const output = dir();
+  t.after(() => fs.rmSync(output, {recursive: true, force: true}));
+  const request = req(output, ['web-release', 'web-single']);
+  const before = buildProject(request);
+  const marker = '// build cache test runtime revision';
+  const readFile = fs.readFileSync;
+  t.mock.method(fs, 'readFileSync', (file, options) => {
+    const data = readFile(file, options);
+    return typeof file === 'string' && path.basename(file) === 'vsr-spatial-browser.js' && typeof data === 'string'
+      ? `${data}\n${marker}\n` : data;
+  });
+  const after = buildProject(request);
+  assert.equal(after.cache_hit, false);
+  assert.equal(after.build_id, before.build_id);
+  assert.equal(after.semantic_request_root, before.semantic_request_root);
+  assert.notEqual(after.implementation_root, before.implementation_root);
+  assert.notEqual(after.build_key, before.build_key);
+  assert.equal(readJson(path.join(output, 'build-graph.json')).implementation_root, after.implementation_root);
+  assert.equal(readJson(path.join(output, 'integrity-manifest.json')).implementation_root, after.implementation_root);
+  const single = fs.readdirSync(path.join(output, 'web-single')).find(file => file.endsWith('.html'));
+  for (const target of [path.join('web-release', 'spatial3d-runtime.js'), path.join('web-single', single)]) {
+    assert.ok(fs.readFileSync(path.join(output, target), 'utf8').includes(marker));
+  }
+  assert.equal(verifyBuild(output).valid, true);
+  assert.equal(buildProject(request).cache_hit, true);
+});

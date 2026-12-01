@@ -121,7 +121,16 @@ export function createBuildIdentity(request,project,inputs={}){
   const embeddedEventPlan=request.presentation_candidate?.presentation?.event_delivery_plan?null:selectBuildWorldBodyEventPlan(project);
   const semantic={fabric_version:BUILD_VERSION,project_root:project.project_root??rootHash(project),targets:request.targets,mode:request.mode,quality_profile:request.quality_profile,app:request.app,policy:request.policy,asset_database:{enabled:request.asset_database?.enabled===true,source_roots:request.asset_database?.source_roots??[],profiles:request.asset_database?.profiles??['runtime'],recursive:request.asset_database?.recursive!==false,materialize:request.asset_database?.materialize!==false,database_root:inputs.asset_database_root??null},asset_cache:{enabled:request.asset_cache?.enabled!==false,max_bytes:request.asset_cache?.max_bytes??null,persist_accesses:request.asset_cache?.persist_accesses===true},presentation_candidate_root:request.presentation_candidate?.presentation?.presentation_root??null,...(embeddedEventPlan?{world_body_event_plan_root:embeddedEventPlan.deliveryPlanRoot}:{}),network_compilation_root:inputs.network_compilation_root??null,build_time:request.build_time,runtime_trace:request.runtime_trace,spatial_trace:request.spatial_trace,metadata:request.metadata};
   const semantic_request_root=rootHash(semantic),value={semantic_request_root,...semantic};
-  return{build_id:`build:${rootHash(value).slice(0,24)}`,build_key:rootHash(value),semantic_request_root,safe_title:safeName(request.app.title),project_root:semantic.project_root};
+  const requestIdentity = rootHash(value);
+  const implementation = inputs.implementation_root ? {implementation_root: inputs.implementation_root} : null;
+  return {
+    build_id: `build:${requestIdentity.slice(0,24)}`,
+    build_key: implementation ? rootHash({...value, ...implementation}) : requestIdentity,
+    ...implementation,
+    semantic_request_root,
+    safe_title: safeName(request.app.title),
+    project_root: semantic.project_root
+  };
 }
 
 export function assertRequest(request){const v=validateBuildRequest(request);if(!v.valid)throw new BuildError('BUILD_REQUEST_INVALID','',v);return request;}

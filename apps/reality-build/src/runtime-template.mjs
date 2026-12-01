@@ -61,6 +61,17 @@ export function buildBrowserUIInputRuntime(){
   return `(()=>{${canonical}${source}\nwindow.__RNCSUIInput__={UI_INPUT_VERSION,UI_TREE_FORMAT,INPUT_PROFILE_FORMAT,createDefaultUITree,createDefaultInputProfile,validateUITree,validateInputProfile,layoutUITree,hitTestUI,routePointerEvent,moveUIFocus,InputActionRuntime,compileUIInputManifest};})();`;
 }
 
+export function buildBrowserRuntimeSources() {
+  return {
+    runtimeSource: buildBrowserBehaviorRuntime(),
+    rsrRuntimeSource: buildBrowserRSRRuntime(),
+    spatial3dRuntimeSource: buildBrowserSpatial3DRuntime(),
+    gpuRuntimeSource: buildBrowserVSRRuntime(),
+    uiInputRuntimeSource: buildBrowserUIInputRuntime(),
+    gameSource: buildGameSource(),
+  };
+}
+
 export function buildGameSource(){return String.raw`/* Reality Build Fabric browser host */
 (()=>{
 const DATA=window.__REALITY_BUILD__;
