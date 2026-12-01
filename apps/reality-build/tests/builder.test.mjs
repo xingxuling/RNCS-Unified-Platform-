@@ -1,5 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import path from 'node:path';import fs from 'node:fs';import os from 'node:os';import {fileURLToPath} from 'node:url';
 import {normalizeBuildRequest,buildProject,verifyBuild,createBuildGraph,readJson,createBuildIdentity,verifySeal} from '../src/index.mjs';
+import {seal, sha256File, writeJson} from '../src/canonical.mjs';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..'),projectFile=path.join(root,'examples','冰境试炼.unified-project.json'),project=readJson(projectFile);
 function dir(){return fs.mkdtempSync(path.join(os.tmpdir(),'reality-build-'));}
 function req(out,targets=['web-single']){return normalizeBuildRequest({project_file:projectFile,output_dir:out,targets,app:{app_id:'com.taowind.testgame',title:'测试游戏',version_name:'1.0.0',version_code:1},build_time:'2026-07-01T00:00:00.000Z'});}
@@ -127,4 +128,23 @@ test('a changed browser runtime invalidates the build cache without changing the
   }
   assert.equal(verifyBuild(output).valid, true);
   assert.equal(buildProject(request).cache_hit, true);
+});
+
+test('the integrity manifest and receipt must agree on the verified build graph', t => {
+  const directory = dir();
+  t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
+  const receipt = buildProject(req(directory));
+  const file = path.join(directory, 'integrity-manifest.json');
+  const changed = seal({...readJson(file), graph_root: 'a'.repeat(64)}, 'integrity_root');
+  writeJson(file, changed);
+  const savedReceipt = readJson(path.join(directory, 'build-receipt.json'));
+  const coreFiles = savedReceipt.core_files.map(entry => entry.path === 'integrity-manifest.json'
+    ? {...entry, size: fs.statSync(file).size, sha256: sha256File(file)} : entry);
+  writeJson(path.join(directory, 'build-receipt.json'), seal({
+    ...savedReceipt, core_files: coreFiles, integrity_root: changed.integrity_root,
+  }, 'receipt_root'));
+  const verification = verifyBuild(directory);
+  assert.equal(verification.valid, false);
+  assert.ok(verification.errors.some(error => error.code === 'BUILD_INTEGRITY_CONTENT_MISMATCH'));
+  assert.notEqual(readJson(file).graph_root, receipt.graph_root);
 });
