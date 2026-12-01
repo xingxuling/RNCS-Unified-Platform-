@@ -44,7 +44,7 @@ function spatialConfig() {
   };
 }
 
-async function authorityPlan() {
+async function authorityPlan(options) {
   return compileRclAuthorityPlan(`reality RclRsrTerrainCandidate {
     facet rncs.world.world_id : Text = "world:rcl-rsr-spatial-bridge"
     facet rncs.spatial.command.raise.type : Text = "patch-heightfield"
@@ -54,7 +54,7 @@ async function authorityPlan() {
     facet rncs.spatial.command.raise.fixture_id : Text = "terrain:heightfield"
     facet rncs.spatial.command.raise.indices : Sequence = sequence_append(empty_sequence(), 4)
     facet rncs.spatial.command.raise.heights : Sequence = sequence_append(empty_sequence(), 600)
-  }`);
+  }`, options);
 }
 
 test('RCL authority plan lowers into the existing RSR/VSR session and replays', async () => {
@@ -116,6 +116,24 @@ test('RCL to RSR lowering rejects tampered command payloads before session execu
   const tampered = structuredClone(lowering);
   tampered.commands[0].samples[0].height = 601;
   assert.equal(verifyRclRsrSpatialLowering(tampered), false);
+});
+
+test('RCL Kernel batch targets the declared world, generation and upcoming ticks', async () => {
+  const plan = await authorityPlan({ baselineGeneration: 3 });
+  const config = spatialConfig();
+  config.reality.generation = 3;
+  const target = { worldId: config.worldId, generation: 3, generationRoot: GENERATION_ROOT, tick: 0 };
+  assert.throws(() => lowerRclSpatialCommandPlan(plan, { target: { ...target, worldId: 'world:other' } }), /RCL_RSR_SPATIAL_TARGET_WORLD_MISMATCH/);
+  assert.throws(() => lowerRclSpatialCommandPlan(plan, { target: { ...target, generation: 4 } }), /RCL_RSR_SPATIAL_TARGET_GENERATION_MISMATCH/);
+  assert.throws(() => lowerRclSpatialCommandPlan(plan, { target: { ...target, tick: 1 } }), /RCL_RSR_SPATIAL_TARGET_COMMAND_ALREADY_DUE/);
+
+  const { session, lowering } = createRclSpatialRealityEngineSession({ authorityPlan: plan, worldConfig: config });
+  assert.equal(lowering.kernel_command_batch.generation, 3);
+  const snapshot = session.spatialSnapshot();
+  const restored = createRclSpatialRealityEngineSession({ authorityPlan: plan, spatialWorld: { snapshot: () => snapshot } });
+  assert.equal(restored.lowering.kernel_command_batch.batch_root, lowering.kernel_command_batch.batch_root);
+  restored.session.propose(createRclSpatialEngineProposalInput({ authorityPlan: plan, snapshot }));
+  assert.equal(restored.session.simulate().spatial.snapshot.tick, 1);
 });
 
 test('Kernel command batch carries the RCL correction profile into RSR execution', async () => {

@@ -46,6 +46,11 @@ function kernelCommandBatch(parts, target) {
   const targetValue = targetDescriptor(target);
   if (!targetValue) return null;
   const { plan, commandPlan, physicalCommandProfile } = parts;
+  const world = plan.world_state_changes?.find(change => change.op === 'set' && change.path === 'world.world_id');
+  if (world && world.value !== targetValue.world_id) throw new Error('RCL_RSR_SPATIAL_TARGET_WORLD_MISMATCH');
+  const baseline = plan.candidate_branch?.baseline_generation;
+  if (baseline !== undefined && baseline !== targetValue.generation) throw new Error('RCL_RSR_SPATIAL_TARGET_GENERATION_MISMATCH');
+  if (commandPlan.commands.some(command => command.tick <= targetValue.tick)) throw new Error('RCL_RSR_SPATIAL_TARGET_COMMAND_ALREADY_DUE');
   return createEntityCommandBatch({
     ...targetValue,
     source: {
@@ -115,6 +120,7 @@ export function assertRclRsrSpatialLowering(lowering) {
   if (lowering.target_command_root !== rootHash(lowering.commands)) throw new Error('RCL_RSR_SPATIAL_TARGET_ROOT_MISMATCH');
   if (lowering.kernel_command_batch !== undefined) {
     assertEntityCommandBatch(lowering.kernel_command_batch);
+    if (lowering.commands.some(command => command.tick <= lowering.kernel_command_batch.tick)) throw new Error('RCL_RSR_SPATIAL_TARGET_COMMAND_ALREADY_DUE');
     if (lowering.kernel_command_batch.source.plan_id !== lowering.source_plan_id) throw new Error('RCL_RSR_SPATIAL_KERNEL_PLAN_ID_MISMATCH');
     if (lowering.kernel_command_batch.source.state_root !== lowering.source_state_root) throw new Error('RCL_RSR_SPATIAL_KERNEL_STATE_ROOT_MISMATCH');
     if (lowering.kernel_command_batch.source.command_plan_root !== lowering.source_command_plan_root) throw new Error('RCL_RSR_SPATIAL_KERNEL_SOURCE_ROOT_MISMATCH');
@@ -197,11 +203,13 @@ class RclSpatialRealityEngineSession extends SpatialRealityEngineSession {
 export function createRclSpatialRealityEngineSession({ authorityPlan, spatialTicks = null, ...options } = {}) {
   if (options.spatialCommands !== undefined) throw new Error('RCL_RSR_SPATIAL_COMMANDS_OVERRIDE_FORBIDDEN');
   const sourcePlan = authorityPlan?.plan ?? authorityPlan;
-  const beforeSnapshot = options.spatialSnapshot ?? options.initialSnapshot ?? null;
-  const lowering = lowerRclSpatialCommandPlan(authorityPlan, { target: targetFromRuntime({ snapshot: beforeSnapshot, spatialConfig: options.spatialConfig }) });
+  const beforeSnapshot = options.spatialWorld?.snapshot() ?? options.spatialSnapshot ?? options.initialSnapshot ?? null;
+  const spatialConfig = options.spatialConfig ?? options.worldConfig;
+  const lowering = lowerRclSpatialCommandPlan(authorityPlan, { target: targetFromRuntime({ snapshot: beforeSnapshot, spatialConfig }) });
   const ticks = spatialTicks ?? ticksForCommands(beforeSnapshot, lowering.commands);
   const session = new RclSpatialRealityEngineSession({
     ...options,
+    ...(options.spatialWorld ? { spatialWorld: null, spatialSnapshot: beforeSnapshot } : {}),
     realityId: options.realityId ?? `reality:rcl:${sourcePlan.plan_id}`,
     spatialCommands: lowering.kernel_command_batch.commands,
     spatialTicks: ticks,
