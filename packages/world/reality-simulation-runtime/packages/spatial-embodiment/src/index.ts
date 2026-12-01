@@ -1795,5 +1795,15 @@ export function spatialEmbodimentSnapshotToCausalDelta(snapshot: SpatialEmbodime
   const base = { format: 'rfe.spatial-embodiment-causal-delta.v0.6' as const, worldId: snapshot.worldId, baseRealityRoot, tick: snapshot.tick, facts, evidence }; return { ...base, deltaRoot: semanticHash(base) };
 }
 
+export function verifySpatialEmbodimentCausalDelta(delta: SpatialEmbodimentCausalDelta): boolean {
+  if (delta?.format !== 'rfe.spatial-embodiment-causal-delta.v0.6' || !Array.isArray(delta.facts)) return false;
+  try {
+    const {deltaRoot, ...payload} = delta;
+    return typeof deltaRoot === 'string' && semanticHash(payload) === deltaRoot;
+  } catch {
+    return false;
+  }
+}
+
 export * from './kernel-binding.js';
 export * from './ragf-binding.js';

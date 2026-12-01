@@ -103,6 +103,17 @@ test('tampering with a command or frame invalidates the replay bundle', () => {
   assert.ok(frameVerification.errors.some(error => error.includes('FRAME_INVALID') || error.includes('FRAME_ROOT_MISMATCH')));
 });
 
+test('archived causal facts must match their recorded integrity roots', () => {
+  const value = bundle();
+  value.checkpoints[0].causal_delta.facts[0].object.x += 1000;
+  value.final_causal_delta.evidence.bodyRoot = 'wrong-root';
+  const result = verifySpatialReplayBundle(value, {replay: false, includeResult: true});
+  assert.equal(result.valid, false);
+  assert.equal(result.result, null);
+  assert.ok(result.errors.includes('SPATIAL_REPLAY_CHECKPOINT_CAUSAL_CONTENT_MISMATCH:0'));
+  assert.ok(result.errors.includes('SPATIAL_REPLAY_FINAL_CAUSAL_CONTENT_MISMATCH'));
+});
+
 test('archive verification requires a complete, canonical checkpoint schedule', () => {
   const value = bundle({ticks:5,checkpointEvery:2});
   assert.deepEqual(value.checkpoints.map(checkpoint => checkpoint.tick), [2,4,5]);

@@ -2,6 +2,7 @@ import { rootHash } from '@taowind/rncs-core-contract';
 import {
   SpatialEmbodimentWorld,
   spatialEmbodimentSnapshotToCausalDelta,
+  verifySpatialEmbodimentCausalDelta,
   verifySpatialEmbodimentSnapshot,
 } from '@taowind/reality-simulation-runtime/spatial-embodiment';
 import {
@@ -321,11 +322,16 @@ function verifyBundleStructure(bundle) {
   catch (error) { errors.push(`SPATIAL_REPLAY_PROJECTION_ROOT_UNHASHABLE:${error.message}`); }
   checkProjection(errors, bundle?.initial_projection, 'SPATIAL_REPLAY_INITIAL_PROJECTION', bundle?.initial_projection?.scene_root, bundle?.initial_projection?.frame_root);
   checkProjection(errors, bundle?.final_projection, 'SPATIAL_REPLAY_FINAL_PROJECTION', bundle?.final_projection?.scene_root, bundle?.final_projection?.frame_root);
-  check(Boolean(bundle?.final_causal_delta), 'SPATIAL_REPLAY_FINAL_CAUSAL_MISSING');
-  if (initialValid && finalValid && bundle?.final_causal_delta) {
-    const expectedFinalCausal = spatialEmbodimentSnapshotToCausalDelta(final, initial.stateRoot);
-    check(expectedFinalCausal.deltaRoot === bundle.final_causal_delta.deltaRoot, 'SPATIAL_REPLAY_FINAL_CAUSAL_ROOT_MISMATCH');
-    check(bundle.final_causal_delta.tick === bundle.final_snapshot.tick, 'SPATIAL_REPLAY_FINAL_CAUSAL_TICK_MISMATCH');
+  const finalCausal = bundle?.final_causal_delta;
+  check(Boolean(finalCausal), 'SPATIAL_REPLAY_FINAL_CAUSAL_MISSING');
+  if (finalCausal) {
+    const causalValid = verifySpatialEmbodimentCausalDelta(finalCausal);
+    check(causalValid, 'SPATIAL_REPLAY_FINAL_CAUSAL_CONTENT_MISMATCH');
+    if (initialValid && finalValid && causalValid) {
+      const expectedFinalCausal = spatialEmbodimentSnapshotToCausalDelta(final, initial.stateRoot);
+      check(expectedFinalCausal.deltaRoot === finalCausal.deltaRoot, 'SPATIAL_REPLAY_FINAL_CAUSAL_ROOT_MISMATCH');
+      check(finalCausal.tick === final.tick, 'SPATIAL_REPLAY_FINAL_CAUSAL_TICK_MISMATCH');
+    }
   }
   if (!Array.isArray(bundle?.checkpoints) || bundle.checkpoints.length === 0) errors.push('SPATIAL_REPLAY_CHECKPOINTS_MISSING');
   else {
@@ -356,9 +362,14 @@ function verifyBundleStructure(bundle) {
       checkProjection(errors, { scene: checkpoint?.scene, frame_plan: checkpoint?.frame_plan }, `SPATIAL_REPLAY_CHECKPOINT_${index}`, checkpoint?.scene_root, checkpoint?.frame_root);
       const causal = checkpoint?.causal_delta;
       if (!causal || causal.deltaRoot !== checkpoint?.causal_delta_root) errors.push(`SPATIAL_REPLAY_CHECKPOINT_CAUSAL_ROOT_MISMATCH:${index}`);
-      if (causal && snapshotValid && typeof checkpoint.before_state_root === 'string') {
-        const expectedCausal = spatialEmbodimentSnapshotToCausalDelta(checkpoint.snapshot, checkpoint.before_state_root);
-        if (expectedCausal.deltaRoot !== causal.deltaRoot) errors.push(`SPATIAL_REPLAY_CHECKPOINT_CAUSAL_CONTENT_MISMATCH:${index}`);
+      if (causal) {
+        const causalValid = verifySpatialEmbodimentCausalDelta(causal);
+        let contentMatches = causalValid;
+        if (causalValid && snapshotValid && typeof checkpoint.before_state_root === 'string') {
+          const expected = spatialEmbodimentSnapshotToCausalDelta(checkpoint.snapshot, checkpoint.before_state_root);
+          contentMatches = expected.deltaRoot === causal.deltaRoot;
+        }
+        check(contentMatches, `SPATIAL_REPLAY_CHECKPOINT_CAUSAL_CONTENT_MISMATCH:${index}`);
       }
       if (commands && checkpoint) {
         const tickCommands = commands.filter(command => command.tick === checkpoint.tick);
@@ -389,6 +400,8 @@ function replayBundleInternal(bundle) {
   const options = bundle.projection_options ?? {};
   const endTick = bundle.initial_snapshot.tick + bundle.ticks;
   let finalSnapshot = world.snapshot();
+  const initialStateRoot = finalSnapshot.stateRoot;
+  const {sceneRoot: initialSceneRoot, frameRoot: initialFrameRoot} = projection(finalSnapshot, options);
   let finalProjection = null;
   for (let tick = bundle.initial_snapshot.tick + 1; tick <= endTick; tick += 1) {
     const beforeRoot = finalSnapshot.stateRoot;
@@ -397,7 +410,7 @@ function replayBundleInternal(bundle) {
     if (expected || tick === endTick) {
       const projected = projection(finalSnapshot, options);
       if (expected) checkpoints.push({
-        tick, stateRoot: finalSnapshot.stateRoot, frameRoot: projected.frameRoot,
+        tick, stateRoot: finalSnapshot.stateRoot, sceneRoot: projected.sceneRoot, frameRoot: projected.frameRoot,
         causalRoot: spatialEmbodimentSnapshotToCausalDelta(finalSnapshot, beforeRoot).deltaRoot,
         expected,
       });
@@ -406,7 +419,7 @@ function replayBundleInternal(bundle) {
   }
   finalProjection ??= projection(finalSnapshot, options);
   const finalCausal = spatialEmbodimentSnapshotToCausalDelta(finalSnapshot, bundle.initial_snapshot.stateRoot);
-  return { checkpoints, finalSnapshot, finalProjection, finalCausal };
+  return {initialStateRoot, initialSceneRoot, initialFrameRoot, checkpoints, finalSnapshot, finalProjection, finalCausal};
 }
 
 function evaluateSpatialReplayBundle(bundle, replay) {
@@ -416,12 +429,17 @@ function evaluateSpatialReplayBundle(bundle, replay) {
   if (errors.length === 0 && replay) {
     try {
       replayed = replayBundleInternal(bundle);
+      if (replayed.initialStateRoot !== bundle.initial_snapshot.stateRoot) errors.push('SPATIAL_REPLAY_INITIAL_STATE_ROOT_MISMATCH');
+      if (replayed.initialSceneRoot !== bundle.initial_projection.scene_root) errors.push('SPATIAL_REPLAY_INITIAL_SCENE_ROOT_MISMATCH');
+      if (replayed.initialFrameRoot !== bundle.initial_projection.frame_root) errors.push('SPATIAL_REPLAY_INITIAL_FRAME_ROOT_MISMATCH');
       for (const checkpoint of replayed.checkpoints) {
         if (checkpoint.stateRoot !== checkpoint.expected.state_root) errors.push(`SPATIAL_REPLAY_STATE_ROOT_MISMATCH:${checkpoint.tick}`);
+        if (checkpoint.sceneRoot !== checkpoint.expected.scene_root) errors.push(`SPATIAL_REPLAY_SCENE_ROOT_MISMATCH:${checkpoint.tick}`);
         if (checkpoint.frameRoot !== checkpoint.expected.frame_root) errors.push(`SPATIAL_REPLAY_FRAME_ROOT_MISMATCH:${checkpoint.tick}`);
         if (checkpoint.causalRoot !== checkpoint.expected.causal_delta_root) errors.push(`SPATIAL_REPLAY_CAUSAL_ROOT_MISMATCH:${checkpoint.tick}`);
       }
       if (replayed.finalSnapshot.stateRoot !== bundle.final_snapshot.stateRoot) errors.push('SPATIAL_REPLAY_FINAL_STATE_ROOT_MISMATCH');
+      if (replayed.finalProjection.sceneRoot !== bundle.final_projection.scene_root) errors.push('SPATIAL_REPLAY_FINAL_SCENE_ROOT_MISMATCH');
       if (replayed.finalProjection.frameRoot !== bundle.final_projection.frame_root) errors.push('SPATIAL_REPLAY_FINAL_FRAME_ROOT_MISMATCH');
       if (replayed.finalCausal.deltaRoot !== bundle.final_causal_delta.deltaRoot) errors.push('SPATIAL_REPLAY_FINAL_CAUSAL_ROOT_MISMATCH');
       deterministic = errors.length === 0;
