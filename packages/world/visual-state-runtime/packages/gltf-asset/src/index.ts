@@ -550,7 +550,8 @@ export function importGlbToSpatialScene(input:ArrayBuffer|Uint8Array,options:VSR
 
 export async function importGltfToSpatialSceneAsync(gltf:Json,options:VSRGltfImportOptions={}):Promise<VSRGltfImportResult>{
   const buffers=loadBuffers(gltf,options);
-  const decoded=new Map<number,VSRSpatialTexture>(),imageRoots:[number,string][]=[];
+  const decoded=new Map<number,{texture:VSRSpatialTexture;sampling:ReturnType<typeof textureSampling>}>();
+  const imageRoots:[number,string][]=[];
   if(options.imageDecoder)for(const texture of gltf.textures??[]){
     const source=resolveGltfTextureSource(texture);
     if(!source||!Number.isInteger(source.imageIndex)||decoded.has(source.imageIndex))continue;
@@ -559,11 +560,18 @@ export async function importGltfToSpatialSceneAsync(gltf:Json,options:VSRGltfImp
     const id=`texture:gltf:${imageIndex}`,sampler=gltf.samplers?.[texture.sampler]??{};
     const resolved=await options.imageDecoder({imageIndex,image,id,sampler,bytes,mimeType:image.mimeType});
     if(!resolved)continue;
-    decoded.set(imageIndex,resolved);
+    decoded.set(imageIndex,{texture:resolved,sampling:textureSampling(sampler)});
     if(options.sourceRoot===undefined||options.sourceRoot===null)imageRoots.push([imageIndex,cryptographicHashByteArray(bytes)]);
   }
   const sourceRoot=options.sourceRoot??(imageRoots.length?cryptographicHash({gltf,imageRoots}):cryptographicHash(gltf));
-  return importGltfToSpatialScene(gltf,{...options,sourceRoot,imageResolver:input=>decoded.get(input.imageIndex)??options.imageResolver?.(input)});
+  const imageResolver:VSRGltfImageResolver=input=>{
+    const cached=decoded.get(input.imageIndex);
+    if(!cached)return options.imageResolver?.(input);
+    const sampling=textureSampling(input.sampler);
+    if(sampling.wrapU===cached.sampling.wrapU&&sampling.wrapV===cached.sampling.wrapV&&sampling.filter===cached.sampling.filter)return cached.texture;
+    return {...cached.texture,...sampling};
+  };
+  return importGltfToSpatialScene(gltf,{...options,sourceRoot,imageResolver});
 }
 
 export async function importGlbToSpatialSceneAsync(input:ArrayBuffer|Uint8Array,options:VSRGltfImportOptions={}):Promise<VSRGltfImportResult>{

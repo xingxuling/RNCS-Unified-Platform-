@@ -159,6 +159,30 @@ test('strict glTF import requires every authored material texture binding',async
   assert.equal((await importGltfToSpatialSceneAsync(model,strict)).receipt.materialTextureBindingCount,0);
 });
 test('async glTF image decoding receives embedded image bytes and binds a texture',async()=>{const value=fixture() as any;value.images=[{uri:'data:image/png;base64,AAECAw==',mimeType:'image/png'}];let seen=0;const result=await importGltfToSpatialSceneAsync(value,{sceneId:'gltf-async-image',imageDecoder:async input=>{seen=input.bytes.length;return{id:input.id,width:1,height:1,pixels:[10,20,30,255],filter:'linear'}}});assert.equal(seen,4);assert.equal(result.scene.textures?.length,1);assert.equal(result.receipt.warnings.length,0);assert.equal(verifyGltfImportReceipt(result.receipt),true)});
+test('async glTF shares one decoded image across different authored samplers',async()=>{
+  const model=fixture() as any;
+  model.images=[{uri:'data:image/png;base64,AAECAw==',mimeType:'image/png'}];
+  model.samplers=[
+    {wrapS:33071,wrapT:33071,magFilter:9728},
+    {wrapS:10497,wrapT:10497,magFilter:9729},
+  ];
+  model.textures=[{source:0,sampler:0},{source:0,sampler:1}];
+  model.materials[0].emissiveTexture={index:1};
+  let decodes=0;
+  const result=await importGltfToSpatialSceneAsync(model,{
+    requireMaterialTextureBindings:true,
+    imageDecoder:async ({id})=>{
+      decodes++;
+      return {id,width:1,height:1,pixels:[20,90,170,255],wrapU:'clamp',wrapV:'clamp',filter:'nearest'};
+    },
+  });
+  const [base,emissive]=result.scene.textures!;
+  assert.equal(decodes,1);
+  assert.deepEqual([base!.wrapU,base!.wrapV,base!.filter],['clamp','clamp','nearest']);
+  assert.deepEqual([emissive!.wrapU,emissive!.wrapV,emissive!.filter],['repeat','repeat','linear']);
+  assert.deepEqual(emissive!.pixels,base!.pixels);
+  assert.equal(result.receipt.materialTextureBindingCount,2);
+});
 test('async glTF decoding reads the selected WebP extension image',async()=>{const value=fixture() as any;value.images=[{uri:'fallback.png',mimeType:'image/png'},{uri:'albedo.webp',mimeType:'image/webp'}];value.textures=[{source:0,extensions:{EXT_texture_webp:{source:1}}}];let seen:{imageIndex:number;mimeType?:string;bytes:number}|undefined;const result=await importGltfToSpatialSceneAsync(value,{imageBytes:{'albedo.webp':new Uint8Array([8,7,6])},imageDecoder:async input=>{seen={imageIndex:input.imageIndex,mimeType:input.mimeType,bytes:input.bytes.length};return{id:input.id,width:1,height:1,pixels:[8,7,6,255]}}});assert.deepEqual(seen,{imageIndex:1,mimeType:'image/webp',bytes:3});assert.equal(result.scene.textures?.[0]?.pixels?.[0],8);assert.equal(result.receipt.warnings.length,0)});
 test('browser glTF image decoder converts a decoded bitmap into RGBA pixels',async()=>{const globals=globalThis as any,previousBitmap=globals.createImageBitmap,previousCanvas=globals.OffscreenCanvas;let closed=false;globals.createImageBitmap=async()=>({width:2,height:1,close:()=>{closed=true}});globals.OffscreenCanvas=class{width:number;height:number;constructor(width:number,height:number){this.width=width;this.height=height}getContext(){return{drawImage:()=>undefined,getImageData:()=>({data:new Uint8ClampedArray([1,2,3,255,5,6,7,255])})}}};try{const texture=await decodeGltfImageToSpatialTexture({imageIndex:0,image:{mimeType:'image/png'},id:'texture:decoded',sampler:{},bytes:new Uint8Array([137,80,78,71]),mimeType:'image/png'});assert.equal(texture.width,2);assert.deepEqual(texture.pixels,[1,2,3,255,5,6,7,255]);assert.equal(closed,true)}finally{if(previousBitmap===undefined)delete globals.createImageBitmap;else globals.createImageBitmap=previousBitmap;if(previousCanvas===undefined)delete globals.OffscreenCanvas;else globals.OffscreenCanvas=previousCanvas}});
 test('async GLB import decodes image bytes from a BIN bufferView',async()=>{const bytes=glbFixture(),parsed=parseGlb(bytes),gltf=parsed.gltf as any;const binary=parsed.binaryChunk!;const imageOffset=binary.length;const imageBytes=new Uint8Array([9,8,7,6]);const next=new Uint8Array(binary.length+imageBytes.length);next.set(binary);next.set(imageBytes,binary.length);gltf.bufferViews=[...(gltf.bufferViews??[]),{buffer:0,byteOffset:imageOffset,byteLength:imageBytes.length}];gltf.images=[{bufferView:gltf.bufferViews.length-1,mimeType:'image/png'}];gltf.textures=[{source:0}];gltf.materials[0].pbrMetallicRoughness.baseColorTexture={index:0};const jsonBytes=Buffer.from(JSON.stringify(gltf),'utf8'),jsonLength=(jsonBytes.length+3)&~3,binLength=(next.length+3)&~3,total=12+8+jsonLength+8+binLength,out=Buffer.alloc(total);jsonBytes.copy(out,20);out.fill(0x20,20+jsonBytes.length,20+jsonLength);Buffer.from(next).copy(out,28+jsonLength);out.writeUInt32LE(0x46546c67,0);out.writeUInt32LE(2,4);out.writeUInt32LE(total,8);out.writeUInt32LE(jsonLength,12);out.writeUInt32LE(0x4e4f534a,16);out.writeUInt32LE(binLength,20+jsonLength);out.writeUInt32LE(0x004e4942,24+jsonLength);let seen=0;const result=await importGlbToSpatialSceneAsync(new Uint8Array(out),{imageDecoder:async input=>{seen=input.bytes.length;return{id:input.id,width:1,height:1,pixels:[9,8,7,255]}}});assert.equal(seen,4);assert.equal(result.scene.textures?.length,1);assert.equal(result.receipt.warnings.length,0)});
