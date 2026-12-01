@@ -35,8 +35,18 @@ export function verifyNetworkCheckpointStoreReceipt(receipt){
 }
 
 export class NetworkSessionCheckpointStore {
-  constructor({filePath,path:pathValue}={}){
-    this.store=new AtomicJsonStore({filePath:pathValue??filePath,verify:verifyNetworkSessionCheckpoint,valueRoot:checkpoint=>checkpoint.checkpointRoot,codePrefix:'NETWORK_CHECKPOINT_STORE'});
+  constructor({filePath,path:pathValue,sessionId}={}){
+    if (sessionId !== undefined && (typeof sessionId !== 'string' || !sessionId.trim())) {
+      throw new TypeError('NETWORK_CHECKPOINT_STORE_SESSION_ID_INVALID');
+    }
+    const verify = checkpoint => {
+      const result = verifyNetworkSessionCheckpoint(checkpoint);
+      if (result.valid && sessionId !== undefined && checkpoint.sessionId !== sessionId) {
+        return {valid: false, errors: ['NETWORK_CHECKPOINT_SESSION_MISMATCH']};
+      }
+      return result;
+    };
+    this.store=new AtomicJsonStore({filePath:pathValue??filePath,verify,valueRoot:checkpoint=>checkpoint.checkpointRoot,codePrefix:'NETWORK_CHECKPOINT_STORE'});
     this.filePath=this.store.filePath;this.tempPath=this.store.tempPath;
   }
   async save(checkpoint,{faultAt}={}){return checkpointStoreReceipt(await this.store.save(checkpoint,{faultAt}));}

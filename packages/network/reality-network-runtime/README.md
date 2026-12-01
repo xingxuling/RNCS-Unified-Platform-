@@ -44,4 +44,6 @@ await store.save(checkpoint);
 const {checkpoint: restored, receipt} = await store.recover();
 ```
 
+传入 `sessionId` 可将文件限定到指定会话。保存、读取和恢复都会验证会话 ID，恢复只会提升属于该会话的有效临时文件。
+
 这条路径已用序列化 JSON、独立 Node 进程、临时文件同步/原子 rename、主文件优先和注入式故障恢复验证；它仍不是实际断电、WAN failover、TLS、跨节点 leader 选举、密钥托管或生产会话恢复证明。共享存储只提供候选 artifact 持久化能力，不授予 canonical state 写权限。带 Studio Network Compilation 的 checkpoint 只保存 source roots，恢复时必须重新提供并验证原始 compilation。Loopback 的 URRF binding 也不是 WebSocket/UDP/QUIC/TLS 或真实第二网络证明。

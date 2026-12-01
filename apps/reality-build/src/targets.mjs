@@ -53,6 +53,33 @@ const result={format:'reality-build.replay-verification.v0.3',build_id:evidence.
 console.log(JSON.stringify(result,null,2));
 if(!result.ok)process.exitCode=1;
 `;}
+export function createHeadlessAuthorityLifecycle(initialize, restore) {
+  let initialized = null;
+  let recovery = null;
+  async function ensure() {
+    do {
+      if (recovery) await recovery.catch(() => {});
+      initialized ??= Promise.resolve().then(initialize).catch(error => {
+        initialized = null;
+        throw error;
+      });
+      await initialized;
+    } while (recovery);
+  }
+  function recover() {
+    if (recovery) return recovery;
+    const previous = initialized;
+    recovery = (async () => {
+      await previous?.catch(() => {});
+      const recovered = await restore();
+      if (recovered.status === 'RECOVERED') initialized = Promise.resolve();
+      return recovered;
+    })().finally(() => { recovery = null; });
+    return recovery;
+  }
+  return {ensure, recover};
+}
+
 function headlessServerSource({networkEnabled=false}={}){
   const networkImport=networkEnabled?"import{RealityNetworkRuntime}from'@taowind/reality-network-runtime';\n":'';
   const networkNodeImport=networkEnabled?"import{NetworkSessionCheckpointStore}from'@taowind/reality-network-runtime/node';\n":'';
@@ -62,11 +89,21 @@ const networkSessionId='build-network:'+evidence.build_id;
 let networkReady=null;
 const ensureNetworkSession=async()=>{networkReady??=networkRuntime.createSessionFromCompilation({sessionId:networkSessionId,compilation:networkCompilation});await networkReady;return networkSessionId;};
 const networkAuthoritySessionId='build-network-authority:'+evidence.build_id;
-let networkAuthorityReady=null;
-const ensureNetworkAuthoritySession=async()=>{networkAuthorityReady??=networkRuntime.createSessionFromCompilation({sessionId:networkAuthoritySessionId,compilation:networkCompilation});await networkAuthorityReady;return networkAuthoritySessionId;};
 const networkCheckpointPath=String(process.env.RNCS_NETWORK_CHECKPOINT_PATH??'').trim();
-const networkCheckpointStore=networkCheckpointPath?new NetworkSessionCheckpointStore({filePath:networkCheckpointPath}):null;
+const networkCheckpointStore=networkCheckpointPath?new NetworkSessionCheckpointStore({filePath:networkCheckpointPath,sessionId:networkAuthoritySessionId}):null;
 const requireNetworkCheckpointStore=()=>{if(!networkCheckpointStore)throw Object.assign(new Error('NETWORK_CHECKPOINT_PATH_REQUIRED'),{code:'NETWORK_CHECKPOINT_PATH_REQUIRED'});return networkCheckpointStore;};
+${createHeadlessAuthorityLifecycle.toString()}
+const networkAuthority=createHeadlessAuthorityLifecycle(
+  ()=>networkRuntime.createSessionFromCompilation({sessionId:networkAuthoritySessionId,compilation:networkCompilation}),
+  async()=>{
+    const recovered=await requireNetworkCheckpointStore().recover();
+    if(recovered.status!=='RECOVERED')return recovered;
+    if(recovered.checkpoint.sessionId!==networkAuthoritySessionId)return {status:'CORRUPT',source:null,diagnostics:{session:'NETWORK_CHECKPOINT_SESSION_MISMATCH'}};
+    await networkRuntime.createSessionFromCheckpoint({checkpoint:recovered.checkpoint,compilation:networkCompilation});
+    return recovered;
+  },
+);
+const ensureNetworkAuthoritySession=()=>networkAuthority.ensure();
 `:'';
   const networkRoutes=networkEnabled?`if(req.method==='GET'&&u.pathname==='/network/health'){await ensureNetworkSession();return send(res,200,networkRuntime.getSessionHealth({sessionId:networkSessionId}));}
 if(req.method==='POST'&&u.pathname==='/network/join'){const input=await body(req);await ensureNetworkSession();return send(res,200,await networkRuntime.joinCompiledSlot({sessionId:networkSessionId,slotId:input.slot_id??input.slotId,subjectId:input.subject_id??input.subjectId}));}
@@ -81,7 +118,7 @@ if(req.method==='POST'&&u.pathname==='/network/authority/tick'){const input=awai
 if(req.method==='GET'&&u.pathname==='/network/authority/snapshot'){await ensureNetworkAuthoritySession();return send(res,200,networkRuntime.pullSnapshot({sessionId:networkAuthoritySessionId,reason:'http-authority-client'}));}
 if(req.method==='GET'&&u.pathname==='/network/authority/delta'){await ensureNetworkAuthoritySession();return send(res,200,networkRuntime.pullDelta({sessionId:networkAuthoritySessionId}));}
 if(req.method==='POST'&&u.pathname==='/network/authority/checkpoint'){await ensureNetworkAuthoritySession();const store=requireNetworkCheckpointStore(),checkpoint=networkRuntime.createCheckpoint({sessionId:networkAuthoritySessionId}),receipt=await store.save(checkpoint);return send(res,200,{status:'COMMITTED_CANDIDATE',checkpointRoot:checkpoint.checkpointRoot,tick:checkpoint.tick,receipt});}
-if(req.method==='POST'&&u.pathname==='/network/authority/recover'){const store=requireNetworkCheckpointStore(),recovered=await store.recover();if(recovered.status!=='RECOVERED')return send(res,409,{error:'NETWORK_CHECKPOINT_UNAVAILABLE',status:recovered.status,source:recovered.source,diagnostics:recovered.diagnostics});const restored=await networkRuntime.createSessionFromCheckpoint({checkpoint:recovered.checkpoint,compilation:networkCompilation});networkAuthorityReady=Promise.resolve(restored);return send(res,200,{status:'RECOVERED_CANDIDATE',source:recovered.source,checkpointRoot:recovered.checkpoint.checkpointRoot,tick:recovered.checkpoint.tick,receipt:recovered.receipt,diagnostics:recovered.diagnostics});}
+if(req.method==='POST'&&u.pathname==='/network/authority/recover'){const recovered=await networkAuthority.recover();if(recovered.status!=='RECOVERED')return send(res,409,{error:'NETWORK_CHECKPOINT_UNAVAILABLE',status:recovered.status,source:recovered.source,diagnostics:recovered.diagnostics});return send(res,200,{status:'RECOVERED_CANDIDATE',source:recovered.source,checkpointRoot:recovered.checkpoint.checkpointRoot,tick:recovered.checkpoint.tick,receipt:recovered.receipt,diagnostics:recovered.diagnostics});}
 `:'';
   return `import fs from'node:fs';
 import path from'node:path';

@@ -5,9 +5,10 @@ import { fileURLToPath } from 'node:url';
 import { fork, spawn } from 'node:child_process';
 import test from 'node:test';
 import { createStudioNetworkWorld } from '../../../examples/studio-authored-network-world-v03/project.mjs';
-import { FORMATS, HttpAuthorityClient, NETWORK_PROTOCOL } from '@taowind/reality-network-runtime';
+import { FORMATS, HttpAuthorityClient, NETWORK_PROTOCOL, RealityNetworkRuntime } from '@taowind/reality-network-runtime';
 import { buildProject, verifyBuild } from '../src/builder.mjs';
 import { readJson, rootHash, verifySeal } from '../src/canonical.mjs';
+import { createHeadlessAuthorityLifecycle } from '../src/targets.mjs';
 
 const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -73,6 +74,35 @@ function requestPeer(child, operation, fields = {}) {
     child.send({operation, ...fields}, error => { if (error) complete(error); });
   });
 }
+
+test('recovery owns headless authority initialization while a checkpoint is being read', async () => {
+  let finish;
+  const checkpoint = new Promise(resolve => { finish = resolve; });
+  let initializeCount = 0;
+  let restoreCount = 0;
+  const lifecycle = createHeadlessAuthorityLifecycle(() => { initializeCount++; }, () => {
+    restoreCount++;
+    return checkpoint;
+  });
+  const recovery = lifecycle.recover();
+  assert.equal(lifecycle.recover(), recovery);
+  let ready = false;
+  const read = lifecycle.ensure().then(() => { ready = true; });
+  await Promise.resolve();
+  assert.equal(restoreCount, 1);
+  assert.equal(initializeCount, 0);
+  assert.equal(ready, false);
+  finish({status: 'RECOVERED'});
+  assert.equal((await recovery).status, 'RECOVERED');
+  await read;
+  assert.equal(initializeCount, 0);
+  assert.equal(ready, true);
+
+  const missing = createHeadlessAuthorityLifecycle(() => { initializeCount++; }, async () => ({status: 'EMPTY'}));
+  const [result] = await Promise.all([missing.recover(), missing.ensure(), missing.ensure()]);
+  assert.equal(result.status, 'EMPTY');
+  assert.equal(initializeCount, 1);
+});
 
 test('Reality Build carries the existing network compilation into a runnable local headless target', async () => {
   const { session, compilation } = createStudioNetworkWorld();
@@ -252,11 +282,15 @@ test('Reality Build carries the existing network compilation into a runnable loc
     assert.equal(authorityHealth.externalClients.blue.connected, true);
     assert.equal(authorityClient.metrics().syncStatus, 'synchronized');
 
-    const checkpointSaved = await requestJson(`${baseUrl}/network/authority/checkpoint`, 'POST', {});
+    const [checkpointSaved, concurrentSave] = await Promise.all([
+      requestJson(`${baseUrl}/network/authority/checkpoint`, 'POST', {}),
+      requestJson(`${baseUrl}/network/authority/checkpoint`, 'POST', {}),
+    ]);
     assert.equal(checkpointSaved.status, 'COMMITTED_CANDIDATE');
     assert.equal(checkpointSaved.receipt.candidateOnly, true);
     assert.equal(checkpointSaved.receipt.authoritative, false);
     assert.equal(checkpointSaved.receipt.commitStatus, 'NOT_COMMITTED');
+    assert.equal(concurrentSave.checkpointRoot, checkpointSaved.checkpointRoot);
     assert.equal(fs.existsSync(checkpointFile), true);
     const savedCheckpoint = JSON.parse(fs.readFileSync(checkpointFile, 'utf8'));
     assert.equal(savedCheckpoint.checkpointRoot, checkpointSaved.checkpointRoot);
@@ -266,6 +300,18 @@ test('Reality Build carries the existing network compilation into a runnable loc
     await new Promise(resolve => child.once('exit', resolve));
     child = spawnServer();
     baseUrl = await waitForHeadlessAddress(child);
+    const foreign = new RealityNetworkRuntime();
+    const foreignSessionId = 'build-network-authority:other-build';
+    await foreign.createSessionFromCompilation({sessionId: foreignSessionId, compilation});
+    const foreignCheckpoint = foreign.createCheckpoint({sessionId: foreignSessionId});
+    fs.rmSync(checkpointFile);
+    fs.writeFileSync(`${checkpointFile}.tmp`, JSON.stringify(foreignCheckpoint));
+    const wrongBuild = await fetch(`${baseUrl}/network/authority/recover`, {method: 'POST'});
+    assert.equal(wrongBuild.status, 409);
+    assert.equal((await wrongBuild.json()).diagnostics.temporary, 'INVALID:NETWORK_CHECKPOINT_SESSION_MISMATCH');
+    assert.equal(fs.existsSync(checkpointFile), false);
+    fs.rmSync(`${checkpointFile}.tmp`);
+    fs.writeFileSync(checkpointFile, JSON.stringify(savedCheckpoint));
     const checkpointRecovered = await requestJson(`${baseUrl}/network/authority/recover`, 'POST', {});
     assert.equal(checkpointRecovered.status, 'RECOVERED_CANDIDATE');
     assert.equal(checkpointRecovered.checkpointRoot, savedAuthorityRoot);
