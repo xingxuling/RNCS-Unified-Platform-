@@ -56,7 +56,9 @@ with sync_playwright() as p:
       assert outcome['spatial3d']['initial']['frame_root'] != outcome['spatial3d']['final']['frame_root'], outcome
       assert runtime_info['spatial3d']['available'] is True, runtime_info
       assert spatial3d_canvas['width'] > 0 and spatial3d_canvas['height'] > 0, spatial3d_canvas
-      if outcome['spatial3d']['final']['mode'] == 'canvas2d-projective': assert spatial3d_canvas['non_background_pixels'] > 0, spatial3d_canvas
+      assert runtime_info['spatial3d']['mode'] in ('webgpu', 'canvas2d-projective'), runtime_info
+      if runtime_info['spatial3d']['mode'] == 'canvas2d-projective':
+        assert spatial3d_canvas['non_background_pixels'] > 0, spatial3d_canvas
       if expect_navigation:
         assert outcome['spatial']['initial']['navigation_available'] is True, outcome
         assert outcome['navigation']['status'] == 'ok', outcome
