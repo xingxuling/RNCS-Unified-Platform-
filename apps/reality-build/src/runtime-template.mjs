@@ -3,7 +3,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {canonicalJson} from './canonical.mjs';
 import {createBrowserWorldBodyAudioProvider,createBrowserWorldBodyEvents} from './browser-world-body-events.mjs';
-import {selectSequenceCameraCut} from './sequence-camera-playback.mjs';
+import {selectSequencePlaybackCut} from './sequence-playback-clock.mjs';
 
 const here=path.dirname(fileURLToPath(import.meta.url));
 const vendor=path.dirname(fileURLToPath(import.meta.resolve('@taowind/reality-behavior-fabric')));
@@ -85,7 +85,7 @@ const canvas=document.querySelector('#game'),gpuCanvas=document.querySelector('#
 const spatial3dPayload=DATA.spatial_3d_runtime??{},spatialCanvas=document.createElement('canvas');spatialCanvas.id='spatial-game';spatialCanvas.width=Number(spatial3dPayload.frame_plan?.viewport?.width??480);spatialCanvas.height=Number(spatial3dPayload.frame_plan?.viewport?.height??270);spatialCanvas.style.marginTop='10px';spatialCanvas.setAttribute('aria-label','3D spatial viewport');document.querySelector('.stage')?.append(spatialCanvas);
 ${createBrowserWorldBodyEvents.toString()}
 ${createBrowserWorldBodyAudioProvider.toString()}
-${selectSequenceCameraCut.toString()}
+${selectSequencePlaybackCut.toString()}
 const worldBodyEventPlan=spatial3dPayload.world_body_event_delivery_plan??null,audioTargetPlan=DATA.project.audio_target_plan??null;let worldBodyEvents=createBrowserWorldBodyEvents(worldBodyEventPlan),audioReceipts=[],audioBufferCache=new Map(),audioBufferLoads=new Map(),audioActiveSources=new Set(),audioAssetStreamer=null,audioAssetCache=null,audioAssetCacheInitialized=false,audioAssetPending=new Map(),audioAssetReceiptRoots=new Map(),audioAssetBatchScheduled=false,audioAssetGeneration=0,audioAssetStreamReceipt=null,audioProviderStats={context_create_count:0,resume_attempts:0,resume_succeeded:0,resume_failed:0,decode_requests:0,decode_completed:0,decode_failed:0,decode_latency_ms_last:null,decode_latency_ms_total:0,asset_stream_requests:0,asset_stream_loaded:0,asset_stream_failed:0,asset_stream_blocked:0,asset_stream_bytes_loaded:0,scheduled_voice_count:0,active_voice_count:0,peak_active_voice_count:0,ended_voice_count:0,stopped_voice_count:0,provider_error_count:0,last_error:null};
 const keys=new Set(),images={},particles=[];let audioCtx=null,runtime=null,spatialRuntime=null,spatialSnapshot=null,spatialEvents=[],spatialError='',spatialRoot='',lastTick=0,acc=0,last=performance.now(),paused=false,gpuExecutor=null,gpuReceipt=null,gpuReady=false,gpuRenderInFlight=false,gpuError='',gpuPlan=null,gpuPlanTick=-1,gpuDynamicRoot='';
 const statusEl=document.querySelector('#status'),rootEl=document.querySelector('#root'),messageEl=document.querySelector('#message');
@@ -107,7 +107,7 @@ function spatial3dCellIds(scene=spatial3dBaseScene){return Array.isArray(scene?.
 function spatial3dSequenceCameraPlayback(){
   const playback=spatial3dPayload.sequence_camera_playback;
   if(!playback)return null;
-  const tick=spatial3dSnapshot?.tick??0,cut=selectSequenceCameraCut(playback,tick);
+  const tick=spatial3dSnapshot?.tick??0,cut=selectSequencePlaybackCut(playback,tick);
   return{sequence_root:playback.sequence_root,playback_root:playback.playback_root,tick,cut_tick:cut?.tick??null,studio_frame_root:cut?.studio_frame_root??null,camera_id:cut?.camera_binding?.camera_id??playback.default_camera_id};
 }
 function spatial3dCameraPosition(scene=spatial3dBaseScene){const cameraId=spatial3dSequenceCameraPlayback()?.camera_id??scene?.activeCameraId,camera=scene?.cameras?.find(entry=>entry.id===cameraId)||scene?.cameras?.[0],translation=camera?.transform?.translation;return Array.isArray(translation)&&translation.length>=3?translation.slice(0,3).map(Number):[0,0,0];}

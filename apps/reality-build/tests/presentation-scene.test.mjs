@@ -247,7 +247,7 @@ test('Studio camera cuts select the same VSR camera at fixed ticks and return to
     assert.equal(verifySpatialSequenceCameraPlayback({...resealed, studio_sequence: studioSequence}, scene), false);
   }
   assert.equal(verifySpatialSequenceCameraPlayback({...playback, duration_seconds: .3 - 1e-10}, scene), false);
-  assert.throws(() => selectSequenceCameraCut(playback, .5), /SEQUENCE_CAMERA_PLAYBACK_TICK_INVALID/);
+  assert.throws(() => selectSequenceCameraCut(playback, .5), /SEQUENCE_PLAYBACK_TICK_INVALID/);
   assert.deepEqual(playback.cuts.map(cut => [cut.tick, cut.camera_binding?.camera_id ?? null]), [
     [0, 'camera:left'], [7, null], [9, 'camera:right'], [17, null],
   ]);
