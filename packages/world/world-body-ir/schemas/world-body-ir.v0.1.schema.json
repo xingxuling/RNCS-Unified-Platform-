@@ -310,6 +310,20 @@
       },
       "additionalProperties": false
     },
+    "physicalWorldSettings": {
+      "type": "object",
+      "minProperties": 1,
+      "properties": {
+        "gravityMmPerSecondSquared": { "$ref": "#/$defs/vector3" },
+        "floorY": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+        "velocityIterations": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+        "positionIterations": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+        "maxSubsteps": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+        "broadPhaseCellSize": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+        "contactPersistenceDistance": { "$ref": "#/$defs/nonnegativeInteger" }
+      },
+      "additionalProperties": false
+    },
     "physicalBodyState": {
       "type": "object",
       "required": ["format", "coordinateSystem", "positionUnit", "bodies"],
@@ -317,6 +331,7 @@
         "format": { "const": "taowind.world-body.physical-state.v0.1" },
         "coordinateSystem": { "const": "right-handed-y-up" },
         "positionUnit": { "const": "millimetre" },
+        "worldSettings": { "$ref": "#/$defs/physicalWorldSettings" },
         "bodies": { "type": "array", "items": { "$ref": "#/$defs/physicalBody" } },
         "joints": { "type": "array", "items": { "$ref": "#/$defs/physicalJoint" } },
         "materials": { "type": "array", "items": { "$ref": "#/$defs/physicalMaterial" } },

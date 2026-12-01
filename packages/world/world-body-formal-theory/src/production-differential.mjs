@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import {
   SPATIAL_EMBODIMENT_FORMAT,
   SPATIAL_EMBODIMENT_VERSION,
@@ -130,6 +131,14 @@ export function runWorldBodyProductionDifferential({
   const initialB = worldB.snapshot();
   const nextA = worldA.step().snapshot;
   const nextB = worldB.step().snapshot;
+  const {gravityMmPerSecondSquared, ...solverSettings} = ir.physicalBodyState.worldSettings ?? {};
+  const expectedWorldSettings = {
+    ...solverSettings,
+    stepHz: ir.temporalPresentationState.clock.tickHz,
+    ...(gravityMmPerSecondSquared === undefined ? {} : {gravity: gravityMmPerSecondSquared}),
+  };
+  const configuredWorldSettings = Object.fromEntries(Object.keys(expectedWorldSettings)
+    .map(key => [key, rsrWorldConfig[key] ?? null]));
 
   const authorityFrameA = createAuthoritativeStateFrame(initialA, { reason: 'world-body-production-differential' });
   const authorityFrameB = createAuthoritativeStateFrame(nextA, { previousStateRoot: initialA.stateRoot, reason: 'world-body-production-differential' });
@@ -195,6 +204,10 @@ export function runWorldBodyProductionDifferential({
     check('WB-PD-10-RSR-STEP-REFINEMENT', rsrStepRefinement.ok, { toleranceMm: rsrStepRefinement.toleranceMm, errorCount: rsrStepRefinement.errors.length }),
     check('WB-PD-11-VSR-PROJECTION-REFINEMENT', vsrRefinement.ok, { toleranceMm: vsrRefinement.toleranceMm, errorCount: vsrRefinement.errors.length }),
     check('WB-PD-12-CPU-PBR-DETERMINISM', pbrA.every((value, index) => Number.isFinite(value) && value >= 0 && value === pbrB[index]), { pbrQ }),
+    check('WB-PD-13-RSR-WORLD-SETTINGS-BINDING', isDeepStrictEqual(configuredWorldSettings, expectedWorldSettings), {
+      physicalBodyRoot: ir.roots.physicalBodyRoot,
+      settings: expectedWorldSettings,
+    }),
   ].sort((left, right) => compareUtf8(left.id, right.id));
 
   return sealReport({

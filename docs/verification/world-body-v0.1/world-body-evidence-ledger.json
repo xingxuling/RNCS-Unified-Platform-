@@ -11,14 +11,14 @@
     {
       "claim": "World Body IR and generated example are deterministically sealed",
       "evidenceFile": "codegen-evidence.json",
-      "evidenceRoot": "1e7bc36104b7d0cb1fa6093cbe283e365e744bcb43f47a4676225911c1586011",
+      "evidenceRoot": "7bafe1b2f02f5fbef39d38c5ade81fdd89c992e379dddc713face0bf144b9cb6",
       "id": "WB-E01",
       "status": "PASS"
     },
     {
       "claim": "RSR, VSR, and joint executable theorem receipts close their declared reference scope",
       "evidenceFile": "formal-proof-bundles.json",
-      "evidenceRoot": "fb3022b0082e7bd5db3e093353a24cfe20f32a60045c5e1d5727e2903c57e35b",
+      "evidenceRoot": "2c40a0d8f8a8d5f0410b3e323ec938aeb673e96d662df8373c177efea2952660",
       "id": "WB-E02",
       "observations": {
         "FAIL": 0,
@@ -38,7 +38,7 @@
     {
       "claim": "Generated specialization matches selected real RSR/VSR observables",
       "evidenceFile": "production-differential.json",
-      "evidenceRoot": "d2ab8a4ee2ed2cc38139ab8716c6a700944cb21abf01ebb631634f0f2f570099",
+      "evidenceRoot": "ab644cdab1e882d2c092b7f0283614b885a926095a34d1a20114e1e13ee1decd",
       "id": "WB-E04",
       "status": "PASS"
     },
@@ -52,13 +52,13 @@
     {
       "claim": "One declaration moves measured specialization lines and repeated identifiers behind deterministic generation",
       "evidenceFile": "code-reduction-evidence.json",
-      "evidenceRoot": "cd0439069f238961e468c22cf393fcb5826b66c912f452b86dba6020cafae033",
+      "evidenceRoot": "a9d4f4a3555f1d23bb100a99941a7f3d3f72420ec3661eccd215516bb3d7dd55",
       "id": "WB-E06",
       "status": "PASS"
     }
   ],
   "format": "taowind.world-body-evidence-ledger.v0.1",
-  "ledgerRoot": "62e7c98cc7ddc6c616c41ae40b29b4886b4643981383bf6677d7a8fafa280653",
+  "ledgerRoot": "b713607b22dc9faab3beee0e9515b120d79f038e982e74c461da90b26f1cf7d6",
   "maturity": {
     "hasFullProductionDifferential": false,
     "missingExternalBackendIds": [

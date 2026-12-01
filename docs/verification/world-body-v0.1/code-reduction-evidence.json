@@ -1,5 +1,5 @@
 {
-  "evidenceRoot": "cd0439069f238961e468c22cf393fcb5826b66c912f452b86dba6020cafae033",
+  "evidenceRoot": "a9d4f4a3555f1d23bb100a99941a7f3d3f72420ec3661eccd215516bb3d7dd55",
   "format": "taowind.world-body-code-reduction-measurement.v0.1",
   "limitations": [
     "The generated specialization surface is the exact maintained-code proxy; this is not a claim about deleted historical lines.",
@@ -9,8 +9,8 @@
   "measuredGeneratedSurface": {
     "artifactCount": 9,
     "generatorOwnedRepresentationCount": 9,
-    "specializationBytes": 26423,
-    "specializationLines": 850
+    "specializationBytes": 26797,
+    "specializationLines": 865
   },
   "measuredSource": {
     "authoredRepresentationCount": 1,
@@ -19,9 +19,9 @@
   },
   "method": "physical non-blank source lines and exact stable-identifier occurrences over the verified declaration and its generated specialization bundle",
   "reduction": {
-    "manuallyMaintainedSpecializationLinesAvoided": 850,
-    "netAuthoredLineDelta": 673,
-    "netAuthoredLineReductionBasisPoints": 7918,
+    "manuallyMaintainedSpecializationLinesAvoided": 865,
+    "netAuthoredLineDelta": 688,
+    "netAuthoredLineReductionBasisPoints": 7954,
     "netAuthoredLines": 177
   },
   "semanticDuplication": {

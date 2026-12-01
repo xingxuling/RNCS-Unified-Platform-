@@ -45,6 +45,8 @@ The optional `physicalBodyState.joints` collection uses the RSR distance, ball, 
 Physical bodies can include native RSR `massQ` alongside the whole-gram field. Codegen uses the fixed-point value when supplied, and the reference impulse calculation preserves that precision.
 World Body also carries the authored RSR gravity scale, damping, friction, restitution, activation, sleep, and bullet settings. The reference step reports explicit dynamics outside its free-motion scope.
 
+The optional `physicalBodyState.worldSettings` object binds world gravity, floor elevation and solver settings to the physical root. Gravity uses millimetres per second squared, and floor elevation, broad-phase cell size and contact persistence distance use millimetres. The clock rate remains in `temporalPresentationState.clock`. The free-motion reference accepts explicit zero gravity and reports nonzero world gravity as unsupported.
+
 The optional `physicalBodyState.materials` collection holds RSR surface definitions. A fixture retains its `materialId` in the generated RSR config, where the contact runtime resolves the authored impact cue.
 
 `physicalBodyState.characters` and `physicalBodyState.listeners` hold RSR character and spatial-listener specifications. Codegen carries both collections into the RSR world, including the character-to-body references.

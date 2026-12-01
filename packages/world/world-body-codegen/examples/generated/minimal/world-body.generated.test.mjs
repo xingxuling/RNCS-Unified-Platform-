@@ -14,7 +14,7 @@ import {
   temporalBindings,
 } from './temporal-network.generated.mjs';
 
-const expectedWorldBodyRoot = "72e39c0d4be74c2caafa386f61966900446687a4e7c9ab09c0cca5ab0cdae709";
+const expectedWorldBodyRoot = "5207c91ac022f14ad3191281c88f8fd1b4032d85b3da88a9216d0a0f488502d9";
 
 test('generated specialization roots and rollback/network runtime close', () => {
   assert.equal(rsrWorldConfig.reality.evidenceRoot, expectedWorldBodyRoot);

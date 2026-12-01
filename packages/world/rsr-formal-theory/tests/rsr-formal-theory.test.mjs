@@ -56,6 +56,13 @@ test('the RSR reference excludes explicit dynamics outside its free-motion step'
   assert.throws(() => worldBodyToRsrReferenceState(createWorldBodyIR(input)), {code: 'RSR_FORMAL_BODY_SETTINGS_UNSUPPORTED'});
 });
 
+test('the RSR reference retains explicit zero gravity and rejects nonzero gravity', () => {
+  assert.deepEqual(worldBodyToRsrReferenceState(minimalWorldBodyIR).worldSettings, minimalWorldBodyIR.physicalBodyState.worldSettings);
+  const input = structuredClone(minimalWorldBodyInput);
+  input.physicalBodyState.worldSettings.gravityMmPerSecondSquared.y = -9810;
+  assert.throws(() => worldBodyToRsrReferenceState(createWorldBodyIR(input)), {code: 'RSR_FORMAL_WORLD_GRAVITY_UNSUPPORTED'});
+});
+
 test('reference impulse uses exact RSR mass and rounds signed half steps consistently', () => {
   const input = structuredClone(minimalWorldBodyInput);
   const hero = input.physicalBodyState.bodies.find(body => body.id === 'body:hero');

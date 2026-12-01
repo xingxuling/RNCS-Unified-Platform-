@@ -325,7 +325,13 @@ test('Studio clock and solver settings reach both generated RSR and Aether', asy
   };
   Object.assign(world, settings);
   const bundle = compileStudioWorldBodyCandidate(sealUnifiedProject(project));
-  const generated = compileRsrWorldConfig({ir: bundle.worldBody.ir}, bundle.declaration);
+  const {stepHz, gravity, ...rootedSettings} = settings;
+  assert.deepEqual(bundle.worldBody.ir.physicalBodyState.worldSettings, {...rootedSettings, gravityMmPerSecondSquared: gravity});
+  assert.equal(bundle.worldBody.ir.temporalPresentationState.clock.tickHz, stepHz);
+  const generated = compileRsrWorldConfig({ir: bundle.worldBody.ir});
+  const damaged = structuredClone(bundle);
+  damaged.declaration.world.solver.velocityIterations++;
+  assert.equal(verifyStudioWorldBodyCandidate(damaged), false);
   const projection = compileStudioWorldBodyAetherProjection(bundle, {allowLossyProjection: true});
   const runtime = await projectStudioWorldBodyCandidateToRealityCell(bundle, {
     allowLossyProjection: true,

@@ -1,47 +1,47 @@
 {
   "artifacts": [
     {
-      "contentRoot": "1a7be73bb06266b26e81cd429418893ecb1fa069a1e4e4405d5e2386041c27aa",
+      "contentRoot": "395428c20936b08e6bbae30d623abf0ea80e25ff3f2b9cd691e2e447031591ca",
       "mediaType": "application/json",
       "path": "event-routes.generated.json"
     },
     {
-      "contentRoot": "238f8afaadf8338e269a4702c4d782114420e34d99f6ed5bb935e0b6fbe50afb",
+      "contentRoot": "7123b9025cd35c6d3cab969d4760471267b8020b51b9af644b3a77cf73f4deca",
       "mediaType": "application/json",
       "path": "proof-receipt-template.generated.json"
     },
     {
-      "contentRoot": "a4a418a956df8e3addbeeb61fbf9c6c9c1e308016522811922c0e13f9bdc639d",
+      "contentRoot": "df5f7e0364891b94b4a22130395c1def1cdae490d25a2bef419044b67ccb2ca4",
       "mediaType": "application/json",
       "path": "render-graph.generated.json"
     },
     {
-      "contentRoot": "6fa5b4b8437b57f457715915af4f0fd5d7f9db516785053a8f54548608a90edf",
+      "contentRoot": "a8fb1502c827142823efb8324cd4bdd13be865775ba53c7d8e075f5ce48b4aa5",
       "mediaType": "text/javascript",
       "path": "rsr-world-config.generated.mjs"
     },
     {
-      "contentRoot": "369719b21ce7d424dafaf67a4345fdb24f131043061df986dc08bfecb379daa3",
+      "contentRoot": "0b0c2d216bb80b49c8b84050d7d5681281e0cc3f34a6cb7d53ffcbd1d38742e7",
       "mediaType": "text/javascript",
       "path": "temporal-network.generated.mjs"
     },
     {
-      "contentRoot": "ce3ababccc46fd4d07d3ee1c4e85b010b9a2282d1d1b9b7a1e2cea86573ccbed",
+      "contentRoot": "8947635632e7ddc99e4c318f150e9802ec40ce26ac7738d3e5e66fbff768d317",
       "mediaType": "text/javascript",
       "path": "vsr-bindings.generated.mjs"
     },
     {
-      "contentRoot": "e2644a7a3679e034c2f0044353a8802c7236e2fee6102fdc0c74e36b42aec5e7",
+      "contentRoot": "a21fa448e252f23b3eaaf85591a4cf09c34373c12287c373235b300c3013efba",
       "mediaType": "text/x-rcl",
       "path": "world-body.generated.rcl"
     },
     {
-      "contentRoot": "2e083d6bcc6e29951bf3e71eef961c71d1b3bb438bbae21035dfdbd09ca56514",
+      "contentRoot": "99ae36a4dde81ade388d28cb49964c1c96bf029ad6c62e09b74527579d8ebf35",
       "mediaType": "text/javascript",
       "path": "world-body.generated.test.mjs"
     },
     {
-      "contentRoot": "c2e3af2153a9b6a3e0cf638c3238a869b9b75352aa5bbb6113aee585019b3e1e",
+      "contentRoot": "533fadef148383e9e3e15852f6ae5072f0f6db18c69fee1571f8831155792127",
       "mediaType": "application/json",
       "path": "world-body.ir.json"
     }
@@ -49,7 +49,7 @@
   "authority": "candidate-artifact-generation-only-no-commit",
   "format": "taowind.world-body-codegen-manifest.v0.1",
   "generatorVersion": "0.1.0-alpha.1",
-  "manifestRoot": "b64ca87226283b3761c6d4925c417c4b4be15a71094a4d080c20c067889fc562",
+  "manifestRoot": "41a84349dfd642f7e88f9b11ebe7e8785c1c5a5c18b975e2e60608fc8edf29db",
   "metrics": {
     "entityCount": 2,
     "eventRouteCount": 2,
@@ -59,6 +59,6 @@
     "renderPassCount": 2,
     "visualBodyCount": 2
   },
-  "semanticDeclarationRoot": "7bd9787c9936be6b93616fbdb55be84729efbe0c8c74c52ab5260a1395104bea",
-  "worldBodyRoot": "72e39c0d4be74c2caafa386f61966900446687a4e7c9ab09c0cca5ab0cdae709"
+  "semanticDeclarationRoot": "18438bb4da602cf205714dc1f90484e2435194a4f8c5e5c8eeba867ca0c21984",
+  "worldBodyRoot": "5207c91ac022f14ad3191281c88f8fd1b4032d85b3da88a9216d0a0f488502d9"
 }

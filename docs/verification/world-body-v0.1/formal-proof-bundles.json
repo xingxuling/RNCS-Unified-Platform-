@@ -9,7 +9,7 @@
   },
   "bundles": [
     {
-      "bundleRoot": "c66a4dfe73f22a51d291b7d3d44ed798ff564b48274d91bcc6ef48c4850ce18d",
+      "bundleRoot": "4350a51a1423f3bd12bf1e996bd2f71d824beed99e08e3d17249b779e568bbbc",
       "counts": {
         "FAIL": 0,
         "PASS": 17,
@@ -19,24 +19,24 @@
       "format": "taowind.formal-proof-bundle.v0.1",
       "kernelVersion": "0.1.0-alpha.1",
       "receiptRoots": [
-        "ee2ba43353ef9c824b11d36e3d8d86f2a2294f06418570c6c8370b6d24b5cf2d",
-        "3628f640d61622441b70a9bad0851087d6476a26bb369a83377e454276949112",
-        "6dd016cd55e6c400e78c2b24416130affeb06e2932a47e828432f2fa25b8c279",
-        "5f12c14c2cce2eb236d051b7a3a2435e37ef45cf8df3f981c3eb1e9f66d8f4ce",
-        "e3a130c43c8fe4ee006be68a4a833eb1cd8eec8fbe8f27c9f01c2ca5aaeb5e6a",
-        "35bbec1e5b2d8a239b5041ca061ef67e9704e38738f39a19f6c877674f601be5",
-        "600daee39c9fd92afebb8279aa6e20ab4272e5640c437613942575d32caceab5",
-        "1f92cf8bb5feedcd982e6d60623e1add7d5e8a2d1a35659f99f2253d30dc348d",
-        "9c5283c5e8d60ff6c43f52347257767f83212d5751c3da9ea6dfc71933f83310",
-        "5d4bf9fa78e4e85aa67052c6bd8ffa17c099adb6cb9180646f5934165d1a6727",
-        "7e194f78858deaabd2a4397825027e1d137d7fa83587ebbd8cfe724c9bfda516",
-        "1d345280ef2c3fabdb764719cd7025d6517bc540e7b509da2807be8a6670b09d",
-        "df3a11c8dfd48c9630f8d2039165cb5acedfa68bf48879b514934c16f21fe138",
-        "9efab410c536115e3b7b909bd7323a39d98591e4e1320fa77de2d2103816d59d",
-        "6f53813c7fad209d53e11efba68f69c884eefd31163c913272444c4628521349",
-        "961a2dd5330e80a6546919d5bc428f7a693fa71b3eaccf855bd85966987f7f33",
-        "8741592a7cb0658ff0a926482552b28f8b948cf24863caa9b51320c769e9afb6",
-        "0e0932a6805a375f267f823ac73754acdb4383670fad02cac75df182db3b93a7"
+        "6dd78b81d97ef616d55fcc6017861e443f6ce9a8698fb37b8f3b76ffade537e2",
+        "d00851cea5261456fd4a3deedf184e3c9e9c86a73862cf88e07fed8f0f6e7fba",
+        "058e6bdfd1b8d9bc03f618e29338b09765e9d20caae77dbe64de14a68b008e6d",
+        "95abf59db3c174d091d4509b827afc824f719fc2d27e17d1ab4f6b4943b14f7f",
+        "90538db2b66a0fdb496acf5041b8215516239f6637600c91339b860de12309cc",
+        "0d4a33f0aaf26e01ebc9100c8ab3fdf92a1f08459595e89abc0471dbae7fc6a7",
+        "53c5c70d226a53e1296205152d2b1cc4e386a36b60b763533e9b915c9e126dc6",
+        "8f1ccf16432a25aefc303974fbd4a44ffd73d86e2b27f9166efebbf228b0bcca",
+        "a79b67a65552452fae8210dc7fd4d84ec5aa74c1c4ab5cc853ef69e0919717e6",
+        "933a454f21eb56736b52f14bb4536500b8579f4fd006735a38f875dab6ac2fdf",
+        "7350b9b50b18694cb867fecb93e7af72772c873421eb78e10a89b1011d2dd6de",
+        "434485a41352bd486e8529af275d9e4eba449ee40f8ca97b55f4f5917af3c5e0",
+        "e65fcbd43cd7f513673f9ec02f9861e4664b9418273bc3ca3c189cd999d8fab6",
+        "0856f01a4cae00d917738f828bca3e4a1d24b26a1951343bde18783b360d84e8",
+        "813cc3675d8ed118d1331a512650629af76c54bbe8262b618393faca92e50dc1",
+        "cc4523fad7a955fa6d7ecd5141150944f54eed9a7b65983db9c3d6a6eaedae03",
+        "f573c6ab04b0506f0e6a9df0614e0120e8916870b7752785fd38e417b8531746",
+        "2135e394f3619167323d7ffa777447159857b54c8ac436cc9d2a4e1c8d0a4006"
       ],
       "receipts": [
         {
@@ -45,11 +45,11 @@
           "implementation": "reference",
           "kernelVersion": "0.1.0-alpha.1",
           "observations": {
-            "worldBodyRoot": "72e39c0d4be74c2caafa386f61966900446687a4e7c9ab09c0cca5ab0cdae709"
+            "worldBodyRoot": "5207c91ac022f14ad3191281c88f8fd1b4032d85b3da88a9216d0a0f488502d9"
           },
           "reason": null,
           "status": "PASS",
-          "subjectRoot": "d38d13c0d943cd5bf7b6f922cc3ae96bd6f1a46a330fd34ab6ea867b7c37a19f",
+          "subjectRoot": "e758a139770b1ba3a30c189c6ba8adee3c7f1658a7a73ddaa7a743a8ca414f0e",
           "theorem": {
             "assumptions": [
               "World Body IR v0.1 runtime validator is normative"
@@ -61,7 +61,7 @@
             "statement": "Every RSR reference state originates from a verified World Body IR with stable identities and roots.",
             "title": "World-body physical well-formedness"
           },
-          "witnessRoot": "ee2ba43353ef9c824b11d36e3d8d86f2a2294f06418570c6c8370b6d24b5cf2d"
+          "witnessRoot": "6dd78b81d97ef616d55fcc6017861e443f6ce9a8698fb37b8f3b76ffade537e2"
         },
         {
           "evidenceClass": "REFERENCE_EXECUTION",
@@ -69,11 +69,11 @@
           "implementation": "reference",
           "kernelVersion": "0.1.0-alpha.1",
           "observations": {
-            "stateRoot": "121fe4239de5eea0f442422717062942aa7e702ac4d24780591125da83e0f0da"
+            "stateRoot": "00c45f26cfe4f180d7291ce977064fd07f09a6ae1641675e0970ec44a427cc74"
           },
           "reason": null,
           "status": "PASS",
-          "subjectRoot": "d38d13c0d943cd5bf7b6f922cc3ae96bd6f1a46a330fd34ab6ea867b7c37a19f",
+          "subjectRoot": "e758a139770b1ba3a30c189c6ba8adee3c7f1658a7a73ddaa7a743a8ca414f0e",
           "theorem": {
             "assumptions": [
               "All quantities use safe integers or canonical strings"
@@ -85,7 +85,7 @@
             "statement": "A normalized physical state has exactly one canonical SHA-256 state root.",
             "title": "Canonical physical state root"
           },
-          "witnessRoot": "3628f640d61622441b70a9bad0851087d6476a26bb369a83377e454276949112"
+          "witnessRoot": "d00851cea5261456fd4a3deedf184e3c9e9c86a73862cf88e07fed8f0f6e7fba"
         },
         {
           "evidenceClass": "REFERENCE_EXECUTION",
@@ -97,7 +97,7 @@
           },
           "reason": null,
           "status": "PASS",
-          "subjectRoot": "d38d13c0d943cd5bf7b6f922cc3ae96bd6f1a46a330fd34ab6ea867b7c37a19f",
+          "subjectRoot": "e758a139770b1ba3a30c189c6ba8adee3c7f1658a7a73ddaa7a743a8ca414f0e",
           "theorem": {
             "assumptions": [],
             "classification": "EXACT",
@@ -107,7 +107,7 @@
             "statement": "Body identifiers and fixture identifiers are unique in their declared scopes.",
             "title": "Unique body and fixture identity"
           },
-          "witnessRoot": "6dd016cd55e6c400e78c2b24416130affeb06e2932a47e828432f2fa25b8c279"
+          "witnessRoot": "058e6bdfd1b8d9bc03f618e29338b09765e9d20caae77dbe64de14a68b008e6d"
         },
         {
           "evidenceClass": "REFERENCE_EXECUTION",
@@ -119,7 +119,7 @@
           },
           "reason": null,
           "status": "PASS",
-          "subjectRoot": "d38d13c0d943cd5bf7b6f922cc3ae96bd6f1a46a330fd34ab6ea867b7c37a19f",
+          "subjectRoot": "e758a139770b1ba3a30c189c6ba8adee3c7f1658a7a73ddaa7a743a8ca414f0e",
           "theorem": {
             "assumptions": [
               "No authority teleport command targets static bodies"
@@ -131,7 +131,7 @@
             "statement": "A fixed-step transition does not change a static body transform.",
             "title": "Static body immutability"
           },
-          "witnessRoot": "5f12c14c2cce2eb236d051b7a3a2435e37ef45cf8df3f981c3eb1e9f66d8f4ce"
+          "witnessRoot": "95abf59db3c174d091d4509b827afc824f719fc2d27e17d1ab4f6b4943b14f7f"
         },
         {
           "evidenceClass": "REFERENCE_EXECUTION",
@@ -141,7 +141,7 @@
           "observations": {},
           "reason": null,
           "status": "PASS",
-          "subjectRoot": "d38d13c0d943cd5bf7b6f922cc3ae96bd6f1a46a330fd34ab6ea867b7c37a19f",
+          "subjectRoot": "e758a139770b1ba3a30c189c6ba8adee3c7f1658a7a73ddaa7a743a8ca414f0e",
           "theorem": {
             "assumptions": [],
             "classification": "EXACT",
@@ -151,7 +151,7 @@
             "statement": "Every dynamic body has strictly positive integral mass.",
             "title": "Positive dynamic mass"
           },
-          "witnessRoot": "e3a130c43c8fe4ee006be68a4a833eb1cd8eec8fbe8f27c9f01c2ca5aaeb5e6a"
+          "witnessRoot": "90538db2b66a0fdb496acf5041b8215516239f6637600c91339b860de12309cc"
         },
         {
           "evidenceClass": "REFERENCE_EXECUTION",
@@ -163,7 +163,7 @@
           },
           "reason": null,
           "status": "PASS",
-          "subjectRoot": "d38d13c0d943cd5bf7b6f922cc3ae96bd6f1a46a330fd34ab6ea867b7c37a19f",
+          "subjectRoot": "e758a139770b1ba3a30c189c6ba8adee3c7f1658a7a73ddaa7a743a8ca414f0e",
           "theorem": {
             "assumptions": [],
             "classification": "EXACT",
@@ -173,7 +173,7 @@
             "statement": "The canonical contact identity is invariant under fixture order.",
             "title": "Contact identity symmetry"
           },
-          "witnessRoot": "35bbec1e5b2d8a239b5041ca061ef67e9704e38738f39a19f6c877674f601be5"
+          "witnessRoot": "0d4a33f0aaf26e01ebc9100c8ab3fdf92a1f08459595e89abc0471dbae7fc6a7"
         },
         {
           "evidenceClass": "REFERENCE_EXECUTION",
@@ -183,7 +183,7 @@
           "observations": {},
           "reason": null,
           "status": "PASS",
-          "subjectRoot": "d38d13c0d943cd5bf7b6f922cc3ae96bd6f1a46a330fd34ab6ea867b7c37a19f",
+          "subjectRoot": "e758a139770b1ba3a30c189c6ba8adee3c7f1658a7a73ddaa7a743a8ca414f0e",
           "theorem": {
             "assumptions": [
               "categoryBits and maskBits are non-negative integers"
@@ -195,7 +195,7 @@
             "statement": "A collision pair is enabled only when both category-mask directions admit the pair.",
             "title": "Collision filter reciprocity"
           },
-          "witnessRoot": "600daee39c9fd92afebb8279aa6e20ab4272e5640c437613942575d32caceab5"
+          "witnessRoot": "53c5c70d226a53e1296205152d2b1cc4e386a36b60b763533e9b915c9e126dc6"
         },
         {
           "evidenceClass": "REFERENCE_EXECUTION",
@@ -203,11 +203,11 @@
           "implementation": "reference",
           "kernelVersion": "0.1.0-alpha.1",
           "observations": {
-            "successorRoot": "806b31f14d70785f7c35e0f367abdcd0203a756a4bb927fd532173483f150a9a"
+            "successorRoot": "0d7a46757bb7fc24e6e38f840e83b497fda7f8d310468fca6f5da6a8453f8423"
           },
           "reason": null,
           "status": "PASS",
-          "subjectRoot": "d38d13c0d943cd5bf7b6f922cc3ae96bd6f1a46a330fd34ab6ea867b7c37a19f",
+          "subjectRoot": "e758a139770b1ba3a30c189c6ba8adee3c7f1658a7a73ddaa7a743a8ca414f0e",
           "theorem": {
             "assumptions": [
               "Reference transition uses safe-integer fixed-step arithmetic"
@@ -219,7 +219,7 @@
             "statement": "Equal normalized state and command inputs produce equal successor roots.",
             "title": "Fixed-step transition determinism"
           },
-          "witnessRoot": "1f92cf8bb5feedcd982e6d60623e1add7d5e8a2d1a35659f99f2253d30dc348d"
+          "witnessRoot": "8f1ccf16432a25aefc303974fbd4a44ffd73d86e2b27f9166efebbf228b0bcca"
         },
         {
           "evidenceClass": "REFERENCE_EXECUTION",
@@ -231,7 +231,7 @@
           },
           "reason": null,
           "status": "PASS",
-          "subjectRoot": "d38d13c0d943cd5bf7b6f922cc3ae96bd6f1a46a330fd34ab6ea867b7c37a19f",
+          "subjectRoot": "e758a139770b1ba3a30c189c6ba8adee3c7f1658a7a73ddaa7a743a8ca414f0e",
           "theorem": {
             "assumptions": [
               "Inputs remain within JavaScript safe-integer range"
@@ -243,7 +243,7 @@
             "statement": "The reference transition maps the integer state domain back into the integer state domain.",
             "title": "Integer state closure"
           },
-          "witnessRoot": "9c5283c5e8d60ff6c43f52347257767f83212d5751c3da9ea6dfc71933f83310"
+          "witnessRoot": "a79b67a65552452fae8210dc7fd4d84ec5aa74c1c4ab5cc853ef69e0919717e6"
         },
         {
           "evidenceClass": "REFERENCE_EXECUTION",
@@ -251,11 +251,11 @@
           "implementation": "reference",
           "kernelVersion": "0.1.0-alpha.1",
           "observations": {
-            "snapshotRoot": "f73277d21eb942435eecc9577d7b70664e0321f34fb1c8315f2ebc2105bd41d7"
+            "snapshotRoot": "952fde7f175b43d53bc1b3c5715c7ca49f717a86d34295964cb065a49763de5d"
           },
           "reason": null,
           "status": "PASS",
-          "subjectRoot": "d38d13c0d943cd5bf7b6f922cc3ae96bd6f1a46a330fd34ab6ea867b7c37a19f",
+          "subjectRoot": "e758a139770b1ba3a30c189c6ba8adee3c7f1658a7a73ddaa7a743a8ca414f0e",
           "theorem": {
             "assumptions": [],
             "classification": "EXACT",
@@ -265,7 +265,7 @@
             "statement": "A valid sealed snapshot restores the exact state root.",
             "title": "Snapshot restoration identity"
           },
-          "witnessRoot": "5d4bf9fa78e4e85aa67052c6bd8ffa17c099adb6cb9180646f5934165d1a6727"
+          "witnessRoot": "933a454f21eb56736b52f14bb4536500b8579f4fd006735a38f875dab6ac2fdf"
         },
         {
           "evidenceClass": "REFERENCE_EXECUTION",
@@ -277,7 +277,7 @@
           },
           "reason": null,
           "status": "PASS",
-          "subjectRoot": "d38d13c0d943cd5bf7b6f922cc3ae96bd6f1a46a330fd34ab6ea867b7c37a19f",
+          "subjectRoot": "e758a139770b1ba3a30c189c6ba8adee3c7f1658a7a73ddaa7a743a8ca414f0e",
           "theorem": {
             "assumptions": [],
             "classification": "EXACT",
@@ -287,7 +287,7 @@
             "statement": "Authoritative event exactly-once keys are unique and bound to the active authority root.",
             "title": "Event identity uniqueness"
           },
-          "witnessRoot": "7e194f78858deaabd2a4397825027e1d137d7fa83587ebbd8cfe724c9bfda516"
+          "witnessRoot": "7350b9b50b18694cb867fecb93e7af72772c873421eb78e10a89b1011d2dd6de"
         },
         {
           "evidenceClass": "REFERENCE_EXECUTION",
@@ -295,11 +295,11 @@
           "implementation": "reference",
           "kernelVersion": "0.1.0-alpha.1",
           "observations": {
-            "replayRoot": "806b31f14d70785f7c35e0f367abdcd0203a756a4bb927fd532173483f150a9a"
+            "replayRoot": "0d7a46757bb7fc24e6e38f840e83b497fda7f8d310468fca6f5da6a8453f8423"
           },
           "reason": null,
           "status": "PASS",
-          "subjectRoot": "d38d13c0d943cd5bf7b6f922cc3ae96bd6f1a46a330fd34ab6ea867b7c37a19f",
+          "subjectRoot": "e758a139770b1ba3a30c189c6ba8adee3c7f1658a7a73ddaa7a743a8ca414f0e",
           "theorem": {
             "assumptions": [
               "Commands carry stable tick, sequence, and id"
@@ -311,7 +311,7 @@
             "statement": "Replay from one state with one command multiset converges to one successor root.",
             "title": "Deterministic replay"
           },
-          "witnessRoot": "1d345280ef2c3fabdb764719cd7025d6517bc540e7b509da2807be8a6670b09d"
+          "witnessRoot": "434485a41352bd486e8529af275d9e4eba449ee40f8ca97b55f4f5917af3c5e0"
         },
         {
           "evidenceClass": "REFERENCE_EXECUTION",
@@ -319,12 +319,12 @@
           "implementation": "reference",
           "kernelVersion": "0.1.0-alpha.1",
           "observations": {
-            "frameRoot": "5293ee6f4fab3209d6efa7cb0ac50038bfa1c31eb925859cf77ba704e07b9120",
+            "frameRoot": "79e5338978e125b10631d22426aeeaf165dc09b6e07389f5ca89eb31f6866207",
             "objectCount": 2
           },
           "reason": null,
           "status": "PASS",
-          "subjectRoot": "d38d13c0d943cd5bf7b6f922cc3ae96bd6f1a46a330fd34ab6ea867b7c37a19f",
+          "subjectRoot": "e758a139770b1ba3a30c189c6ba8adee3c7f1658a7a73ddaa7a743a8ca414f0e",
           "theorem": {
             "assumptions": [],
             "classification": "EXACT",
@@ -334,7 +334,7 @@
             "statement": "An authority frame root commits to every normalized body root.",
             "title": "Nested authority body-root binding"
           },
-          "witnessRoot": "df3a11c8dfd48c9630f8d2039165cb5acedfa68bf48879b514934c16f21fe138"
+          "witnessRoot": "e65fcbd43cd7f513673f9ec02f9861e4664b9418273bc3ca3c189cd999d8fab6"
         },
         {
           "evidenceClass": "REFERENCE_EXECUTION",
@@ -344,7 +344,7 @@
           "observations": {},
           "reason": null,
           "status": "PASS",
-          "subjectRoot": "d38d13c0d943cd5bf7b6f922cc3ae96bd6f1a46a330fd34ab6ea867b7c37a19f",
+          "subjectRoot": "e758a139770b1ba3a30c189c6ba8adee3c7f1658a7a73ddaa7a743a8ca414f0e",
           "theorem": {
             "assumptions": [
               "World Body authority and presentation roots remain separate"
@@ -356,7 +356,7 @@
             "statement": "The physical authority state contains no visual mesh, material, shader, camera, or observer fields.",
             "title": "Presentation exclusion from authority state"
           },
-          "witnessRoot": "9efab410c536115e3b7b909bd7323a39d98591e4e1320fa77de2d2103816d59d"
+          "witnessRoot": "0856f01a4cae00d917738f828bca3e4a1d24b26a1951343bde18783b360d84e8"
         },
         {
           "evidenceClass": "REFERENCE_EXECUTION",
@@ -368,7 +368,7 @@
           },
           "reason": null,
           "status": "PASS",
-          "subjectRoot": "d38d13c0d943cd5bf7b6f922cc3ae96bd6f1a46a330fd34ab6ea867b7c37a19f",
+          "subjectRoot": "e758a139770b1ba3a30c189c6ba8adee3c7f1658a7a73ddaa7a743a8ca414f0e",
           "theorem": {
             "assumptions": [
               "No acceleration or collision impulse in the reference step",
@@ -381,7 +381,7 @@
             "statement": "Per-axis displacement equals rounded velocity divided by tick rate for a command-free dynamic step.",
             "title": "Bounded fixed-step displacement"
           },
-          "witnessRoot": "6f53813c7fad209d53e11efba68f69c884eefd31163c913272444c4628521349"
+          "witnessRoot": "813cc3675d8ed118d1331a512650629af76c54bbe8262b618393faca92e50dc1"
         },
         {
           "evidenceClass": "REFERENCE_EXECUTION",
@@ -393,7 +393,7 @@
           },
           "reason": null,
           "status": "PASS",
-          "subjectRoot": "d38d13c0d943cd5bf7b6f922cc3ae96bd6f1a46a330fd34ab6ea867b7c37a19f",
+          "subjectRoot": "e758a139770b1ba3a30c189c6ba8adee3c7f1658a7a73ddaa7a743a8ca414f0e",
           "theorem": {
             "assumptions": [
               "Observable scope is worldId, tick, body identity, kind, and position"
@@ -405,7 +405,7 @@
             "statement": "The declared RSR observational refinement relation is reflexive at zero positional tolerance.",
             "title": "Refinement relation reflexivity"
           },
-          "witnessRoot": "961a2dd5330e80a6546919d5bc428f7a693fa71b3eaccf855bd85966987f7f33"
+          "witnessRoot": "cc4523fad7a955fa6d7ecd5141150944f54eed9a7b65983db9c3d6a6eaedae03"
         },
         {
           "evidenceClass": "REFERENCE_EXECUTION",
@@ -418,7 +418,7 @@
           },
           "reason": null,
           "status": "PASS",
-          "subjectRoot": "d38d13c0d943cd5bf7b6f922cc3ae96bd6f1a46a330fd34ab6ea867b7c37a19f",
+          "subjectRoot": "e758a139770b1ba3a30c189c6ba8adee3c7f1658a7a73ddaa7a743a8ca414f0e",
           "theorem": {
             "assumptions": [
               "The production adapter is total for the selected observable scope",
@@ -431,7 +431,7 @@
             "statement": "Any implementation trace satisfying the declared relation preserves the selected RSR observables within its explicit bound.",
             "title": "Adapter refinement sufficiency"
           },
-          "witnessRoot": "8741592a7cb0658ff0a926482552b28f8b948cf24863caa9b51320c769e9afb6"
+          "witnessRoot": "f573c6ab04b0506f0e6a9df0614e0120e8916870b7752785fd38e417b8531746"
         },
         {
           "evidenceClass": "REFERENCE_EXECUTION",
@@ -441,7 +441,7 @@
           "observations": {},
           "reason": "external backend was not executed",
           "status": "UNVERIFIED",
-          "subjectRoot": "d38d13c0d943cd5bf7b6f922cc3ae96bd6f1a46a330fd34ab6ea867b7c37a19f",
+          "subjectRoot": "e758a139770b1ba3a30c189c6ba8adee3c7f1658a7a73ddaa7a743a8ca414f0e",
           "theorem": {
             "assumptions": [
               "A real target backend and differential adapter are executed"
@@ -453,14 +453,14 @@
             "statement": "A target PhysX, Jolt, Chaos, Unity, or Unreal backend is observationally equivalent in the declared scope.",
             "title": "External physics backend equivalence"
           },
-          "witnessRoot": "0e0932a6805a375f267f823ac73754acdb4383670fad02cac75df182db3b93a7"
+          "witnessRoot": "2135e394f3619167323d7ffa777447159857b54c8ac436cc9d2a4e1c8d0a4006"
         }
       ],
       "status": "PARTIAL",
       "theoremCount": 18
     },
     {
-      "bundleRoot": "407f8943f04d3fcffead59e0a5587577e4501d280a21f257a65233926c70edba",
+      "bundleRoot": "9239f3817172910266f7d7eb2a6af2d765461cb57a0f1dbbcb4c6e41123028a4",
       "counts": {
         "FAIL": 0,
         "PASS": 17,
@@ -470,24 +470,24 @@
       "format": "taowind.formal-proof-bundle.v0.1",
       "kernelVersion": "0.1.0-alpha.1",
       "receiptRoots": [
-        "4f7d1ec376c850dde870f22f9f00428de40f9046bf4de017a5b7784095c9f5a5",
-        "0b46e5192d66999a88b865aea599ca2a21fe6da0eaea542022fb44cbfc44a91b",
-        "e8f1296bdcb65c833c8ffce7e818db0386598f8237eb1d149773562774c3d162",
-        "dbb9313dfdeee8f03da09fd485ca3be3b4e1df31322007f73f8043849b5969ed",
-        "b0f68d0e3c75111fd3dc98e497dcaff9804e4147af7d0a77e2cf9dbb282d6831",
-        "eb5aa41a286680d388abf5705c9ee6306a0df6abf2ecb1228dab237faef7626f",
-        "426a9eeb7d9f5755416ecda317cc96658ff07c8769f29d0d8d7bc7f73bcf8f28",
-        "2b34e5b095afa0fbb0557147f2600ed10ad1bbd28f2ddc1e949a11a34f4f8e45",
-        "788c1867d0284ca5fbb2effae59904cb1a51cbfc785dd2485275db8f56dc5c17",
-        "1110d1a508df4df726663a15f7668c9c103bffd629aed1b32841f122d40e2108",
-        "428b9c43b7ddfaf647de7ef479b524aedc5710344fd9205dc3d7f60a1b91fcec",
-        "320b9ab9219d9da2fa25df6f7ad7a990a218e97ad598dd6de74b7c29c5c02b0e",
-        "511bd6e578b5b9bff6bf44d890f9df3671d455d355c2ef1b2e5ad8595a836424",
-        "b58ee2c3b45f9d85c72b113dd09184dff6b6f868cbae2897f14b8f144edcc5b4",
-        "e0cc42fe3354e54c17025f895bffa410b36c66ac5af3e064e8b0adb24a7a8a3a",
-        "d41b17fab2814fe5a006d67715a8f055d3ac2c50d4b02e28d7fcedee103ba189",
-        "11557b851855cf268b9696bfe3bab2e0912d002ca741483927229c8ad792accf",
-        "19ed7c2dbd0436530015003002333694c3e1556b67c49633f5b909605cadd8d8"
+        "b726e9537de1700b77cd9b6e3f9af0d33876166db512db68be6d3b7b5c6f5586",
+        "67b9b1c9a1f920c4a0dbd3f2ee82692d85554bdf5eed859dbc2c37a04cccfbda",
+        "88a3c25514825115ccd14d55d65456967c9f425ad9b59bec5f07711cbb725cfa",
+        "bf2aabb9d1ecc17aa315ecbb4682ab54a62bfd5800343752c43d207cbd1faba9",
+        "0aa0178166a4a0cfc1c8bdf04420fef01724c5f55f3b9dbb1226909f00eeb56a",
+        "27e541ee17021f599f632fe9312b9dab5a1e45625b3a8718c3a2cbd92e37a528",
+        "a97cfaad6d3151ea7b759dff3226b24f63767d843ab25606c4cbe9e2d3c29bed",
+        "fae32628be3f5c456d5785ab92831a6ba8418a248f176c4556d2256f9b2ae61a",
+        "d5c6ce83e378d7cbf1a66eff4a029651b7b4e0ad53969591772cd5692729b18b",
+        "034a229c972f054a7a0bd22f540f670a01d144449a68e187eb070927c85723c5",
+        "85c00c9fcf84ee919dd5284c0e5bb99012033d42f51246a0eab9f569399136d3",
+        "389f76e02af2ccd3c0c324ad8420d457eac64f3fe84dc9bc2a04bdc30b1e1ac0",
+        "27fc1f24d48024ec7ccc7196bec231ab01d53025c75cc429c9a0d74aaf5a2c54",
+        "3ef89791d92395f26c3e37a8f06cda6888cf9cc68001923637c39662aee431b3",
+        "ffeca60371acae5edb57ca4a925bee99a0875210e801f14aac5794eea36aac9e",
+        "97be5bee8596c2f3e3735b854907773f9c2425472a18622fcbcfd31eb9a65fce",
+        "78185f52662bbfc57a7e47dcb95812bc1d9d6295150bcb81bbea8793ec668b0f",
+        "12a69ce763ea9a6474c4b4caf1508534b4409a99bc771b310860d5a8791b8bb2"
       ],
       "receipts": [
         {
@@ -496,11 +496,11 @@
           "implementation": "reference",
           "kernelVersion": "0.1.0-alpha.1",
           "observations": {
-            "worldBodyRoot": "72e39c0d4be74c2caafa386f61966900446687a4e7c9ab09c0cca5ab0cdae709"
+            "worldBodyRoot": "5207c91ac022f14ad3191281c88f8fd1b4032d85b3da88a9216d0a0f488502d9"
           },
           "reason": null,
           "status": "PASS",
-          "subjectRoot": "e20fe14cbda8918516b86c927a91d97d81a4b6e50ad05b65b5362b89f2018bd9",
+          "subjectRoot": "71001f5c0357604edd42fc688215d4a2a656da7272dfd0d59fbf70be9cd555ff",
           "theorem": {
             "assumptions": [
               "World Body IR v0.1 runtime validator is normative"
@@ -512,7 +512,7 @@
             "statement": "Every VSR reference projection originates from a verified World Body IR.",
             "title": "World-body visual well-formedness"
           },
-          "witnessRoot": "4f7d1ec376c850dde870f22f9f00428de40f9046bf4de017a5b7784095c9f5a5"
+          "witnessRoot": "b726e9537de1700b77cd9b6e3f9af0d33876166db512db68be6d3b7b5c6f5586"
         },
         {
           "evidenceClass": "REFERENCE_EXECUTION",
@@ -524,7 +524,7 @@
           },
           "reason": null,
           "status": "PASS",
-          "subjectRoot": "e20fe14cbda8918516b86c927a91d97d81a4b6e50ad05b65b5362b89f2018bd9",
+          "subjectRoot": "71001f5c0357604edd42fc688215d4a2a656da7272dfd0d59fbf70be9cd555ff",
           "theorem": {
             "assumptions": [],
             "classification": "EXACT",
@@ -534,7 +534,7 @@
             "statement": "Every projection carries the exact authority and physical source roots.",
             "title": "Projection source binding"
           },
-          "witnessRoot": "0b46e5192d66999a88b865aea599ca2a21fe6da0eaea542022fb44cbfc44a91b"
+          "witnessRoot": "67b9b1c9a1f920c4a0dbd3f2ee82692d85554bdf5eed859dbc2c37a04cccfbda"
         },
         {
           "evidenceClass": "REFERENCE_EXECUTION",
@@ -547,7 +547,7 @@
           },
           "reason": null,
           "status": "PASS",
-          "subjectRoot": "e20fe14cbda8918516b86c927a91d97d81a4b6e50ad05b65b5362b89f2018bd9",
+          "subjectRoot": "71001f5c0357604edd42fc688215d4a2a656da7272dfd0d59fbf70be9cd555ff",
           "theorem": {
             "assumptions": [],
             "classification": "EXACT",
@@ -557,7 +557,7 @@
             "statement": "Visual objects and assets have unique stable identities.",
             "title": "Unique visual and asset identity"
           },
-          "witnessRoot": "e8f1296bdcb65c833c8ffce7e818db0386598f8237eb1d149773562774c3d162"
+          "witnessRoot": "88a3c25514825115ccd14d55d65456967c9f425ad9b59bec5f07711cbb725cfa"
         },
         {
           "evidenceClass": "REFERENCE_EXECUTION",
@@ -565,11 +565,11 @@
           "implementation": "reference",
           "kernelVersion": "0.1.0-alpha.1",
           "observations": {
-            "physicalRoot": "cfb0ee7220d3b3157d25e71c609b033221e00c3f12fc64a8886d21e9472b6407"
+            "physicalRoot": "cb6266929c2dd9213c69f49aecb901b4cc7fb4a8fea6912311ad989900b2c887"
           },
           "reason": null,
           "status": "PASS",
-          "subjectRoot": "e20fe14cbda8918516b86c927a91d97d81a4b6e50ad05b65b5362b89f2018bd9",
+          "subjectRoot": "71001f5c0357604edd42fc688215d4a2a656da7272dfd0d59fbf70be9cd555ff",
           "theorem": {
             "assumptions": [
               "Projection functions are pure"
@@ -581,7 +581,7 @@
             "statement": "Projection does not mutate authority or physical component roots.",
             "title": "Authority non-interference"
           },
-          "witnessRoot": "dbb9313dfdeee8f03da09fd485ca3be3b4e1df31322007f73f8043849b5969ed"
+          "witnessRoot": "bf2aabb9d1ecc17aa315ecbb4682ab54a62bfd5800343752c43d207cbd1faba9"
         },
         {
           "evidenceClass": "REFERENCE_EXECUTION",
@@ -591,7 +591,7 @@
           "observations": {},
           "reason": null,
           "status": "PASS",
-          "subjectRoot": "e20fe14cbda8918516b86c927a91d97d81a4b6e50ad05b65b5362b89f2018bd9",
+          "subjectRoot": "71001f5c0357604edd42fc688215d4a2a656da7272dfd0d59fbf70be9cd555ff",
           "theorem": {
             "assumptions": [
               "Presentation-only entities use the zero authority transform"
@@ -603,7 +603,7 @@
             "statement": "Every authoritative visual pose is the physical pose composed with the declared visual-only offset.",
             "title": "BodyMap transform law"
           },
-          "witnessRoot": "b0f68d0e3c75111fd3dc98e497dcaff9804e4147af7d0a77e2cf9dbb282d6831"
+          "witnessRoot": "0aa0178166a4a0cfc1c8bdf04420fef01724c5f55f3b9dbb1226909f00eeb56a"
         },
         {
           "evidenceClass": "REFERENCE_EXECUTION",
@@ -615,7 +615,7 @@
           },
           "reason": null,
           "status": "PASS",
-          "subjectRoot": "e20fe14cbda8918516b86c927a91d97d81a4b6e50ad05b65b5362b89f2018bd9",
+          "subjectRoot": "71001f5c0357604edd42fc688215d4a2a656da7272dfd0d59fbf70be9cd555ff",
           "theorem": {
             "assumptions": [],
             "classification": "EXACT",
@@ -625,7 +625,7 @@
             "statement": "Observer capability sets contain no write, commit, or authorization authority.",
             "title": "Observer authority exclusion"
           },
-          "witnessRoot": "eb5aa41a286680d388abf5705c9ee6306a0df6abf2ecb1228dab237faef7626f"
+          "witnessRoot": "27e541ee17021f599f632fe9312b9dab5a1e45625b3a8718c3a2cbd92e37a528"
         },
         {
           "evidenceClass": "REFERENCE_EXECUTION",
@@ -635,7 +635,7 @@
           "observations": {},
           "reason": null,
           "status": "PASS",
-          "subjectRoot": "e20fe14cbda8918516b86c927a91d97d81a4b6e50ad05b65b5362b89f2018bd9",
+          "subjectRoot": "71001f5c0357604edd42fc688215d4a2a656da7272dfd0d59fbf70be9cd555ff",
           "theorem": {
             "assumptions": [
               "The reference frame requests only resident assets"
@@ -647,7 +647,7 @@
             "statement": "Every asset referenced by the reference projection is declared resident.",
             "title": "Resident asset completeness"
           },
-          "witnessRoot": "426a9eeb7d9f5755416ecda317cc96658ff07c8769f29d0d8d7bc7f73bcf8f28"
+          "witnessRoot": "a97cfaad6d3151ea7b759dff3226b24f63767d843ab25606c4cbe9e2d3c29bed"
         },
         {
           "evidenceClass": "REFERENCE_EXECUTION",
@@ -655,11 +655,11 @@
           "implementation": "reference",
           "kernelVersion": "0.1.0-alpha.1",
           "observations": {
-            "projectionRoot": "c8889a911b14b497967c77e29c4d8f63204e4a070c6a20769718615e67587c25"
+            "projectionRoot": "719ac084edb5d7232a3682c5abe952e86c8d522b1a1a9ce3a965ddb1d82ee827"
           },
           "reason": null,
           "status": "PASS",
-          "subjectRoot": "e20fe14cbda8918516b86c927a91d97d81a4b6e50ad05b65b5362b89f2018bd9",
+          "subjectRoot": "71001f5c0357604edd42fc688215d4a2a656da7272dfd0d59fbf70be9cd555ff",
           "theorem": {
             "assumptions": [],
             "classification": "EXACT",
@@ -669,7 +669,7 @@
             "statement": "Equal World Body inputs produce equal presentation roots.",
             "title": "Deterministic projection"
           },
-          "witnessRoot": "2b34e5b095afa0fbb0557147f2600ed10ad1bbd28f2ddc1e949a11a34f4f8e45"
+          "witnessRoot": "fae32628be3f5c456d5785ab92831a6ba8418a248f176c4556d2256f9b2ae61a"
         },
         {
           "evidenceClass": "REFERENCE_EXECUTION",
@@ -685,7 +685,7 @@
           },
           "reason": null,
           "status": "PASS",
-          "subjectRoot": "e20fe14cbda8918516b86c927a91d97d81a4b6e50ad05b65b5362b89f2018bd9",
+          "subjectRoot": "71001f5c0357604edd42fc688215d4a2a656da7272dfd0d59fbf70be9cd555ff",
           "theorem": {
             "assumptions": [
               "Sample fraction is in [0,1]"
@@ -697,7 +697,7 @@
             "statement": "Every sampled position component lies in the closed interval between its two samples, up to integer rounding.",
             "title": "Temporal interpolation bound"
           },
-          "witnessRoot": "788c1867d0284ca5fbb2effae59904cb1a51cbfc785dd2485275db8f56dc5c17"
+          "witnessRoot": "d5c6ce83e378d7cbf1a66eff4a029651b7b4e0ad53969591772cd5692729b18b"
         },
         {
           "evidenceClass": "REFERENCE_EXECUTION",
@@ -711,7 +711,7 @@
           },
           "reason": null,
           "status": "PASS",
-          "subjectRoot": "e20fe14cbda8918516b86c927a91d97d81a4b6e50ad05b65b5362b89f2018bd9",
+          "subjectRoot": "71001f5c0357604edd42fc688215d4a2a656da7272dfd0d59fbf70be9cd555ff",
           "theorem": {
             "assumptions": [],
             "classification": "EXACT",
@@ -721,7 +721,7 @@
             "statement": "Temporal extrapolation applies no more than maximumExtrapolationTicks.",
             "title": "Bounded extrapolation"
           },
-          "witnessRoot": "1110d1a508df4df726663a15f7668c9c103bffd629aed1b32841f122d40e2108"
+          "witnessRoot": "034a229c972f054a7a0bd22f540f670a01d144449a68e187eb070927c85723c5"
         },
         {
           "evidenceClass": "REFERENCE_EXECUTION",
@@ -734,7 +734,7 @@
           },
           "reason": null,
           "status": "PASS",
-          "subjectRoot": "e20fe14cbda8918516b86c927a91d97d81a4b6e50ad05b65b5362b89f2018bd9",
+          "subjectRoot": "71001f5c0357604edd42fc688215d4a2a656da7272dfd0d59fbf70be9cd555ff",
           "theorem": {
             "assumptions": [],
             "classification": "EXACT",
@@ -744,7 +744,7 @@
             "statement": "Correction is none, blend, or snap according to the declared distance threshold.",
             "title": "Deterministic correction partition"
           },
-          "witnessRoot": "428b9c43b7ddfaf647de7ef479b524aedc5710344fd9205dc3d7f60a1b91fcec"
+          "witnessRoot": "85c00c9fcf84ee919dd5284c0e5bb99012033d42f51246a0eab9f569399136d3"
         },
         {
           "evidenceClass": "REFERENCE_EXECUTION",
@@ -756,7 +756,7 @@
           },
           "reason": null,
           "status": "PASS",
-          "subjectRoot": "e20fe14cbda8918516b86c927a91d97d81a4b6e50ad05b65b5362b89f2018bd9",
+          "subjectRoot": "71001f5c0357604edd42fc688215d4a2a656da7272dfd0d59fbf70be9cd555ff",
           "theorem": {
             "assumptions": [
               "The World Body Render Graph validator is normative"
@@ -768,7 +768,7 @@
             "statement": "Every declared render graph is acyclic and free of initialization, ordering, and alias lifetime errors.",
             "title": "Render graph safety"
           },
-          "witnessRoot": "320b9ab9219d9da2fa25df6f7ad7a990a218e97ad598dd6de74b7c29c5c02b0e"
+          "witnessRoot": "389f76e02af2ccd3c0c324ad8420d457eac64f3fe84dc9bc2a04bdc30b1e1ac0"
         },
         {
           "evidenceClass": "REFERENCE_EXECUTION",
@@ -780,7 +780,7 @@
           },
           "reason": null,
           "status": "PASS",
-          "subjectRoot": "e20fe14cbda8918516b86c927a91d97d81a4b6e50ad05b65b5362b89f2018bd9",
+          "subjectRoot": "71001f5c0357604edd42fc688215d4a2a656da7272dfd0d59fbf70be9cd555ff",
           "theorem": {
             "assumptions": [],
             "classification": "EXACT",
@@ -790,7 +790,7 @@
             "statement": "Every ordered read/write or write/write hazard has its deterministic declared barrier and no unjustified barrier.",
             "title": "Barrier completeness"
           },
-          "witnessRoot": "511bd6e578b5b9bff6bf44d890f9df3671d455d355c2ef1b2e5ad8595a836424"
+          "witnessRoot": "27fc1f24d48024ec7ccc7196bec231ab01d53025c75cc429c9a0d74aaf5a2c54"
         },
         {
           "evidenceClass": "REFERENCE_EXECUTION",
@@ -798,12 +798,12 @@
           "implementation": "reference",
           "kernelVersion": "0.1.0-alpha.1",
           "observations": {
-            "baseProjectionRoot": "c8889a911b14b497967c77e29c4d8f63204e4a070c6a20769718615e67587c25",
-            "variantProjectionRoot": "f2856dc07cc6a824692f89a757ee49f98de609a1c0a97569c05c83abaa122277"
+            "baseProjectionRoot": "719ac084edb5d7232a3682c5abe952e86c8d522b1a1a9ce3a965ddb1d82ee827",
+            "variantProjectionRoot": "47f1c4cf283920e71fb68b6d632c54647cfa3438a18098c87c44c600449ecd0b"
           },
           "reason": null,
           "status": "PASS",
-          "subjectRoot": "e20fe14cbda8918516b86c927a91d97d81a4b6e50ad05b65b5362b89f2018bd9",
+          "subjectRoot": "71001f5c0357604edd42fc688215d4a2a656da7272dfd0d59fbf70be9cd555ff",
           "theorem": {
             "assumptions": [],
             "classification": "EXACT",
@@ -813,7 +813,7 @@
             "statement": "A visual-only offset may change a projection root but cannot change its authority or physical source roots.",
             "title": "Visual-offset source-root invariance"
           },
-          "witnessRoot": "b58ee2c3b45f9d85c72b113dd09184dff6b6f868cbae2897f14b8f144edcc5b4"
+          "witnessRoot": "3ef89791d92395f26c3e37a8f06cda6888cf9cc68001923637c39662aee431b3"
         },
         {
           "evidenceClass": "REFERENCE_EXECUTION",
@@ -829,7 +829,7 @@
           },
           "reason": null,
           "status": "PASS",
-          "subjectRoot": "e20fe14cbda8918516b86c927a91d97d81a4b6e50ad05b65b5362b89f2018bd9",
+          "subjectRoot": "71001f5c0357604edd42fc688215d4a2a656da7272dfd0d59fbf70be9cd555ff",
           "theorem": {
             "assumptions": [
               "This theorem covers only the declared diffuse reference term, not complete Cook-Torrance pixels"
@@ -841,7 +841,7 @@
             "statement": "For normalized non-negative inputs, the scaled diffuse term is non-negative and bounded by incoming radiance.",
             "title": "Non-negative bounded diffuse PBR"
           },
-          "witnessRoot": "e0cc42fe3354e54c17025f895bffa410b36c66ac5af3e064e8b0adb24a7a8a3a"
+          "witnessRoot": "ffeca60371acae5edb57ca4a925bee99a0875210e801f14aac5794eea36aac9e"
         },
         {
           "evidenceClass": "REFERENCE_EXECUTION",
@@ -853,7 +853,7 @@
           },
           "reason": null,
           "status": "PASS",
-          "subjectRoot": "e20fe14cbda8918516b86c927a91d97d81a4b6e50ad05b65b5362b89f2018bd9",
+          "subjectRoot": "71001f5c0357604edd42fc688215d4a2a656da7272dfd0d59fbf70be9cd555ff",
           "theorem": {
             "assumptions": [
               "Observable scope is authority root, entity identity, visual body identity, and position"
@@ -865,7 +865,7 @@
             "statement": "The declared VSR observable refinement relation is reflexive at zero positional tolerance.",
             "title": "Projection refinement reflexivity"
           },
-          "witnessRoot": "d41b17fab2814fe5a006d67715a8f055d3ac2c50d4b02e28d7fcedee103ba189"
+          "witnessRoot": "97be5bee8596c2f3e3735b854907773f9c2425472a18622fcbcfd31eb9a65fce"
         },
         {
           "evidenceClass": "REFERENCE_EXECUTION",
@@ -878,7 +878,7 @@
           },
           "reason": null,
           "status": "PASS",
-          "subjectRoot": "e20fe14cbda8918516b86c927a91d97d81a4b6e50ad05b65b5362b89f2018bd9",
+          "subjectRoot": "71001f5c0357604edd42fc688215d4a2a656da7272dfd0d59fbf70be9cd555ff",
           "theorem": {
             "assumptions": [
               "The production adapter is total for the selected observable scope"
@@ -890,7 +890,7 @@
             "statement": "Any implementation projection satisfying the declared relation preserves selected VSR observables within its explicit bound.",
             "title": "Adapter refinement sufficiency"
           },
-          "witnessRoot": "11557b851855cf268b9696bfe3bab2e0912d002ca741483927229c8ad792accf"
+          "witnessRoot": "78185f52662bbfc57a7e47dcb95812bc1d9d6295150bcb81bbea8793ec668b0f"
         },
         {
           "evidenceClass": "REFERENCE_EXECUTION",
@@ -900,7 +900,7 @@
           "observations": {},
           "reason": "external backend was not executed",
           "status": "UNVERIFIED",
-          "subjectRoot": "e20fe14cbda8918516b86c927a91d97d81a4b6e50ad05b65b5362b89f2018bd9",
+          "subjectRoot": "71001f5c0357604edd42fc688215d4a2a656da7272dfd0d59fbf70be9cd555ff",
           "theorem": {
             "assumptions": [
               "A real target adapter, texture path, shadows, pixel capture, and tolerance contract are executed"
@@ -912,14 +912,14 @@
             "statement": "A real browser/target GPU backend produces semantically and visually equivalent resources, commands, and pixels.",
             "title": "External GPU and pixel equivalence"
           },
-          "witnessRoot": "19ed7c2dbd0436530015003002333694c3e1556b67c49633f5b909605cadd8d8"
+          "witnessRoot": "12a69ce763ea9a6474c4b4caf1508534b4409a99bc771b310860d5a8791b8bb2"
         }
       ],
       "status": "PARTIAL",
       "theoremCount": 18
     },
     {
-      "bundleRoot": "67543283fdcb1355c41ce54229e64765b1bb685ba5d9e5e43da31e6d77e7e42d",
+      "bundleRoot": "2ecaaaeb274e8cb1cac59bc06b6fdfdd01e9b3eadcb9555a61017b0d4e26f1d3",
       "counts": {
         "FAIL": 0,
         "PASS": 9,
@@ -929,16 +929,16 @@
       "format": "taowind.formal-proof-bundle.v0.1",
       "kernelVersion": "0.1.0-alpha.1",
       "receiptRoots": [
-        "de648df08a3fa9df85cdad6e2f9de0708dfd03d1663290a5a6922f376c48d032",
-        "a8a6f8f17dab28f91c3e4ae8d33dca8abc77290de54a863bc5f03987361fc7e0",
-        "3abf2c981d1095dfce2998e807440a8ac3480ed2e562d43ee63a5da2c4fe816e",
-        "d22753f18d2d5098210f262b5c0ec37037ca91c679b426874057a1ef80f94201",
-        "e2109aff7b2355a6c6b343b2623cc6ee12166cba81eb09556de0834adf1fb6d3",
-        "3a6235421d21ff7c1752a2d23312305522e2d45ab446d77c485db915e6ec6f68",
-        "e948680089b6d91c19e6f08b7296489abd697d0f99c014ee55dafccd0b0f4873",
-        "99f8a1b5fcf6abe792ba730a287a2c56d05ef55f45336e63b581604a7a28451a",
-        "2be7684c7d0eb83419ac4ff7de770d3570bb5effab72a3b71439e1891d4163f5",
-        "11a7a277764f0f6e35db57fae6a6c615f2caef64e94b48c5da679c8b78261da9"
+        "96d95aa18b1f5976d7f282f63ba675943894c984c4af6c6dee6f4dfd74047568",
+        "d687e0e3634ac876c3acef344842ec662f0a4214698b4320d48015b2faacf2f8",
+        "e0daf85fa3569983e88e7449cf6b0c9d0b1ea94de0dfbf004e94b14702dfc3a5",
+        "4fa967c7d55fabd532fff9a6bf797b6b61d79cd9566dae478a81d559abd05a3c",
+        "c123a200cfc5658e80e95f53f032ed1dc43e324e07723e31190746e157d771ed",
+        "f487c00d1c41f201398c664edb237ee93ecda56a51bfef35aa365b20549de252",
+        "9cdb4e0c4da33a45eec1b6a540e610298076dbb52fb0640dddc1a4e6fee88c41",
+        "98183bf19b9fd71d221c5253ab3522289dca38c10088eb4110a276a336969c53",
+        "fab0c28bd672f852066f8970af998e54f59c5cc0ebaaa471184e2cbff8c3f85f",
+        "25f4457b7a0b0304493fa032c3663674952e39ac0d072e8b8bf441fe381035cf"
       ],
       "receipts": [
         {
@@ -947,11 +947,11 @@
           "implementation": "reference",
           "kernelVersion": "0.1.0-alpha.1",
           "observations": {
-            "worldBodyRoot": "72e39c0d4be74c2caafa386f61966900446687a4e7c9ab09c0cca5ab0cdae709"
+            "worldBodyRoot": "5207c91ac022f14ad3191281c88f8fd1b4032d85b3da88a9216d0a0f488502d9"
           },
           "reason": null,
           "status": "PASS",
-          "subjectRoot": "ec303297e56968bd42f3a5e8c0946198851b5db36402275c9c857f47e6963886",
+          "subjectRoot": "d61ed60b73de9673ce689a96a46eedec09c0b15951c067e73cfd4ef97cbbb36d",
           "theorem": {
             "assumptions": [
               "World Body IR v0.1 validator is normative"
@@ -963,7 +963,7 @@
             "statement": "A valid World Body document closes all seven root objects, BodyMap, Render Graph set, and the world root.",
             "title": "Seven-root closure"
           },
-          "witnessRoot": "de648df08a3fa9df85cdad6e2f9de0708dfd03d1663290a5a6922f376c48d032"
+          "witnessRoot": "96d95aa18b1f5976d7f282f63ba675943894c984c4af6c6dee6f4dfd74047568"
         },
         {
           "evidenceClass": "REFERENCE_EXECUTION",
@@ -973,7 +973,7 @@
           "observations": {},
           "reason": "external backend was not executed",
           "status": "UNVERIFIED",
-          "subjectRoot": "ec303297e56968bd42f3a5e8c0946198851b5db36402275c9c857f47e6963886",
+          "subjectRoot": "d61ed60b73de9673ce689a96a46eedec09c0b15951c067e73cfd4ef97cbbb36d",
           "theorem": {
             "assumptions": [
               "Real RCL VM, target physics/backend, network recovery, browser GPU, pixels, and target hardware are all executed with independent oracles"
@@ -985,7 +985,7 @@
             "statement": "The complete declaration-to-RSR-to-network-to-VSR-to-real-GPU/VM/backend chain is differentially equivalent in its declared production scope.",
             "title": "Full external production differential"
           },
-          "witnessRoot": "a8a6f8f17dab28f91c3e4ae8d33dca8abc77290de54a863bc5f03987361fc7e0"
+          "witnessRoot": "d687e0e3634ac876c3acef344842ec662f0a4214698b4320d48015b2faacf2f8"
         },
         {
           "evidenceClass": "REFERENCE_EXECUTION",
@@ -999,7 +999,7 @@
           },
           "reason": null,
           "status": "PASS",
-          "subjectRoot": "ec303297e56968bd42f3a5e8c0946198851b5db36402275c9c857f47e6963886",
+          "subjectRoot": "d61ed60b73de9673ce689a96a46eedec09c0b15951c067e73cfd4ef97cbbb36d",
           "theorem": {
             "assumptions": [
               "Presentation-only entities explicitly omit physicalBodyRef"
@@ -1011,7 +1011,7 @@
             "statement": "Each declared entity has at most one physical reference, exactly one visual reference, and exactly one temporal policy reference.",
             "title": "BodyMap total functional binding"
           },
-          "witnessRoot": "3abf2c981d1095dfce2998e807440a8ac3480ed2e562d43ee63a5da2c4fe816e"
+          "witnessRoot": "e0daf85fa3569983e88e7449cf6b0c9d0b1ea94de0dfbf004e94b14702dfc3a5"
         },
         {
           "evidenceClass": "REFERENCE_EXECUTION",
@@ -1019,11 +1019,11 @@
           "implementation": "reference",
           "kernelVersion": "0.1.0-alpha.1",
           "observations": {
-            "presentationRoot": "c8889a911b14b497967c77e29c4d8f63204e4a070c6a20769718615e67587c25"
+            "presentationRoot": "719ac084edb5d7232a3682c5abe952e86c8d522b1a1a9ce3a965ddb1d82ee827"
           },
           "reason": null,
           "status": "PASS",
-          "subjectRoot": "ec303297e56968bd42f3a5e8c0946198851b5db36402275c9c857f47e6963886",
+          "subjectRoot": "d61ed60b73de9673ce689a96a46eedec09c0b15951c067e73cfd4ef97cbbb36d",
           "theorem": {
             "assumptions": [
               "Projection is pure and owns no commit capability"
@@ -1035,7 +1035,7 @@
             "statement": "Presentation binds authority and physical roots but cannot mutate either root.",
             "title": "Authority-presentation non-interference"
           },
-          "witnessRoot": "d22753f18d2d5098210f262b5c0ec37037ca91c679b426874057a1ef80f94201"
+          "witnessRoot": "4fa967c7d55fabd532fff9a6bf797b6b61d79cd9566dae478a81d559abd05a3c"
         },
         {
           "evidenceClass": "REFERENCE_EXECUTION",
@@ -1044,11 +1044,11 @@
           "kernelVersion": "0.1.0-alpha.1",
           "observations": {
             "deliveryCount": 2,
-            "deliveryPlanRoot": "c56db425e81356ba8600c26d196fa22e48445d1487b3f4ab560cde4d3c605463"
+            "deliveryPlanRoot": "45b65e29d327e2fed8803a470a36ea7d46736a75f6040b96847694d89309fe07"
           },
           "reason": null,
           "status": "PASS",
-          "subjectRoot": "ec303297e56968bd42f3a5e8c0946198851b5db36402275c9c857f47e6963886",
+          "subjectRoot": "d61ed60b73de9673ce689a96a46eedec09c0b15951c067e73cfd4ef97cbbb36d",
           "theorem": {
             "assumptions": [],
             "classification": "EXACT",
@@ -1058,7 +1058,7 @@
             "statement": "Every routed event delivery has one authority source and one unique delivery key; no route owns authority.",
             "title": "Single-source exactly-once event routing"
           },
-          "witnessRoot": "e2109aff7b2355a6c6b343b2623cc6ee12166cba81eb09556de0834adf1fb6d3"
+          "witnessRoot": "c123a200cfc5658e80e95f53f032ed1dc43e324e07723e31190746e157d771ed"
         },
         {
           "evidenceClass": "REFERENCE_EXECUTION",
@@ -1066,11 +1066,11 @@
           "implementation": "reference",
           "kernelVersion": "0.1.0-alpha.1",
           "observations": {
-            "transitionRoot": "adf1c9117a09b52d5b942d2a3961911a6683d65e98229a3c69b21612d38a37e2"
+            "transitionRoot": "b0a5dd6c3ebc67a569a63f2f09872c0366e34f8a95a835de5e57c28fda2eaf72"
           },
           "reason": null,
           "status": "PASS",
-          "subjectRoot": "ec303297e56968bd42f3a5e8c0946198851b5db36402275c9c857f47e6963886",
+          "subjectRoot": "d61ed60b73de9673ce689a96a46eedec09c0b15951c067e73cfd4ef97cbbb36d",
           "theorem": {
             "assumptions": [
               "The transition adapter reseals World Body IR before projection"
@@ -1082,7 +1082,7 @@
             "statement": "After a physical transition, the projection source roots equal the new authority and physical roots.",
             "title": "Commuting authority-to-presentation transition"
           },
-          "witnessRoot": "3a6235421d21ff7c1752a2d23312305522e2d45ab446d77c485db915e6ec6f68"
+          "witnessRoot": "f487c00d1c41f201398c664edb237ee93ecda56a51bfef35aa365b20549de252"
         },
         {
           "evidenceClass": "REFERENCE_EXECUTION",
@@ -1090,11 +1090,11 @@
           "implementation": "reference",
           "kernelVersion": "0.1.0-alpha.1",
           "observations": {
-            "snapshotRoot": "39bf75446689405bddd457bd69a2f78662b94ebb01e7310704ad000a2546db5b"
+            "snapshotRoot": "256e64d69e8fa42ec3ba174a807f0a0e4a7e0ff2fbb00710f8824a0fc895db94"
           },
           "reason": null,
           "status": "PASS",
-          "subjectRoot": "ec303297e56968bd42f3a5e8c0946198851b5db36402275c9c857f47e6963886",
+          "subjectRoot": "d61ed60b73de9673ce689a96a46eedec09c0b15951c067e73cfd4ef97cbbb36d",
           "theorem": {
             "assumptions": [],
             "classification": "EXACT",
@@ -1104,7 +1104,7 @@
             "statement": "Restoring a sealed physical snapshot recovers the exact post-transition state root without changing the base World Body root.",
             "title": "Snapshot rollback identity"
           },
-          "witnessRoot": "e948680089b6d91c19e6f08b7296489abd697d0f99c014ee55dafccd0b0f4873"
+          "witnessRoot": "9cdb4e0c4da33a45eec1b6a540e610298076dbb52fb0640dddc1a4e6fee88c41"
         },
         {
           "evidenceClass": "REFERENCE_EXECUTION",
@@ -1118,7 +1118,7 @@
           },
           "reason": null,
           "status": "PASS",
-          "subjectRoot": "ec303297e56968bd42f3a5e8c0946198851b5db36402275c9c857f47e6963886",
+          "subjectRoot": "d61ed60b73de9673ce689a96a46eedec09c0b15951c067e73cfd4ef97cbbb36d",
           "theorem": {
             "assumptions": [
               "World Body Render Graph validator is normative"
@@ -1130,7 +1130,7 @@
             "statement": "Every World Body render graph is a valid DAG with initialized resources, ordered hazards, disjoint aliases, and complete barriers.",
             "title": "Generated render-graph safety closure"
           },
-          "witnessRoot": "99f8a1b5fcf6abe792ba730a287a2c56d05ef55f45336e63b581604a7a28451a"
+          "witnessRoot": "98183bf19b9fd71d221c5253ab3522289dca38c10088eb4110a276a336969c53"
         },
         {
           "evidenceClass": "REFERENCE_EXECUTION",
@@ -1139,13 +1139,13 @@
           "kernelVersion": "0.1.0-alpha.1",
           "observations": {
             "branchRoots": [
-              "e7180ca87454777584bbbe1c24ce5c174e96cf06339e9c2ccb73bf3884630ca5",
-              "7f46252a5fe82af6bc9883a5dacf1bae21868b1a0d1254d0d1cee8fc724b58fc"
+              "5a9052ba81db7daad51b663b1cdcb31d6e36d2d24399a3833ab341b8fd9ed8c9",
+              "0025be0f4a68471a366fa27f53d3ce62c1cc7d16882154c34fbe523c162d38a1"
             ]
           },
           "reason": null,
           "status": "PASS",
-          "subjectRoot": "ec303297e56968bd42f3a5e8c0946198851b5db36402275c9c857f47e6963886",
+          "subjectRoot": "d61ed60b73de9673ce689a96a46eedec09c0b15951c067e73cfd4ef97cbbb36d",
           "theorem": {
             "assumptions": [
               "Branches are candidate-only until an external authority commit"
@@ -1157,7 +1157,7 @@
             "statement": "Candidate branches share one immutable base root, diverge by their commands, and observer filtering changes no authority root.",
             "title": "Branch and observer isolation"
           },
-          "witnessRoot": "2be7684c7d0eb83419ac4ff7de770d3570bb5effab72a3b71439e1891d4163f5"
+          "witnessRoot": "fab0c28bd672f852066f8970af998e54f59c5cc0ebaaa471184e2cbff8c3f85f"
         },
         {
           "evidenceClass": "REFERENCE_EXECUTION",
@@ -1170,7 +1170,7 @@
           },
           "reason": null,
           "status": "PASS",
-          "subjectRoot": "ec303297e56968bd42f3a5e8c0946198851b5db36402275c9c857f47e6963886",
+          "subjectRoot": "d61ed60b73de9673ce689a96a46eedec09c0b15951c067e73cfd4ef97cbbb36d",
           "theorem": {
             "assumptions": [
               "RSR and VSR adapters are total for their declared observables",
@@ -1183,7 +1183,7 @@
             "statement": "If RSR and VSR refinement relations hold and the VSR source authority equals the implementation authority root, the selected joint observables refine.",
             "title": "Compositional refinement"
           },
-          "witnessRoot": "11a7a277764f0f6e35db57fae6a6c615f2caef64e94b48c5da679c8b78261da9"
+          "witnessRoot": "25f4457b7a0b0304493fa032c3663674952e39ac0d072e8b8bf441fe381035cf"
         }
       ],
       "status": "PARTIAL",
@@ -1191,7 +1191,7 @@
     }
   ],
   "format": "taowind.world-body-proof-bundle-set.v0.1",
-  "proofSetRoot": "fb3022b0082e7bd5db3e093353a24cfe20f32a60045c5e1d5727e2903c57e35b",
+  "proofSetRoot": "2c40a0d8f8a8d5f0410b3e323ec938aeb673e96d662df8373c177efea2952660",
   "totalCounts": {
     "FAIL": 0,
     "PASS": 43,

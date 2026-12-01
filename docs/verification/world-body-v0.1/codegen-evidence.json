@@ -1,11 +1,11 @@
 {
   "authority": "candidate-artifact-generation-only-no-commit",
-  "evidenceRoot": "1e7bc36104b7d0cb1fa6093cbe283e365e744bcb43f47a4676225911c1586011",
+  "evidenceRoot": "7bafe1b2f02f5fbef39d38c5ade81fdd89c992e379dddc713face0bf144b9cb6",
   "format": "taowind.world-body-codegen-evidence.v0.1",
   "generatedArtifactCount": 9,
   "generatedProofReceiptTemplate": true,
   "generatedRuntimeTest": true,
-  "manifestRoot": "b64ca87226283b3761c6d4925c417c4b4be15a71094a4d080c20c067889fc562",
+  "manifestRoot": "41a84349dfd642f7e88f9b11ebe7e8785c1c5a5c18b975e2e60608fc8edf29db",
   "status": "PASS",
-  "worldBodyRoot": "72e39c0d4be74c2caafa386f61966900446687a4e7c9ab09c0cca5ab0cdae709"
+  "worldBodyRoot": "5207c91ac022f14ad3191281c88f8fd1b4032d85b3da88a9216d0a0f488502d9"
 }

@@ -13,9 +13,10 @@ import { createWorldBodyEventDeliveryPlan } from '@taowind/world-body-ir/event-r
 import { rootHash } from '@taowind/rncs-core-contract';
 import {
   compileRsrFixture,
-  compileWorldDeclaration,
   generateWorldBodyArtifacts,
+  resolveRsrWorldSettings,
   verifyGeneratedArtifactBundle,
+  verifyWorldDeclarationCompilation,
 } from '@taowind/world-body-codegen';
 
 export const STUDIO_WORLD_BODY_BRIDGE_FORMAT = 'taowind.reality-studio.world-body-bridge.v0.1';
@@ -439,7 +440,7 @@ function createDeclaration(project, options = {}) {
       ...(network.supplied ? [] : network.gaps),
       ...(unmappedSceneNodes.length === 0 ? [] : [`${unmappedSceneNodes.length} non-spatial Studio scene nodes remain outside this World Body candidate.`]),
       ...(authoredEvents.length > 0 ? [] : ['Studio World Body event routes are not synthesized from RSR sensory events or Sequence clips; explicit event input is required.']),
-      'Studio physical settings, controllers, joints, and listeners are retained in the source sidecar for downstream lowering. Render-graph and UI/input facets still require their Studio runtime.',
+      'Studio render-graph and UI/input facets require their Studio runtime.',
     ],
   };
 
@@ -524,8 +525,7 @@ export function verifyStudioWorldBodyCandidate(bundle) {
     if (!verifyGeneratedArtifactBundle(bundle.worldBody)) return false;
     const eventDeliveryPlan = createWorldBodyEventDeliveryPlan(bundle.worldBody.ir);
     if (!bundle.eventDeliveryPlan || semanticHash(bundle.eventDeliveryPlan) !== semanticHash(eventDeliveryPlan)) return false;
-    const recompilation = compileWorldDeclaration(bundle.declaration);
-    if (recompilation.semanticDeclarationRoot !== bundle.worldBody.compilation.semanticDeclarationRoot) return false;
+    if (!verifyWorldDeclarationCompilation(bundle.declaration, bundle.worldBody.compilation)) return false;
     if (!bundle.sidecar || bundle.sidecar.format !== 'taowind.reality-studio.world-body-bridge-sidecar.v0.1') return false;
     if (!bundle.manifest || bundle.manifest.format !== STUDIO_WORLD_BODY_BRIDGE_MANIFEST_FORMAT) return false;
     const { manifestRoot, ...manifestBase } = bundle.manifest;
@@ -824,14 +824,10 @@ function verifyRuntimeWorldCollections(batch, runtime) {
 }
 
 function aetherWorldSettings(bundle, options) {
-  const world = bundle.declaration.world;
-  const authored = {
-    step_hz: world.tickHz,
-    floor_y: world.floorY,
-    gravity: world.gravityMmPerSecondSquared,
-    ...Object.fromEntries(Object.entries(WORLD_SOLVER_FIELDS).map(([option, field]) => [option, world.solver?.[field]])),
-  };
-  return Object.fromEntries(Object.keys(WORLD_CONFIG_FIELDS).map(key => [key, options[key] ?? authored[key]]).filter(([, value]) => value !== undefined));
+  const authored = resolveRsrWorldSettings(bundle.worldBody.ir, bundle.declaration.world);
+  return Object.fromEntries(Object.entries(WORLD_CONFIG_FIELDS)
+    .map(([option, field]) => [option, options[option] ?? authored[field]])
+    .filter(([, value]) => value !== undefined));
 }
 
 function worldSettingsReceipt(settings) {

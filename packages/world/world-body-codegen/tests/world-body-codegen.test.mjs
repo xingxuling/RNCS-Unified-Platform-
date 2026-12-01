@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { compileReality } from '@taowind/reality-computation-language';
 import { SpatialEmbodimentWorld } from '@taowind/reality-simulation-runtime/spatial-embodiment';
-import { semanticHash } from '@taowind/world-body-ir';
+import { semanticHash, verifyWorldBodyIR } from '@taowind/world-body-ir';
 import { minimalWorldBodyIR } from '../../world-body-ir/examples/minimal-world-body.mjs';
 import {
   compileRsrWorldConfig,
@@ -72,6 +72,30 @@ test('generated RSR config preserves real protocol, units, bodies, and authority
   assert.equal(config.bodies.find(body => body.id === 'body:hero').position.y, 1500);
   assert.equal(config.reality.realityRoot, declaration.world.sourceRealityRoot);
   assert.equal(config.reality.evidenceRoot, compilation.ir.roots.worldBodyRoot);
+});
+
+test('world settings change the physical root and drive generated RSR without consulting a declaration', () => {
+  const input = structuredClone(declaration);
+  input.world.gravityMmPerSecondSquared = {x: 0, y: -10_000, z: 0};
+  input.world.floorY = -3000;
+  input.world.solver = {velocityIterations: 8, positionIterations: 5, maxSubsteps: 12, broadPhaseCellSize: 1800, contactPersistenceDistance: 24};
+  const baseline = compileWorldDeclaration(declaration);
+  const compilation = compileWorldDeclaration(input);
+  assert.notEqual(compilation.ir.roots.physicalBodyRoot, baseline.ir.roots.physicalBodyRoot);
+  assert.equal(compilation.ir.roots.authorityStateRoot, baseline.ir.roots.authorityStateRoot);
+  const config = compileRsrWorldConfig(compilation);
+  assert.deepEqual(compileRsrWorldConfig(compilation, declaration), config);
+  const world = new SpatialEmbodimentWorld(config);
+  const actual = world.step().snapshot;
+  assert.deepEqual(actual.gravity, input.world.gravityMmPerSecondSquared);
+  assert.equal(actual.floorY, input.world.floorY);
+  for (const [key, value] of Object.entries(input.world.solver)) assert.equal(actual[key], value);
+  assert.ok(world.getBody('body:hero').velocity.y < 0);
+  const tampered = structuredClone(compilation.ir);
+  tampered.physicalBodyState.worldSettings.floorY--;
+  assert.equal(verifyWorldBodyIR(tampered).ok, false);
+  input.world.solver.maxSubsteps = 0;
+  assert.throws(() => compileWorldDeclaration(input), /WBIR_WORLD_SETTINGS_INVALID/);
 });
 
 test('generated RSR world executes a declared joint and retains the other variants', async () => {

@@ -57,6 +57,14 @@ const JOINT_FIELDS = new Map([
 const JOINT_VECTOR_FIELDS = new Set(['localAnchorA', 'localAnchorB', 'axis']);
 const RSR_BODY_INTEGER_FIELDS = ['inverseMassQ', 'gravityScaleQ', 'linearDampingQ', 'angularDampingQ', 'frictionQ', 'restitutionQ', 'sleepSpeedThreshold', 'sleepTicks'];
 const RSR_BODY_BOOLEAN_FIELDS = ['enabled', 'allowSleep', 'bullet'];
+const RSR_WORLD_SETTING_MINIMUMS = {
+  floorY: Number.MIN_SAFE_INTEGER,
+  velocityIterations: 1,
+  positionIterations: 1,
+  maxSubsteps: 1,
+  broadPhaseCellSize: 1,
+  contactPersistenceDistance: 0,
+};
 const RSR_CHARACTER_REQUIRED_FIELDS = ['walkSpeed', 'acceleration', 'jumpSpeed'];
 const RSR_CHARACTER_INTEGER_FIELDS = ['airControlQ', 'groundProbe', 'maxSlopeDeg', 'footstepDistance', 'stepHeight', 'groundSnapDistance', 'skinWidth', 'platformInheritanceQ', 'coyoteTicks', 'jumpBufferTicks'];
 const RSR_CHARACTER_ZONE_FIELDS = ['leftFootZone', 'rightFootZone'];
@@ -382,11 +390,30 @@ function validatePhysicalListeners(state, errors) {
   }
 }
 
+function validatePhysicalWorldSettings(settings, errors) {
+  const path = '/physicalBodyState/worldSettings';
+  if (!isRecord(settings) || Object.keys(settings).length === 0) {
+    errors.push(diagnostic('WBIR_WORLD_SETTINGS_INVALID', path, 'expected a non-empty physical world settings object'));
+    return;
+  }
+  for (const [field, value] of Object.entries(settings)) {
+    if (field === 'gravityMmPerSecondSquared') {
+      validateVector3(value, `${path}/${field}`, errors);
+      if (isRecord(value)) push(errors, Object.keys(value).length === 3, 'WBIR_WORLD_SETTINGS_INVALID', `${path}/${field}`, 'gravity must contain only x, y and z');
+    } else {
+      const valid = Object.hasOwn(RSR_WORLD_SETTING_MINIMUMS, field)
+        && Number.isSafeInteger(value) && value >= RSR_WORLD_SETTING_MINIMUMS[field];
+      push(errors, valid, 'WBIR_WORLD_SETTINGS_INVALID', `${path}/${field}`, 'expected a supported physical world setting with a bounded safe integer value');
+    }
+  }
+}
+
 function validatePhysical(ir, errors) {
   const state = ir.physicalBodyState;
   if (!isRecord(state)) return new Map();
   push(errors, state.coordinateSystem === 'right-handed-y-up', 'WBIR_COORDINATE_SYSTEM_INVALID', '/physicalBodyState/coordinateSystem', 'v0.1 requires right-handed-y-up');
   push(errors, state.positionUnit === 'millimetre', 'WBIR_POSITION_UNIT_INVALID', '/physicalBodyState/positionUnit', 'v0.1 requires millimetre positions');
+  if (state.worldSettings !== undefined) validatePhysicalWorldSettings(state.worldSettings, errors);
   const bodies = unique(state.bodies, '/physicalBodyState/bodies', 'id', errors);
   for (const [id, body] of bodies) {
     validateId(body.entityId, `/physicalBodyState/bodies/${id}/entityId`, errors);

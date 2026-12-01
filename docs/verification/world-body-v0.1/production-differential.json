@@ -3,23 +3,23 @@
     {
       "id": "WB-PD-01-IR-VERIFIED",
       "observations": {
-        "worldBodyRoot": "72e39c0d4be74c2caafa386f61966900446687a4e7c9ab09c0cca5ab0cdae709"
+        "worldBodyRoot": "5207c91ac022f14ad3191281c88f8fd1b4032d85b3da88a9216d0a0f488502d9"
       },
       "passed": true
     },
     {
       "id": "WB-PD-02-RSR-SNAPSHOTS-VERIFIED",
       "observations": {
-        "initialStateRoot": "fnv1a64:40390e7df52b56a3",
-        "nextStateRoot": "fnv1a64:59c30c9fae0e943f"
+        "initialStateRoot": "fnv1a64:dc406ae170615f3a",
+        "nextStateRoot": "fnv1a64:951777f1f1e1fe31"
       },
       "passed": true
     },
     {
       "id": "WB-PD-03-RSR-DETERMINISTIC-REPLAY",
       "observations": {
-        "initialStateRoot": "fnv1a64:40390e7df52b56a3",
-        "nextStateRoot": "fnv1a64:59c30c9fae0e943f"
+        "initialStateRoot": "fnv1a64:dc406ae170615f3a",
+        "nextStateRoot": "fnv1a64:951777f1f1e1fe31"
       },
       "passed": true
     },
@@ -27,8 +27,8 @@
       "id": "WB-PD-04-AUTHORITY-FRAMES-VERIFIED",
       "observations": {
         "frameRoots": [
-          "fnv1a64:67f2e3bb1ce16718",
-          "fnv1a64:4f53b56858181a36"
+          "fnv1a64:601e8aba41d90e9d",
+          "fnv1a64:61dc226282a57cc0"
         ]
       },
       "passed": true
@@ -36,20 +36,20 @@
     {
       "id": "WB-PD-05-DELTA-ROUNDTRIP",
       "observations": {
-        "deltaRoot": "fnv1a64:30dc210d693d5533",
-        "targetStateRoot": "fnv1a64:59c30c9fae0e943f"
+        "deltaRoot": "fnv1a64:62a93411c6b37a6f",
+        "targetStateRoot": "fnv1a64:951777f1f1e1fe31"
       },
       "passed": true
     },
     {
       "id": "WB-PD-06-TEMPORAL-AUTHORITY-BINDING",
       "observations": {
-        "authorityStateRoot": "fnv1a64:59c30c9fae0e943f",
+        "authorityStateRoot": "fnv1a64:951777f1f1e1fe31",
         "packetTicks": [
           0,
           1
         ],
-        "temporalFrameRoot": "746b6b86e335b4f0764e045d43755fb2cddb1e4cda1dd0fe42b036c5ee2406f6"
+        "temporalFrameRoot": "4da79ef3943472d6554ab3ea112487463992a5dc73836426caeaff7813b80fcb"
       },
       "passed": true
     },
@@ -58,14 +58,14 @@
       "observations": {
         "commandRoot": "0caf5e57c39a561cb335ac7d92734d37ef611f4bee4aeeeeb9da735f375f39b0",
         "diagnosticCount": 0,
-        "frameRoot": "8c8f9dcfe5b45d5ce9402983010e812c89499186d2c33fa87a4eb97d80f022b0"
+        "frameRoot": "335f328d9ea5f5160e6684af2f3f3d7c726ee1a8c9fac8f785d895627905ec51"
       },
       "passed": true
     },
     {
       "id": "WB-PD-08-PRESENTATION-NONINTERFERENCE",
       "observations": {
-        "authorityStateRoot": "fnv1a64:40390e7df52b56a3",
+        "authorityStateRoot": "fnv1a64:dc406ae170615f3a",
         "sourceRealityRoot": "1dcad4625497d3ef68436d799f0b6b7333d057a1a99e32c6c16499d07f556846"
       },
       "passed": true
@@ -104,10 +104,31 @@
         ]
       },
       "passed": true
+    },
+    {
+      "id": "WB-PD-13-RSR-WORLD-SETTINGS-BINDING",
+      "observations": {
+        "physicalBodyRoot": "cb6266929c2dd9213c69f49aecb901b4cc7fb4a8fea6912311ad989900b2c887",
+        "settings": {
+          "broadPhaseCellSize": 4000,
+          "contactPersistenceDistance": 12,
+          "floorY": -100000,
+          "gravity": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "maxSubsteps": 16,
+          "positionIterations": 4,
+          "stepHz": 60,
+          "velocityIterations": 6
+        }
+      },
+      "passed": true
     }
   ],
   "evidenceClass": "PARTIAL_PRODUCTION_DIFFERENTIAL",
-  "evidenceRoot": "d2ab8a4ee2ed2cc38139ab8716c6a700944cb21abf01ebb631634f0f2f570099",
+  "evidenceRoot": "ab644cdab1e882d2c092b7f0283614b885a926095a34d1a20114e1e13ee1decd",
   "excludedScope": [
     "real browser or target GPU execution",
     "pixel equivalence",

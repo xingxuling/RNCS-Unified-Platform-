@@ -14,6 +14,8 @@ This PoC compiles one `World Declaration` into a sealed World Body IR and determ
 
 The temporal/network module also emits sealed rollback snapshots and canonical network envelopes with fail-closed deserialization.
 
+The compilation seals gravity, floor and solver configuration in the World Body physical root, including configured defaults. `compileRsrWorldConfig(compilation)` reads these settings from the IR. Older compilations can supply their original declaration to recover the same world settings.
+
 Generated artifacts are candidate-only and cannot call RNCS/RFE commit. The generator accepts no executable code from declarations, writes only below an explicit output directory, and rejects path escape.
 
 ```bash
