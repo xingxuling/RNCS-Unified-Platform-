@@ -130,6 +130,34 @@ test('an oblique hinge corrects the physical orientation about its authored axis
   assert.ok(world.queryPoint(expectedCenter).some(hit => hit.fixtureId === 'arm:shape'));
 });
 
+test('ball and hinge endpoints follow the bodies’ authored local frames', () => {
+  const base = {...sphere('base', 0, 2000, 0, 'static'), rotationDeg: {x: 0, y: 0, z: degrees(90)}};
+  const arm = sphere('arm', 1000, 3000, 0);
+  arm.fixtures[0]!.maskBits = 0;
+  for (const type of ['ball', 'hinge'] as const) {
+    const cfg = config([base, arm], {gravity: {x: 0, y: 0, z: 0}, joints: [
+      {id: 'joint', type, bodyA: 'base', bodyB: 'arm', localAnchorA: {x: 1000, y: 0, z: 0}, localAnchorB: {x: -1000, y: 0, z: 0}},
+    ]});
+    const snapshot = new SpatialEmbodimentWorld(cfg).run(3);
+    assert.deepEqual(snapshot.bodies.find(body => body.id === 'arm')?.position, arm.position);
+    assert.equal(snapshot.joints[0]?.lastForce, 0);
+  }
+});
+
+test('a limited hinge solves anchors using the orientation from the same iteration', () => {
+  const arm = {...sphere('arm', 0, 2000, 1000), rotationDeg: {x: 0, y: degrees(90), z: 0}};
+  arm.fixtures[0]!.maskBits = 0;
+  const world = new SpatialEmbodimentWorld(config([sphere('base', 0, 2000, 0, 'static'), arm], {
+    gravity: {x: 0, y: 0, z: 0}, positionIterations: 1, joints: [
+      {id: 'joint', type: 'hinge', bodyA: 'base', bodyB: 'arm', localAnchorB: {x: 1000, y: 0, z: 0}, upperAngleDeg: degrees(30)},
+    ],
+  }));
+  world.step();
+  const body = world.getBody('arm')!;
+  assert.equal(body.rotationDeg.y, degrees(30));
+  assert.ok(Math.hypot(body.position.x + 866, body.position.z - 500) <= 150);
+});
+
 // 23
 test('joint breaks above force limit', () => { const cfg = config([sphere('a', 0, 1000, 0, 'static'), sphere('b', 4000, 1000, 0)], { gravity: { x: 0, y: 0, z: 0 }, joints: [{ id: 'weak', type: 'distance', bodyA: 'a', bodyB: 'b', restLength: 1000, stiffnessQ: Q, breakForce: 10 }] }); const s = new SpatialEmbodimentWorld(cfg).step().snapshot; assert.equal(s.joints[0]!.broken, true); assert.ok(s.events.some(e => e.kind === 'joint')); });
 // 24
