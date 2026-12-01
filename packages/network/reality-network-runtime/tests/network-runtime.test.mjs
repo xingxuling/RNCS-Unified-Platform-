@@ -313,6 +313,8 @@ test('network v0.2 packets carry RSR v0.7 authority proofs',async()=>{
   const result=ctx.server.advanceTick();
   assert.equal(result.delta.rsrAuthorityProtocol,'rsr.authoritative-state.v0.7');
   assert.equal(result.delta.rsrDelta.targetStateRoot,result.snapshot.stateRoot);
+  const changed = new Set(result.delta.rsrDelta.changedBodies.map(body => body.id));
+  assert.deepEqual(result.delta.objects, result.snapshot.objects.filter(object => changed.has(object.objectId)));
 });
 
 // 22

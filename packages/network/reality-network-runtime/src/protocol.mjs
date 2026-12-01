@@ -2,6 +2,7 @@ import {rootHash, withIntegrity} from '@taowind/rfe-core-sdk';
 import {
   createAuthoritativeStateDelta,
   createAuthoritativeStateFrame,
+  projectAuthoritativeBodies,
   verifyAuthoritativeStateDelta,
   verifyAuthoritativeStateFrame,
 } from '@taowind/reality-simulation-runtime/network-reconciliation';
@@ -70,8 +71,8 @@ export function makeDeltaPacket(sessionId, previousSnapshot, snapshot, receiptRo
   const rsrDelta = createAuthoritativeStateDelta(previousSnapshot, snapshot);
   if (!verifyAuthoritativeStateDelta(rsrDelta)) throw new Error('RSR_AUTHORITY_DELTA_INVALID');
   const changedIds = new Set(rsrDelta.changedBodies.map(body => body.id));
-  const objects = createAuthoritativeStateFrame(snapshot, {previousStateRoot: previousSnapshot.stateRoot, reason:'delta'}).objects
-    .filter(object => changedIds.has(object.objectId)).map(frameObjectProjection);
+  const objects = projectAuthoritativeBodies(snapshot.bodies.filter(body => changedIds.has(body.id)))
+    .map(frameObjectProjection);
   const base = {
     format: FORMATS.delta, protocol: NETWORK_PROTOCOL, sessionId, tick: snapshot.tick, worldId: snapshot.worldId, stepHz: snapshot.stepHz,
     fullSnapshot: false, objects, changedBodies: clone(rsrDelta.changedBodies), removedBodyIds: clone(rsrDelta.removedBodyIds),
