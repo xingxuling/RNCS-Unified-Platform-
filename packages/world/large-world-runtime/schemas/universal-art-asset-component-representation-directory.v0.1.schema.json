@@ -91,7 +91,7 @@
     "root": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
     "nullableRoot": {"anyOf": [{"$ref": "#/$defs/root"}, {"type": "null"}]},
     "nullableText": {"anyOf": [{"type": "string", "minLength": 1}, {"type": "null"}]},
-    "kind": {"enum": ["mesh", "sdf", "voxel", "point-cloud", "gaussian-splat", "neural-field", "curve", "particle", "material", "rig", "animation"]},
+    "kind": {"enum": ["mesh", "sdf", "voxel", "point-cloud", "gaussian-splat", "neural-field", "curve", "particle", "flipbook", "material", "rig", "animation"]},
     "transform": {"type": "object", "required": ["translation_mm", "rotation_deg", "scale_milli"], "additionalProperties": false, "properties": {
       "translation_mm": {"type": "array", "prefixItems": [{"type": "integer"}, {"type": "integer"}, {"type": "integer"}], "minItems": 3, "maxItems": 3},
       "rotation_deg": {"type": "array", "prefixItems": [{"type": "integer"}, {"type": "integer"}, {"type": "integer"}], "minItems": 3, "maxItems": 3},
@@ -133,7 +133,7 @@
       "provider_root": {"$ref": "#/$defs/nullableRoot"},
       "representation_ref": {"anyOf": [{"$ref": "#/$defs/representationRef"}, {"type": "null"}]},
       "consumer_mapping": {"type": "object", "required": ["vsr", "rsr"], "additionalProperties": false, "properties": {
-        "vsr": {"type": "object", "required": ["target_contract", "catalog_kind", "catalog_kinds", "asset_ids", "stream_status", "direct_import_status"], "additionalProperties": false, "properties": {"target_contract": {"const": "vsr.spatial-asset-streaming.v0.1"}, "catalog_kind": {"enum": ["mesh", "material", "animation", "other"]}, "catalog_kinds": {"type": "array", "items": {"enum": ["mesh", "texture", "material", "animation", "audio", "shader", "other"]}}, "asset_ids": {"type": "array", "items": {"type": "string", "minLength": 1}}, "stream_status": {"enum": ["CATALOG_READY", "BLOCKED"]}, "direct_import_status": {"const": "NOT_EXECUTED"}}},
+        "vsr": {"type": "object", "required": ["target_contract", "catalog_kind", "catalog_kinds", "asset_ids", "stream_status", "direct_import_status"], "additionalProperties": false, "properties": {"target_contract": {"const": "vsr.spatial-asset-streaming.v0.1"}, "catalog_kind": {"enum": ["mesh", "texture", "material", "animation", "other"]}, "catalog_kinds": {"type": "array", "items": {"enum": ["mesh", "texture", "material", "animation", "audio", "shader", "other"]}}, "asset_ids": {"type": "array", "items": {"type": "string", "minLength": 1}}, "stream_status": {"enum": ["CATALOG_READY", "BLOCKED"]}, "direct_import_status": {"const": "NOT_EXECUTED"}}},
         "rsr": {"type": "object", "required": ["target_contract", "observation_input_status", "observation_kinds", "execution_status", "reconstruction_status"], "additionalProperties": false, "properties": {"target_contract": {"const": "rsr.representation-observation-candidate.v0.1"}, "observation_input_status": {"enum": ["INPUT_READY", "BLOCKED"]}, "observation_kinds": {"type": "array", "items": {"enum": ["bounds", "lod", "residency"]}}, "execution_status": {"const": "NOT_EXECUTED"}, "reconstruction_status": {"const": "FORBIDDEN_IN_THIS_LAYER"}}}
       }},
       "candidate_only": {"const": true},

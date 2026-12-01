@@ -7,6 +7,7 @@ import type { VSRSpatialIrradianceVolumeField } from './irradiance-volume-field.
 export * from './asset-streaming.js';
 export * from './browser-asset-cache.js';
 export * from './curve-spatial.js';
+export * from './flipbook-spatial.js';
 export * from './gaussian-splat-spatial.js';
 export * from './hlod-generation.js';
 export * from './neural-field-spatial.js';

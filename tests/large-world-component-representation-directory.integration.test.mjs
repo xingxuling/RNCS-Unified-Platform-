@@ -36,7 +36,7 @@ import {createUrrfVsrArtAssetImportBinding, createUrrfVsrArtAssetSpatialImportBi
 
 const root = letter => letter.repeat(64);
 
-function createFixture({validMesh = false, includeBlade = false, includeAnimation = false, includeMaterialComponent = false, includeRibbon = false, pbrMesh = false} = {}) {
+function createFixture({validMesh = false, includeBlade = false, includeAnimation = false, includeMaterialComponent = false, includeRibbon = false, includeFlipbook = false, pbrMesh = false} = {}) {
   const rootGenome = createUniversalArtAssetGenome({
     asset_profile: 'character',
     asset_kind: 'character-3d',
@@ -101,6 +101,17 @@ function createFixture({validMesh = false, includeBlade = false, includeAnimatio
       representation_profile: 'urrf.vfx.curve.ribbon.v0.1',
       depends_on: ['body'],
       transform_mm: [0, 1200, 0]
+    }] : []),
+    ...(includeFlipbook ? [{
+      component_id: 'impact-flipbook',
+      role: 'impact-flash',
+      asset_profile: 'vfx',
+      asset_kind: 'vfx-3d',
+      description: '空间命中特效逐帧图集。',
+      seed: 'component-representation-directory-flipbook',
+      representation_kind: 'flipbook',
+      representation_profile: 'urrf.vfx.flipbook.rgba8.v0.1',
+      depends_on: ['body']
     }] : []),
     {
       component_id: 'sparks',
@@ -240,7 +251,7 @@ function createFixture({validMesh = false, includeBlade = false, includeAnimatio
     graph,
     componentGenomes: genomes,
     providersByComponent: Object.fromEntries(graph.components.map(component => [
-      component.component_id, ['particle', 'curve'].includes(component.representation.kind) ? vfxProvider : provider
+      component.component_id, ['particle', 'curve', 'flipbook'].includes(component.representation.kind) ? vfxProvider : provider
     ])),
     outDir
   });
@@ -642,6 +653,71 @@ test('component representation directory binds and renders the RAGF VFX ribbon r
   const {positions} = closedResult.spatial.scene.meshes[0];
   assert.deepEqual(positions.slice(0, 6), positions.slice(-6));
   await assert.rejects(handler.compile(withSource({...source, runtime: {...source.runtime, canonical_world_write: true}})), /resource contract/);
+});
+
+test('component representation directory plays a rooted RAGF flipbook at explicit elapsed times', async () => {
+  const {graph, assembly} = createFixture({includeFlipbook: true});
+  const directory = lowerUniversalArtAssetComponentAssemblyToRepresentationDirectory({assembly});
+  const loadAsset = asset => fs.readFileSync(path.resolve(asset.metadata.output_directory, asset.metadata.relative_path));
+  const entry = directory.representations.find(item => item.component_id === 'impact-flipbook');
+  assert.equal(entry.consumer_mapping.vsr.catalog_kind, 'texture');
+  const assets = directory.vsr_catalog.assets.filter(asset => asset.metadata?.component_id === entry.component_id);
+  const sheet = assets.find(asset => asset.metadata.role === 'vfx-flipbook');
+  const metadata = assets.find(asset => asset.metadata.role === 'vfx-flipbook-metadata');
+  assert.ok(sheet && metadata);
+  const payloads = new Map(assets.map(asset => [asset.id, loadAsset(asset)]));
+  const context = {entry, assets, payloads};
+  const source = JSON.parse(payloads.get(metadata.id));
+  const frameDuration = source.duration_seconds / source.frame_count;
+  const results = [];
+  const binding = createUrrfVsrArtAssetSpatialImportBinding({spatial: {flipbook: {timeSeconds: frameDuration}}, onVerifiedResult: event => results.push(event.result)});
+  const imported = await executeUniversalArtAssetComponentRepresentationImport({directory, assembly, requestedComponentIds: [entry.component_id], loadAsset, importerRegistry: binding.registry});
+  assert.equal(imported.status, 'CANDIDATE_COMPONENT_REPRESENTATION_IMPORT_EXECUTED');
+  assert.equal(imported.entries[0].resource_coverage_status, 'PARTIAL');
+  assert.deepEqual(new Set(imported.entries[0].consumed_asset_ids), new Set([sheet.id, metadata.id]));
+  assert.equal(verifyUniversalArtAssetComponentRepresentationImport(imported, {directory, importerRegistry: binding.registry}).valid, true);
+  assert.equal(results.length, 1);
+  const [second] = results;
+  assert.equal(second.spatial.frameIndex, 1);
+  assert.equal(second.receipt.resources.sheet.root, sheet.sha256);
+  assert.equal(second.receipt.resources.metadata.root, metadata.sha256);
+  assert.equal(imported.entries[0].output_root, second.spatial.root);
+
+  for (const [name, instance] of [
+    ['graph', graph], ['assembly', assembly], ['representation-directory', directory],
+    ['representation-import-registry', binding.registry], ['representation-import-execution', imported]
+  ]) {
+    const schema = JSON.parse(fs.readFileSync(new URL(`../packages/world/large-world-runtime/schemas/universal-art-asset-component-${name}.v0.1.schema.json`, import.meta.url), 'utf8'));
+    const validate = new Ajv2020({strict: false, allErrors: true}).compile(schema);
+    assert.equal(validate(instance), true, JSON.stringify(validate.errors));
+  }
+
+  const at = timeSeconds => createUrrfVsrArtAssetSpatialImportBinding({spatial: {flipbook: {timeSeconds}}}).importers.flipbook.compile(context);
+  const [before, first, last, expired] = await Promise.all([at(-0.01), at(0), at(source.duration_seconds - 0.001), at(source.duration_seconds)]);
+  assert.equal(before.spatial.frameIndex, null);
+  assert.equal(first.spatial.frameIndex, 0);
+  assert.equal(last.spatial.frameIndex, source.frame_count - 1);
+  assert.equal(expired.spatial.renderableCount, 0);
+  const texture = second.spatial.scene.textures[0];
+  const {data, width} = decodePng(payloads.get(sheet.id));
+  const frameRow = data.subarray(source.frame_width * 4, source.frame_width * 8);
+  assert.equal(width, source.frame_width * source.frame_count);
+  assert.deepEqual(texture.pixels.slice(0, frameRow.length), [...frameRow]);
+  const render = result => renderSpatialReference(result.spatial.scene, {width: 96, height: 96, enableShadows: false});
+  assert.equal(render(second).framePlan.stats.transparentDraws, 1);
+  assert.equal(render(expired).framePlan.stats.visibleDraws, 0);
+  assert.notEqual(render(first).pixelRoot, render(second).pixelRoot);
+  assert.notEqual(render(second).pixelRoot, render(expired).pixelRoot);
+
+  const descriptor = await createUrrfVsrArtAssetImportBinding().importers.flipbook.compile(context);
+  assert.equal(descriptor.metrics.rendered, 0);
+  assert.equal(descriptor.output_root, second.receipt.candidateRoot);
+  const handler = binding.importers.flipbook;
+  assert.equal(await handler.verify({...context, result: first}), false);
+  await assert.rejects(handler.compile({...context, payloads: new Map(payloads).set(sheet.id, Buffer.from('not a PNG'))}), /content root/);
+  const wrongDimensions = Buffer.from(JSON.stringify({...source, frame_width: source.frame_width + 1}));
+  const sha256 = createHash('sha256').update(wrongDimensions).digest('hex');
+  await assert.rejects(handler.compile({entry, assets: assets.map(asset => asset.id === metadata.id ? {...asset, sha256} : asset), payloads: new Map(payloads).set(metadata.id, wrongDimensions)}), /RGBA8/);
 });
 
 test('component representation directory imports a generated RAGF PBR material pack', async () => {

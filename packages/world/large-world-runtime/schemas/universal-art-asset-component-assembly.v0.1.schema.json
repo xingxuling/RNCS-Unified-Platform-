@@ -150,7 +150,7 @@
     "nullableText": {"anyOf": [{"type": "string", "minLength": 1}, {"type": "null"}]},
     "profile": {"enum": ["character", "creature", "prop", "vehicle", "structure", "environment", "vegetation", "resource", "vfx"]},
     "qualityTier": {"enum": ["PREVIEW", "PRODUCTION", "AAA"]},
-    "representationKind": {"enum": ["mesh", "sdf", "voxel", "point-cloud", "gaussian-splat", "neural-field", "curve", "particle", "material", "rig", "animation"]},
+    "representationKind": {"enum": ["mesh", "sdf", "voxel", "point-cloud", "gaussian-splat", "neural-field", "curve", "particle", "flipbook", "material", "rig", "animation"]},
     "vector": {
       "type": "array",
       "prefixItems": [{"type": "integer"}, {"type": "integer"}, {"type": "integer"}],

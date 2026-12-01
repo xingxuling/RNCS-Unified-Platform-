@@ -2,11 +2,16 @@
 
 `@taowind/urrf-vsr-art-asset-bridge` binds the reusable Visual State Runtime
 consumer handlers to the URRF/Large World Runtime sealed component registry.
-It covers all eleven current component representation kinds:
+It covers all twelve current component representation kinds:
 
 - mesh: glTF/PBR component import;
 - rig and animation: standalone or optional geometry-fused rig/clip import;
 - Particle import accepts RAGF particle presets and `rsr.vfx-particle-emitter.v0.1` reference emitters, including directional gravity. Spatial mode projects the emitter into bounded cross-billboards for VSR rendering.
+- Flipbook import pairs an RGBA8 sprite sheet with its RAGF playback metadata
+  from the same provider stage and binds the roots of both resources. Spatial
+  mode selects a frame from elapsed time and projects its alpha-blended sprite
+  into the VSR scene. Frames before spawn and after the one-shot duration have
+  no sprite draw.
 - Curve import accepts both the generic binary curve descriptor and the
   RAGF `vsr.vfx-curve-ribbon.v0.1` resource. Spatial mode samples the
   Catmull–Rom spline on the CPU within the render point budget and creates

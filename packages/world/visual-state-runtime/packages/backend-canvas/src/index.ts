@@ -76,12 +76,16 @@ export type VSRFontResourceMap = Map<string,VSRBitmapFont>;
 export interface VSRRasterResources { images:VSRImageResourceMap; fonts:VSRFontResourceMap }
 export type VSRRasterResourceInput = VSRRasterResources | VSRImageResourceMap;
 function paeth(a:number,b:number,c:number):number {const p=a+b-c,pa=Math.abs(p-a),pb=Math.abs(p-b),pc=Math.abs(p-c);return pa<=pb&&pa<=pc?a:pb<=pc?b:c;}
-export function decodePng(bytes:Uint8Array):VSRImageBitmap {
+export function decodePng(bytes:Uint8Array,expectedRgba?:{width:number;height:number}):VSRImageBitmap {
   const buffer=Buffer.from(bytes);if(buffer.length<8||!buffer.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])))throw new Error('不是有效 PNG。');
   let offset=8,width=0,height=0,bitDepth=0,colorType=0,interlace=0;const idat:Buffer[]=[];
-  while(offset+12<=buffer.length){const length=buffer.readUInt32BE(offset),type=buffer.toString('ascii',offset+4,offset+8),data=buffer.subarray(offset+8,offset+8+length);offset+=12+length;if(type==='IHDR'){width=data.readUInt32BE(0);height=data.readUInt32BE(4);bitDepth=data[8];colorType=data[9];interlace=data[12];}else if(type==='IDAT')idat.push(data);else if(type==='IEND')break;}
+  while(offset+12<=buffer.length){const length=buffer.readUInt32BE(offset),type=buffer.toString('ascii',offset+4,offset+8),data=buffer.subarray(offset+8,offset+8+length);if(offset+12+length>buffer.length)throw new Error('PNG 数据块不完整。');offset+=12+length;if(type==='IHDR'){width=data.readUInt32BE(0);height=data.readUInt32BE(4);bitDepth=data[8];colorType=data[9];interlace=data[12];}else if(type==='IDAT')idat.push(data);else if(type==='IEND')break;}
   if(!width||!height||bitDepth!==8||interlace!==0)throw new Error('仅支持 8-bit、非交错 PNG。');const channels=({0:1,2:3,4:2,6:4} as Record<number,number>)[colorType];if(!channels)throw new Error(`暂不支持 PNG colorType ${colorType}。`);
-  const inflated=inflateSync(Buffer.concat(idat)),stride=width*channels,rgba=new Uint8Array(width*height*4);let sourceOffset=0;let previous=new Uint8Array(stride);
+  if(expectedRgba&&(width!==expectedRgba.width||height!==expectedRgba.height||colorType!==6))throw new Error('PNG 尺寸或颜色类型与 RGBA8 合同不匹配。');
+  const stride=width*channels,expectedLength=(stride+1)*height;
+  const inflated=inflateSync(Buffer.concat(idat),{maxOutputLength:expectedLength});
+  if(inflated.byteLength!==expectedLength)throw new Error('PNG 像素数据长度不匹配。');
+  const rgba=new Uint8Array(width*height*4);let sourceOffset=0;let previous=new Uint8Array(stride);
   for(let y=0;y<height;y++){const filter=inflated[sourceOffset++]!,raw=inflated.subarray(sourceOffset,sourceOffset+stride);sourceOffset+=stride;const row=new Uint8Array(stride);for(let x=0;x<stride;x++){const left=x>=channels?row[x-channels]!:0,up=previous[x]??0,upLeft=x>=channels?previous[x-channels]!:0,value=raw[x]??0;row[x]=(value+(filter===0?0:filter===1?left:filter===2?up:filter===3?Math.floor((left+up)/2):filter===4?paeth(left,up,upLeft):(()=>{throw new Error(`不支持 PNG filter ${filter}。`);})()))&255;}
     for(let x=0;x<width;x++){const src=x*channels,dst=(y*width+x)*4;if(colorType===6){rgba[dst]=row[src]!;rgba[dst+1]=row[src+1]!;rgba[dst+2]=row[src+2]!;rgba[dst+3]=row[src+3]!;}else if(colorType===2){rgba[dst]=row[src]!;rgba[dst+1]=row[src+1]!;rgba[dst+2]=row[src+2]!;rgba[dst+3]=255;}else if(colorType===4){rgba[dst]=rgba[dst+1]=rgba[dst+2]=row[src]!;rgba[dst+3]=row[src+1]!;}else{rgba[dst]=rgba[dst+1]=rgba[dst+2]=row[src]!;rgba[dst+3]=255;}}
     previous=row;

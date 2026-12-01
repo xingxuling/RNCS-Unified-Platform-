@@ -3,6 +3,7 @@ import {
   executeUniversalArtAssetComponentRepresentationImport,
   verifyUniversalArtAssetComponentRepresentationImportRegistry
 } from '@taowind/large-world-runtime';
+import {decodePng} from '@taowind/visual-state-runtime/backend-canvas';
 import {
   createVsrGltfPbrComponentImportHandler,
   createVsrParticleComponentImportHandler,
@@ -15,6 +16,7 @@ import {
 } from '@taowind/visual-state-runtime/representation-provider';
 import {
   createVsrVfxCurveComponentImportHandler,
+  createVsrVfxFlipbookComponentImportHandler,
   hasVsrVfxCurveAssets,
   lowerVsrCurveCandidateToSpatialScene,
   lowerVsrGaussianSplatCandidateToSpatialScene,
@@ -43,6 +45,7 @@ export const URRF_VSR_ART_ASSET_REPRESENTATION_KINDS = Object.freeze([
   'neural-field',
   'curve',
   'particle',
+  'flipbook',
   'material',
   'rig',
   'animation'
@@ -205,6 +208,7 @@ export function createUrrfVsrArtAssetImporters(options = {}) {
   const meshOptions = record(options.mesh);
   const rigOptions = record(options.rig);
   const animationOptions = record(options.animation);
+  const flipbookOptions = record(options.flipbook);
   const particleOptions = record(options.particle);
   const materialOptions = record(options.material);
   const nonMeshOptions = record(options.nonMesh);
@@ -252,6 +256,11 @@ export function createUrrfVsrArtAssetImporters(options = {}) {
     spatialEnabled ? spatialOptionsFor(spatialOptions, 'curve') : undefined
   ), onVerifiedResult);
   const curveHandler = context => hasVsrVfxCurveAssets(context?.assets ?? []) ? vfxCurve : descriptorCurve;
+  const flipbook = createVsrVfxFlipbookComponentImportHandler(
+    flipbookOptions.handlerId ?? `${prefix}.flipbook.v0.1`,
+    decodePng,
+    spatialEnabled ? spatialOptionsFor(spatialOptions, 'flipbook') : undefined
+  );
 
   return Object.freeze({
     mesh: bindHandler('mesh', mesh, onVerifiedResult),
@@ -267,6 +276,7 @@ export function createUrrfVsrArtAssetImporters(options = {}) {
       verify: input => curveHandler(input).verify(input)
     }),
     particle: bindParticle,
+    flipbook: bindHandler('flipbook', flipbook, onVerifiedResult),
     material: bindHandler('material', material, onVerifiedResult),
     rig: bindHandler('rig', rig, onVerifiedResult),
     animation: bindHandler('animation', animation, onVerifiedResult)
