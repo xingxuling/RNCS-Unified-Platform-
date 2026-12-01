@@ -276,6 +276,27 @@ test('HTTP authority metrics retain the newest head when responses complete out 
   assert.equal(client.metrics().syncStatus, 'synchronized');
 });
 
+test('client verifies received RSR state before adopting a snapshot or acknowledging input', async () => {
+  const {ctx} = await setup({id: 'session:authority-state-integrity', joinB: false});
+  const client = ctx.clients.get('a');
+  const input = client.createInput({type: 'move', x: 1000000, z: 0});
+  assert.equal(ctx.server.submitInput(input).accepted, true);
+  const authority = ctx.server.advanceTick();
+  const initialRoot = client.lastConfirmed.stateRoot;
+  const damagedSnapshot = structuredClone(authority.snapshot);
+  damagedSnapshot.rsrSnapshot.bodies[0].position.x += 1;
+  const damagedDelta = structuredClone(authority.delta);
+  damagedDelta.rsrDelta.targetStateRoot = initialRoot;
+
+  assert.equal(client.reconcile(damagedSnapshot), null);
+  assert.equal(client.receiveDelta(damagedDelta), null);
+  assert.equal(client.receiveAck(authority.acks[0], damagedSnapshot), null);
+  assert.equal(client.lastConfirmed.stateRoot, initialRoot);
+  assert.equal(client.unacknowledged.length, 1);
+  assert.equal(client.receiveAck(authority.acks[0], authority.snapshot).converged, true);
+  assert.equal(client.lastConfirmed.stateRoot, authority.snapshot.stateRoot);
+});
+
 // 23
 test('network boots only from a verified Studio-authored compilation and joins declared slots',async()=>{
   const {compilation}=createStudioNetworkWorld();
