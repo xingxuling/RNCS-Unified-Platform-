@@ -113,6 +113,7 @@ test('Reality Build carries the existing network compilation into a runnable loc
   const outputDir = path.join(directory, 'output');
   fs.writeFileSync(projectFile, `${JSON.stringify(session.project)}\n`);
   let child = null;
+  let contender = null;
   let peer = null;
   let baseUrl;
   try {
@@ -165,6 +166,8 @@ test('Reality Build carries the existing network compilation into a runnable loc
     const health = await requestJson(`${baseUrl}/health`);
     assert.equal(health.deterministic, true);
     assert.equal(health.format, 'reality-build.headless-server.v0.2');
+    contender = spawnServer();
+    await assert.rejects(waitForHeadlessAddress(contender), /NETWORK_CHECKPOINT_PATH_IN_USE/);
 
     const blue = await requestJson(`${baseUrl}/network/join`, 'POST', { slot_id: 'slot:blue', subject_id: 'subject:blue' });
     const red = await requestJson(`${baseUrl}/network/join`, 'POST', { slot_id: 'slot:red', subject_id: 'subject:red' });
@@ -296,10 +299,18 @@ test('Reality Build carries the existing network compilation into a runnable loc
     assert.equal(savedCheckpoint.checkpointRoot, checkpointSaved.checkpointRoot);
     const savedAuthorityRoot = checkpointSaved.checkpointRoot;
 
-    child.kill('SIGTERM');
+    child.kill('SIGKILL');
     await new Promise(resolve => child.once('exit', resolve));
-    child = spawnServer();
-    baseUrl = await waitForHeadlessAddress(child);
+    const replacements = [spawnServer(), spawnServer()];
+    [child, contender] = replacements;
+    const starts = await Promise.allSettled(replacements.map(waitForHeadlessAddress));
+    const winners = starts.flatMap((result, index) => result.status === 'fulfilled' ? [index] : []);
+    assert.equal(winners.length, 1);
+    const [winner] = winners;
+    child = replacements[winner];
+    contender = replacements[1 - winner];
+    baseUrl = starts[winner].value;
+    assert.match(starts[1 - winner].reason.message, /NETWORK_CHECKPOINT_PATH_IN_USE/);
     const foreign = new RealityNetworkRuntime();
     const foreignSessionId = 'build-network-authority:other-build';
     await foreign.createSessionFromCompilation({sessionId: foreignSessionId, compilation});
@@ -367,9 +378,10 @@ test('Reality Build carries the existing network compilation into a runnable loc
     assert.equal(verifyBuild(outputDir).valid, false);
   } finally {
     if (peer?.connected) peer.disconnect();
-    if (child && child.exitCode === null && child.signalCode === null) {
-      child.kill('SIGTERM');
-      await new Promise(resolve => child.once('exit', resolve));
+    for (const server of [child, contender]) {
+      if (!server || server.exitCode !== null || server.signalCode !== null) continue;
+      server.kill('SIGTERM');
+      await new Promise(resolve => server.once('exit', resolve));
     }
     fs.rmSync(directory, { recursive: true, force: true });
   }
