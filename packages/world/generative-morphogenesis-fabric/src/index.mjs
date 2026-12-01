@@ -130,8 +130,40 @@ export function compileTextGraphIntent(input={}) {
   return {...graph,graph_root:digest(graph)};
 }
 
-function normalizeQuantity(value,index){const q=rec(value);const numeric=Number(q.value ?? value);fail(Number.isFinite(numeric),'GMF_QUANTITY_VALUE_REQUIRED');const min=q.min===undefined||q.min===null?null:Number(q.min);const max=q.max===undefined||q.max===null?null:Number(q.max);if(min!==null)fail(Number.isFinite(min),'GMF_QUANTITY_MIN_INVALID');if(max!==null)fail(Number.isFinite(max),'GMF_QUANTITY_MAX_INVALID');if(min!==null&&max!==null)fail(min<=numeric&&numeric<=max,'GMF_QUANTITY_OUTSIDE_RANGE');return {quantity_id:normalizeId(q.quantity_id ?? q.id,`q.${index}`),value:numeric,unit:String(q.unit ?? 'normalized'),weight:finite01(q.weight ?? 1),min,max,provenance:clone(rec(q.provenance))};}
-function normalizeDimension(value,index){const d=rec(value);const quantities=arr(d.quantities).map(normalizeQuantity);fail(quantities.length>0,'GMF_DIMENSION_QUANTITIES_REQUIRED');const weighted=quantities.reduce((s,q)=>s+q.value*q.weight,0);const weightTotal=quantities.reduce((s,q)=>s+q.weight,0)||1;return {dimension_id:normalizeId(d.dimension_id ?? d.id,`dimension.${index}`),label:String(d.label ?? d.name ?? `dimension-${index+1}`),role:String(d.role ?? 'domain-defined'),quantities,aggregate:weighted/weightTotal,metadata:clone(rec(d.metadata))};}
+function normalizeQuantity(value, index) {
+  const quantity = rec(value);
+  const numeric = Number(quantity.value ?? value);
+  const min = quantity.min == null ? null : Number(quantity.min);
+  const max = quantity.max == null ? null : Number(quantity.max);
+  fail(Number.isFinite(numeric), 'GMF_QUANTITY_VALUE_REQUIRED');
+  fail(min === null || Number.isFinite(min), 'GMF_QUANTITY_MIN_INVALID');
+  fail(max === null || Number.isFinite(max), 'GMF_QUANTITY_MAX_INVALID');
+  fail((min === null || min <= numeric) && (max === null || numeric <= max), 'GMF_QUANTITY_OUTSIDE_RANGE');
+  return {
+    quantity_id: normalizeId(quantity.quantity_id ?? quantity.id, `q.${index}`),
+    value: numeric,
+    unit: String(quantity.unit ?? 'normalized'),
+    weight: finite01(quantity.weight ?? 1),
+    min, max,
+    provenance: clone(rec(quantity.provenance))
+  };
+}
+function normalizeDimension(value, index) {
+  const dimension = rec(value);
+  const quantities = arr(dimension.quantities).map(normalizeQuantity);
+  fail(quantities.length > 0, 'GMF_DIMENSION_QUANTITIES_REQUIRED');
+  const weighted = quantities.reduce((sum, quantity) => sum + quantity.value * quantity.weight, 0);
+  const weightTotal = quantities.reduce((sum, quantity) => sum + quantity.weight, 0) || 1;
+  const aggregate = weighted / weightTotal;
+  fail(Number.isFinite(aggregate), 'GMF_DIMENSION_AGGREGATE_INVALID');
+  return {
+    dimension_id: normalizeId(dimension.dimension_id ?? dimension.id, `dimension.${index}`),
+    label: String(dimension.label ?? dimension.name ?? `dimension-${index + 1}`),
+    role: String(dimension.role ?? 'domain-defined'),
+    quantities, aggregate,
+    metadata: clone(rec(dimension.metadata))
+  };
+}
 
 export function createFiveDimensionalAttributeModel(input={}) {
   const value=rec(input); const dimensions=arr(value.dimensions).map(normalizeDimension); fail(dimensions.length===5,'GMF_EXACTLY_FIVE_DIMENSIONS_REQUIRED'); fail(new Set(dimensions.map(d=>d.dimension_id)).size===5,'GMF_DIMENSION_ID_DUPLICATE');
@@ -139,10 +171,93 @@ export function createFiveDimensionalAttributeModel(input={}) {
   return {...model,model_root:digest(model)};
 }
 
+function isVerifiedAttributeModel(model) {
+  if (model?.format !== GMF_5D_FORMAT || !hasSealedRoot(model, 'model_root')) return false;
+  try {
+    return createFiveDimensionalAttributeModel(model).model_root === model.model_root;
+  } catch {
+    return false;
+  }
+}
+
 const DEFAULT_SIGNAL_WEIGHTS=Object.freeze({semantic_importance:0.24,screen_coverage:0.18,edit_focus:0.18,representation_error:0.18,motion_importance:0.08,proximity:0.08,visibility:0.06,compute_pressure:-0.16,occlusion:-0.08});
 function normalizeComplexityState(value,index){const s=rec(value);return {state_id:normalizeId(s.state_id ?? s.id,`state.${index}`),rank:Number.isFinite(Number(s.rank))?Number(s.rank):index,complexity:Object.fromEntries(Object.entries(rec(s.complexity)).map(([key,n])=>{const amount=Number(n);fail(Number.isFinite(amount)&&amount>=0,'GMF_COMPLEXITY_VALUE_INVALID');return [key,amount];})),metadata:clone(rec(s.metadata))};}
-export function createComplexityStateMachine(input={}) {const value=rec(input);const states=arr(value.states).map(normalizeComplexityState).sort((a,b)=>a.rank-b.rank);fail(states.length>=2,'GMF_COMPLEXITY_STATES_MIN_TWO');fail(new Set(states.map(s=>s.state_id)).size===states.length,'GMF_COMPLEXITY_STATE_DUPLICATE');const initial=String(value.initial_state ?? states[0].state_id);fail(states.some(s=>s.state_id===initial),'GMF_COMPLEXITY_INITIAL_STATE_UNKNOWN');const thresholds=arr(value.thresholds).length===states.length-1?arr(value.thresholds).map(Number):states.slice(0,-1).map((_,i)=>(i+1)/states.length);thresholds.forEach(t=>fail(Number.isFinite(t)&&t>=0&&t<=1,'GMF_COMPLEXITY_THRESHOLD_INVALID'));const weights={...DEFAULT_SIGNAL_WEIGHTS,...Object.fromEntries(Object.entries(rec(value.signal_weights)).map(([k,v])=>[k,Number(v)]))};const machine={format:GMF_COMPLEXITY_FORMAT,version:GMF_VERSION,machine_id:normalizeId(value.machine_id ?? value.id,`complexity.${digest(states).slice(0,12)}`),representation_kind:String(value.representation_kind ?? 'generic'),states,initial_state:initial,thresholds,hysteresis:Math.max(0,Math.min(0.25,Number(value.hysteresis ?? 0.04))),signal_weights:weights,authority:authorityEnvelope()};return {...machine,machine_root:digest(machine)};}
-export function evaluateComplexityState(machine,signals={},currentStateId=null){const value=rec(machine);fail(value.format===GMF_COMPLEXITY_FORMAT,'GMF_COMPLEXITY_MACHINE_INVALID');const current=String(currentStateId ?? value.initial_state);const currentIndex=value.states.findIndex(s=>s.state_id===current);fail(currentIndex>=0,'GMF_COMPLEXITY_CURRENT_STATE_UNKNOWN');const normalizedSignals=Object.fromEntries(Object.entries(rec(signals)).map(([k,v])=>[k,finite01(v)]));let weighted=0,positiveCapacity=0;for(const [key,weight] of Object.entries(value.signal_weights)){const signal=normalizedSignals[key] ?? 0;weighted+=signal*weight;if(weight>0)positiveCapacity+=weight;}let demand=positiveCapacity>0?weighted/positiveCapacity:0;demand=Math.max(0,Math.min(1,demand));let targetIndex=0;for(let i=0;i<value.thresholds.length;i++)if(demand>=value.thresholds[i])targetIndex=i+1;if(targetIndex>currentIndex&&demand<(value.thresholds[currentIndex] ?? 1)+value.hysteresis)targetIndex=currentIndex;if(targetIndex<currentIndex&&currentIndex>0&&demand>value.thresholds[currentIndex-1]-value.hysteresis)targetIndex=currentIndex;const target=value.states[targetIndex];return {machine_id:value.machine_id,from_state:current,to_state:target.state_id,transition:targetIndex===currentIndex?'HOLD':targetIndex>currentIndex?'EXPAND':'CONTRACT',demand,signals:normalizedSignals,target_complexity:clone(target.complexity),authority:authorityEnvelope()};}
+export function createComplexityStateMachine(input = {}) {
+  const value = rec(input);
+  const states = arr(value.states).map(normalizeComplexityState).sort((a, b) => a.rank - b.rank);
+  fail(states.length >= 2, 'GMF_COMPLEXITY_STATES_MIN_TWO');
+  fail(new Set(states.map(state => state.state_id)).size === states.length, 'GMF_COMPLEXITY_STATE_DUPLICATE');
+  const initial = String(value.initial_state ?? states[0].state_id);
+  fail(states.some(state => state.state_id === initial), 'GMF_COMPLEXITY_INITIAL_STATE_UNKNOWN');
+  const suppliedThresholds = arr(value.thresholds);
+  fail(suppliedThresholds.length === 0 || suppliedThresholds.length === states.length - 1, 'GMF_COMPLEXITY_THRESHOLD_COUNT');
+  const thresholds = suppliedThresholds.length
+    ? suppliedThresholds.map(Number) : states.slice(0, -1).map((_, index) => (index + 1) / states.length);
+  fail(thresholds.every(value => Number.isFinite(value) && value >= 0 && value <= 1), 'GMF_COMPLEXITY_THRESHOLD_INVALID');
+  fail(thresholds.every((value, index) => index === 0 || thresholds[index - 1] <= value), 'GMF_COMPLEXITY_THRESHOLD_ORDER');
+
+  const weights = {...DEFAULT_SIGNAL_WEIGHTS, ...Object.fromEntries(
+    Object.entries(rec(value.signal_weights)).map(([key, weight]) => [key, Number(weight)])
+  )};
+  fail(Number.isFinite(Object.values(weights).reduce((sum, weight) => sum + Math.abs(weight), 0)), 'GMF_COMPLEXITY_WEIGHT_INVALID');
+  const hysteresis = Number(value.hysteresis ?? 0.04);
+  fail(Number.isFinite(hysteresis), 'GMF_COMPLEXITY_HYSTERESIS_INVALID');
+  const machine = {
+    format: GMF_COMPLEXITY_FORMAT,
+    version: GMF_VERSION,
+    machine_id: normalizeId(value.machine_id ?? value.id, `complexity.${digest(states).slice(0, 12)}`),
+    representation_kind: String(value.representation_kind ?? 'generic'),
+    states,
+    initial_state: initial,
+    thresholds,
+    hysteresis: Math.max(0, Math.min(0.25, hysteresis)),
+    signal_weights: weights,
+    authority: authorityEnvelope()
+  };
+  return {...machine, machine_root: digest(machine)};
+}
+
+function isVerifiedComplexityMachine(machine) {
+  if (machine?.format !== GMF_COMPLEXITY_FORMAT || !hasSealedRoot(machine, 'machine_root')) return false;
+  try {
+    return createComplexityStateMachine(machine).machine_root === machine.machine_root;
+  } catch {
+    return false;
+  }
+}
+
+export function evaluateComplexityState(machine, signals = {}, currentStateId = null) {
+  fail(isVerifiedComplexityMachine(machine), 'GMF_COMPLEXITY_MACHINE_INVALID');
+  const current = String(currentStateId ?? machine.initial_state);
+  const currentIndex = machine.states.findIndex(state => state.state_id === current);
+  fail(currentIndex >= 0, 'GMF_COMPLEXITY_CURRENT_STATE_UNKNOWN');
+  const normalizedSignals = Object.fromEntries(Object.entries(rec(signals)).map(([key, value]) => [key, finite01(value)]));
+  let weighted = 0;
+  let positiveCapacity = 0;
+  for (const [key, weight] of Object.entries(machine.signal_weights)) {
+    const signal = Object.hasOwn(normalizedSignals, key) ? normalizedSignals[key] : 0;
+    weighted += signal * weight;
+    if (weight > 0) positiveCapacity += weight;
+  }
+  const demand = Math.max(0, Math.min(1, positiveCapacity > 0 ? weighted / positiveCapacity : 0));
+  let targetIndex = 0;
+  for (let index = 0; index < machine.thresholds.length; index++) {
+    if (demand >= machine.thresholds[index]) targetIndex = index + 1;
+  }
+  if (targetIndex > currentIndex && demand < machine.thresholds[currentIndex] + machine.hysteresis) targetIndex = currentIndex;
+  if (targetIndex < currentIndex && demand > machine.thresholds[currentIndex - 1] - machine.hysteresis) targetIndex = currentIndex;
+  const target = machine.states[targetIndex];
+  return {
+    machine_id: machine.machine_id,
+    from_state: current,
+    to_state: target.state_id,
+    transition: targetIndex === currentIndex ? 'HOLD' : targetIndex > currentIndex ? 'EXPAND' : 'CONTRACT',
+    demand,
+    signals: normalizedSignals,
+    target_complexity: clone(target.complexity),
+    authority: authorityEnvelope()
+  };
+}
 
 function normalizeChannel(value,index){const c=rec(value);return {channel_id:normalizeId(c.channel_id ?? c.id,`channel.${index}`),role:String(c.role ?? c.channel_id ?? c.id ?? `channel-${index}`),depends_on:uniq(arr(c.depends_on)),damping:finite01(c.damping ?? 0.5),worker_hint:String(c.worker_hint ?? `worker.${index%4}`),initial:clone(c.initial ?? 0),metadata:clone(rec(c.metadata))};}
 function topologicalWaves(channels) {
@@ -323,8 +438,8 @@ export function verifyGenerativeMorphogenesisCandidate(candidate) {
       || authority.generated_geometry_authoritative !== false) errors.push('AUTHORITY');
   if (graph.format !== GMF_GRAPH_FORMAT || !hasGraphReferences(graph) || !hasSealedRoot(graph, 'graph_root')) errors.push('GRAPH');
   if (arr(attributes.dimensions).length !== 5) errors.push('FIVE_DIMENSIONS');
-  if (attributes.format !== GMF_5D_FORMAT || !hasSealedRoot(attributes, 'model_root')) errors.push('ATTRIBUTES');
-  if (complexity.format !== GMF_COMPLEXITY_FORMAT || !hasSealedRoot(complexity, 'machine_root')) errors.push('COMPLEXITY');
+  if (!isVerifiedAttributeModel(attributes)) errors.push('ATTRIBUTES');
+  if (!isVerifiedComplexityMachine(complexity)) errors.push('COMPLEXITY');
   if (!isVerifiedDiffusionPlan(diffusion)) errors.push('DIFFUSION');
   if (projection.format !== GMF_BRIDGE_FORMAT || projection.object_id !== attributes.object_id
       || !hasSealedRoot(projection, 'plan_root')) errors.push('PROJECTION');

@@ -21,6 +21,24 @@ test('Chinese/English text compiles into an auditable relation graph',()=>{const
 test('five-dimensional model requires exactly five domain-defined dimensions and multiple quantities',()=>{const model=fiveD();assert.equal(model.dimensions.length,5);assert.equal(model.dimensions[0].quantities.length,2);assert.equal(model.authority.authoritative,false);assert.throws(()=>createFiveDimensionalAttributeModel({object_id:'x',dimensions:model.dimensions.slice(0,4)}),/FIVE_DIMENSIONS/);});
 test('complexity state machine expands for high visual/semantic demand',()=>{const result=evaluateComplexityState(machine(),{semantic_importance:1,screen_coverage:1,edit_focus:1,representation_error:1,motion_importance:0.8,proximity:1,visibility:1,compute_pressure:0,occlusion:0},'proxy');assert.equal(result.transition,'EXPAND');assert.equal(result.to_state,'cinematic');assert.equal(result.target_complexity.faces,65536);});
 test('complexity state machine contracts under pressure and occlusion',()=>{const result=evaluateComplexityState(machine(),{semantic_importance:0.1,screen_coverage:0.1,edit_focus:0,representation_error:0.05,motion_importance:0,proximity:0.1,visibility:0.2,compute_pressure:1,occlusion:1},'cinematic');assert.equal(result.transition,'CONTRACT');assert.equal(result.to_state,'proxy');});
+test('quantity normalization enforces either bound independently', () => {
+  const {object_id, dimensions} = fiveD();
+  const quantity = dimensions[0].quantities[0];
+  quantity.min = quantity.value + 1;
+  assert.throws(() => createFiveDimensionalAttributeModel({object_id, dimensions}), /QUANTITY_OUTSIDE_RANGE/);
+  quantity.min = null;
+  quantity.max = quantity.value - 1;
+  assert.throws(() => createFiveDimensionalAttributeModel({object_id, dimensions}), /QUANTITY_OUTSIDE_RANGE/);
+});
+
+test('complexity decisions reject malformed or stale policy before selecting a budget', () => {
+  const input = machine();
+  assert.throws(() => createComplexityStateMachine({...input, thresholds: [0.5]}), /THRESHOLD_COUNT/);
+  assert.throws(() => createComplexityStateMachine({...input, thresholds: [0.8, 0.2]}), /THRESHOLD_ORDER/);
+  assert.throws(() => createComplexityStateMachine({...input, signal_weights: {visibility: Infinity}}), /WEIGHT_INVALID/);
+  assert.throws(() => createComplexityStateMachine({...input, hysteresis: NaN}), /HYSTERESIS_INVALID/);
+  assert.throws(() => evaluateComplexityState({...input, thresholds: [0.2, 0.8]}), /MACHINE_INVALID/);
+});
 test('distributed diffusion rejects dependency cycles',()=>{assert.throws(()=>createDistributedGenerativeDiffusionPlan({channels:[{id:'a',depends_on:['b']},{id:'b',depends_on:['a']}]}),/GRAPH_CYCLE/);});
 test('distributed diffusion executes dependency waves deterministically',()=>{const plan=diffusionPlan();const run=runDistributedGenerativeDiffusion(plan,{geometry:()=>1,material:({dependencies})=>dependencies.geometry*2,lighting:({dependencies})=>dependencies.geometry+dependencies.material});assert.equal(run.state.geometry,1);assert.equal(run.state.material,2);assert.equal(run.state.lighting,3);assert.ok(['CONVERGED','BOUNDED_STOP'].includes(run.status));assert.equal(run.authority.canonical_state_mutated,false);});
 test('URRF-2D bridge projects DVG + PPD without authority escalation',()=>{const projection=createDownstreamProjectionPlan({object_id:'scene.city',target:'urrf-2d'});assert.deepEqual(projection.representations.map(x=>x.kind),['dvg','ppd']);assert.equal(projection.authority.provider_can_write_authoritative_world_state,false);});

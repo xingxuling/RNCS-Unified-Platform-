@@ -1,6 +1,6 @@
 # Generative Morphogenesis to URRF 2D
 
-`materializeMorphogenesis2D(candidate, options)` verifies the GMF candidate and sends its DVG and PPD projection through the URRF 2D runtime. Pass the source world's `stateRoot`, the scene bounds, and any available DVG/PPD provider adapters.
+`materializeMorphogenesis2D(candidate, options)` verifies the GMF candidate and sends its DVG and PPD projection through the URRF 2D runtime. Pass the RNCS world state root as `stateRoot` (64 hexadecimal characters), the scene bounds, and any available DVG/PPD provider adapters.
 
 ```js
 import {materializeMorphogenesis2D} from '@taowind/gmf-urrf-2d-bridge';
