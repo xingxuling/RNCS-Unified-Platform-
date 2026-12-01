@@ -42,6 +42,8 @@ Changing a `visualOnlyOffset` may change visual/body-map/frame roots, but it mus
 
 The optional `physicalBodyState.joints` collection uses the RSR distance, ball, and hinge specifications. Both ends reference physical body IDs, and the collection contributes to the physical and World Body roots. The generated RSR configuration carries those specifications into the production solver. The executable RSR reference step reports joint solving outside its supported scope.
 
+Hinge limits use signed millidegrees. If both bounds are provided, the lower bound must be at or below the upper bound.
+
 Physical bodies can include native RSR `massQ` alongside the whole-gram field. Codegen uses the fixed-point value when supplied, and the reference impulse calculation preserves that precision.
 World Body also carries the authored RSR gravity scale, damping, friction, restitution, activation, sleep, and bullet settings. The reference step reports explicit dynamics outside its free-motion scope.
 

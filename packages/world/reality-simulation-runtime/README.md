@@ -18,6 +18,8 @@ RSR是RNCS的三维权威状态、物理接触、角色具身和可验证重放�
 - 新增 bounded heightfield contact manifold candidate：按 moving shape footprint 采样最多四个 authored support points，共享 `manifoldId`、独立 contact cache key，只有主点执行位置修正；它仍不是连续或工业完整 manifold。
 - 新增 bounded `patch-heightfield` runtime command：对静态或固定旋转运动学 heightfield 以有序整数样本执行受限原子 patch，支持 expected heightfield root、mutation root、因地形变化精确失效接触缓存，并随 snapshot/replay 与 causal delta 输出；RCL native control plan → rooted Kernel candidate command batch → RSR/VSR candidate lowering 已由独立 bridge 接通，但一等 RCL spatial primitive、动态 body heightfield 和完整 terrain transaction 仍保持显式边界。
 
+铰链的 `lowerAngleDeg` 和 `upperAngleDeg` 以千分之一度表示沿指定世界轴的相对扭转限位。达到限位时，求解器校正姿态并停止指向限位外的角速度。快照通过 `hingeAngleDeg` 保存连续转角，恢复后可继续跨越整周。
+
 ## RAGF Embodiment Binding
 
 - `materializeRagfEmbodimentProfile(...)` 校验 `ragf.rsr-embodiment-profile.v0.4` 的 profile 根和 `rsr.spatial-embodiment-world.v0.6` 目标，把米制胶囊/质量/位置转换为当前固定点 RSR 配置。

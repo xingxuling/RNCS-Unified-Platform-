@@ -104,7 +104,7 @@ test('generated RSR world executes a declared joint and retains the other varian
   const input = {...declaration, joints: [
     {id: 'joint:distance', type: 'distance', bodyA, bodyB, restLength: 500, stiffnessQ: 850_000},
     {id: 'joint:ball', type: 'ball', bodyA, bodyB, localAnchorA: {x: 10, y: 20, z: 30}, enabled: false},
-    {id: 'joint:hinge', type: 'hinge', bodyA, bodyB, axis: {x: 1_000_000, y: 0, z: 0}, motorSpeedDeg: 500, enabled: false},
+    {id: 'joint:hinge', type: 'hinge', bodyA, bodyB, axis: {x: 1_000_000, y: 0, z: 0}, motorSpeedDeg: 500, lowerAngleDeg: -20000, upperAngleDeg: 35000, enabled: false},
   ]};
   const bundle = generateWorldBodyArtifacts(input);
   assert.equal(bundle.manifest.metrics.physicalJointCount, 3);
@@ -115,9 +115,11 @@ test('generated RSR world executes a declared joint and retains the other varian
   const snapshot = new SpatialEmbodimentWorld(rsrWorldConfig).step().snapshot;
   assert.ok(snapshot.joints.find(joint => joint.id === 'joint:distance').lastForce > 0);
   assert.equal(snapshot.joints.find(joint => joint.id === 'joint:hinge').motorSpeedDeg, 500);
+  assert.equal(snapshot.joints.find(joint => joint.id === 'joint:hinge').upperAngleDeg, 35000);
   const unbound = new SpatialEmbodimentWorld({...rsrWorldConfig, joints: []}).step().snapshot;
   assert.notEqual(unbound.jointRoot, snapshot.jointRoot);
   assert.notDeepEqual(unbound.bodies.find(body => body.id === bodyA).position, snapshot.bodies.find(body => body.id === bodyA).position);
+  assert.throws(() => compileWorldDeclaration({...input, joints: [{...input.joints[2], lowerAngleDeg: 35001}]}), /WBIR_HINGE_LIMITS_UNORDERED/);
 });
 
 test('generated RSR carries exact dynamic mass values below and between whole grams', () => {

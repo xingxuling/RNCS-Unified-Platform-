@@ -332,6 +332,9 @@ function validatePhysicalJoints(state, bodies, errors) {
       if (JOINT_VECTOR_FIELDS.has(field)) validateVector3(joint[field], `${path}/${field}`, errors);
       else push(errors, Number.isSafeInteger(joint[field]), 'WBIR_JOINT_INTEGER_REQUIRED', `${path}/${field}`, 'expected a safe integer');
     }
+    if (joint.type === 'hinge' && Number.isSafeInteger(joint.lowerAngleDeg) && Number.isSafeInteger(joint.upperAngleDeg)) {
+      push(errors, joint.lowerAngleDeg <= joint.upperAngleDeg, 'WBIR_HINGE_LIMITS_UNORDERED', path, 'hinge lower limit must be at or below the upper limit');
+    }
     if (joint.enabled !== undefined) push(errors, typeof joint.enabled === 'boolean', 'WBIR_JOINT_ENABLED_INVALID', `${path}/enabled`, 'enabled must be a boolean');
   }
 }

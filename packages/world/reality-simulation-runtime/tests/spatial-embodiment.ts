@@ -76,6 +76,60 @@ test('distance joint approximately preserves length', () => { const cfg = config
 test('ball joint pulls anchors together', () => { const cfg = config([sphere('a', 0, 2000, 0, 'static'), sphere('b', 2500, 2000, 0)], { gravity: { x: 0, y: 0, z: 0 }, joints: [{ id: 'shoulder', type: 'ball', bodyA: 'a', bodyB: 'b', localAnchorA: { x: 500, y: 0, z: 0 }, localAnchorB: { x: -500, y: 0, z: 0 }, stiffnessQ: 900_000 }] }); const s = new SpatialEmbodimentWorld(cfg).step().snapshot; assert.ok(s.joints[0]!.lastForce > 0); assert.ok(s.bodies.find(x => x.id === 'b')!.position.x < 2500); });
 // 22
 test('hinge motor changes angular velocity', () => { const cfg = config([box('base', 0, 2000, 0, 'static'), box('arm', 1000, 2000, 0)], { gravity: { x: 0, y: 0, z: 0 }, joints: [{ id: 'elbow', type: 'hinge', bodyA: 'base', bodyB: 'arm', axis: { x: 0, y: Q, z: 0 }, motorSpeedDeg: degrees(90), maxMotorTorque: degrees(5) }] }); const s = new SpatialEmbodimentWorld(cfg).run(5); assert.notEqual(s.bodies.find(x => x.id === 'arm')!.angularVelocityDeg.y, 0); });
+test('hinge stops outward velocity at authored relative angles and permits reversal', () => {
+  const base = {...sphere('base', 0, 2000, 0, 'static'), rotationDeg: {x: 0, y: degrees(30), z: 0}};
+  const arm = {...sphere('arm', 0, 2000, 0), rotationDeg: {x: 0, y: degrees(34), z: 0},
+    angularVelocityDeg: {x: 0, y: degrees(90), z: 0}, angularDampingQ: 0};
+  arm.fixtures[0]!.maskBits = 0;
+  const world = new SpatialEmbodimentWorld(config([base, arm], {gravity: {x: 0, y: 0, z: 0}, joints: [
+    {id: 'hinge', type: 'hinge', bodyA: 'base', bodyB: 'arm', lowerAngleDeg: degrees(-10), upperAngleDeg: degrees(5),
+      motorSpeedDeg: degrees(90), maxMotorTorque: degrees(360)},
+  ]}));
+  world.step();
+  assert.equal(world.getBody('arm')?.rotationDeg.y, degrees(35));
+  assert.equal(world.getBody('arm')?.angularVelocityDeg.y, 0);
+  assert.equal(world.snapshot().joints[0]?.hingeAngleDeg, degrees(5));
+  world.run(30, [{id: 'reverse', tick: 2, type: 'set-joint-motor', jointId: 'hinge', motorSpeedDeg: degrees(-90)}]);
+  assert.equal(world.getBody('arm')?.rotationDeg.y, degrees(20));
+  assert.equal(world.getBody('arm')?.angularVelocityDeg.y, 0);
+});
+
+test('a one-sided hinge preserves its continuous angle when restored mid-rotation', () => {
+  const base = sphere('base', 0, 2000, 0, 'static');
+  const arm = {...sphere('arm', 0, 2000, 0), angularVelocityDeg: {x: 0, y: degrees(-360), z: 0}, angularDampingQ: 0};
+  arm.fixtures[0]!.maskBits = 0;
+  const world = new SpatialEmbodimentWorld(config([base, arm], {gravity: {x: 0, y: 0, z: 0}, joints: [
+    {id: 'hinge', type: 'hinge', bodyA: 'base', bodyB: 'arm', upperAngleDeg: 0},
+  ]}));
+  const checkpoint = JSON.parse(JSON.stringify(world.run(40)));
+  assert.equal(verifySpatialEmbodimentSnapshot(checkpoint), true);
+  assert.equal(checkpoint.joints[0]?.hingeAngleDeg, degrees(-240));
+  const expected = world.run(40);
+  const replay = SpatialEmbodimentWorld.fromSnapshot(checkpoint).run(40);
+  assert.equal(replay.stateRoot, expected.stateRoot);
+  assert.equal(replay.joints[0]?.hingeAngleDeg, degrees(-480));
+  assert.equal(replay.bodies.find(body => body.id === 'arm')?.rotationDeg.y, degrees(-480));
+});
+
+test('an oblique hinge corrects the physical orientation about its authored axis', () => {
+  const arm = {...sphere('arm', 0, 2000, 0, 'dynamic', 3), rotationDeg: {x: 0, y: 0, z: degrees(90)}};
+  Object.assign(arm.fixtures[0]!, {localPosition: {x: 1000, y: 0, z: 0}, maskBits: 0});
+  const upper = degrees(25), diagonal = Math.round(Q * Math.SQRT1_2);
+  const world = new SpatialEmbodimentWorld(config([sphere('base', 0, 2000, 0, 'static'), arm], {gravity: {x: 0, y: 0, z: 0}, joints: [
+    {id: 'hinge', type: 'hinge', bodyA: 'base', bodyB: 'arm', axis: {x: 0, y: diagonal, z: diagonal}, upperAngleDeg: upper},
+  ]}));
+  const snapshot = world.step().snapshot;
+  assert.equal(snapshot.joints[0]?.hingeAngleDeg, upper);
+  const initialTwist = 2 * Math.atan(Math.SQRT1_2);
+  const correction = Math.PI * 25 / 180 - initialTwist;
+  const expectedCenter = {
+    x: Math.round(-1000 * Math.SQRT1_2 * Math.sin(correction)),
+    y: 2000 + Math.round(500 * (1 + Math.cos(correction))),
+    z: Math.round(500 * (1 - Math.cos(correction))),
+  };
+  assert.ok(world.queryPoint(expectedCenter).some(hit => hit.fixtureId === 'arm:shape'));
+});
+
 // 23
 test('joint breaks above force limit', () => { const cfg = config([sphere('a', 0, 1000, 0, 'static'), sphere('b', 4000, 1000, 0)], { gravity: { x: 0, y: 0, z: 0 }, joints: [{ id: 'weak', type: 'distance', bodyA: 'a', bodyB: 'b', restLength: 1000, stiffnessQ: Q, breakForce: 10 }] }); const s = new SpatialEmbodimentWorld(cfg).step().snapshot; assert.equal(s.joints[0]!.broken, true); assert.ok(s.events.some(e => e.kind === 'joint')); });
 // 24

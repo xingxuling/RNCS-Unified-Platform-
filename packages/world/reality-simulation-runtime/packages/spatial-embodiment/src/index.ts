@@ -270,7 +270,7 @@ export interface RuntimeSpatialCharacter extends SpatialCharacterSpec {
   jumpBufferRemaining: number;
 }
 
-export type RuntimeSpatialJoint = SpatialJointSpec & { enabled: boolean; broken: boolean; lastForce: number }
+export type RuntimeSpatialJoint = SpatialJointSpec & { enabled: boolean; broken: boolean; lastForce: number; hingeAngleDeg?: number }
 export interface RuntimeSpatialListener extends SpatialListenerSpec { forward: IntVector3; up: IntVector3 }
 
 export interface SpatialEmbodimentDiagnostics {
@@ -444,6 +444,106 @@ function rotationAxes(rotationDeg: IntVector3): [FloatVector3, FloatVector3, Flo
     { x: cz * sy * sx - sz * cx, y: sz * sy * sx + cz * cx, z: cy * sx },
     { x: cz * sy * cx + sz * sx, y: sz * sy * cx - cz * sx, z: cy * cx }
   ];
+}
+type RotationQuaternion = FloatVector3 & {w: number};
+const TURN = 360 * ROTATION_SCALE;
+
+export function hasValidHingeLimits({lowerAngleDeg, upperAngleDeg}: {lowerAngleDeg?: number; upperAngleDeg?: number}): boolean {
+  return (lowerAngleDeg === undefined || Number.isSafeInteger(lowerAngleDeg))
+    && (upperAngleDeg === undefined || Number.isSafeInteger(upperAngleDeg))
+    && (lowerAngleDeg === undefined || upperAngleDeg === undefined || lowerAngleDeg <= upperAngleDeg);
+}
+
+function closestTurn(angle: number, reference: number): number {
+  return angle + TURN * Math.round((reference - angle) / TURN);
+}
+
+function orientationQuaternion(rotation: IntVector3): RotationQuaternion {
+  const x = fromDegrees(rotation.x) * Math.PI / 360;
+  const y = fromDegrees(rotation.y) * Math.PI / 360;
+  const z = fromDegrees(rotation.z) * Math.PI / 360;
+  const cx = Math.cos(x), sx = Math.sin(x), cy = Math.cos(y), sy = Math.sin(y), cz = Math.cos(z), sz = Math.sin(z);
+  return {
+    x: sx * cy * cz - cx * sy * sz,
+    y: cx * sy * cz + sx * cy * sz,
+    z: cx * cy * sz - sx * sy * cz,
+    w: cx * cy * cz + sx * sy * sz,
+  };
+}
+
+function composeOrientations(a: RotationQuaternion, b: RotationQuaternion): RotationQuaternion {
+  const vector = fadd(fadd(fscale(b, a.w), fscale(a, b.w)), fcross(a, b));
+  return {...vector, w: a.w * b.w - fdot(a, b)};
+}
+
+function orientationAngles(q: RotationQuaternion, current: IntVector3): IntVector3 {
+  const {x, y, z, w} = q;
+  const pitch = clamp(2 * (w * y - z * x), -1, 1);
+  const singular = Math.abs(pitch) > 1 - 1e-10;
+  const inMilliDegrees = (value: number) => degrees(value * 180 / Math.PI);
+  const roll = singular ? 0 : inMilliDegrees(Math.atan2(2 * (w * x + y * z), 1 - 2 * (x * x + y * y)));
+  const yaw = singular ? inMilliDegrees(Math.atan2(2 * (w * z - x * y), 1 - 2 * (x * x + z * z)))
+    : inMilliDegrees(Math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)));
+  const inclination = inMilliDegrees(Math.asin(pitch));
+  const halfTurn = TURN / 2;
+  const nearest = (a: number, b: number, c: number) => v3(closestTurn(a, current.x), closestTurn(b, current.y), closestTurn(c, current.z));
+  const primary = nearest(roll, inclination, yaw);
+  const alternate = nearest(roll + halfTurn, halfTurn - inclination, yaw + halfTurn);
+  return distance(current, primary) <= distance(current, alternate) ? primary : alternate;
+}
+
+function rotateAroundAxis(body: RuntimeSpatialBody, axis: FloatVector3, angle: number): void {
+  if (!angle) return;
+  const radians = fromDegrees(angle) * Math.PI / 360;
+  const twist = {...fscale(axis, Math.sin(radians)), w: Math.cos(radians)};
+  body.rotationDeg = orientationAngles(composeOrientations(twist, orientationQuaternion(body.rotationDeg)), body.rotationDeg);
+}
+
+function signedHingeAngle(a: RuntimeSpatialBody, b: RuntimeSpatialBody, axis: FloatVector3): number | null {
+  const orientationA = orientationQuaternion(a.rotationDeg);
+  const relative = composeOrientations(orientationQuaternion(b.rotationDeg),
+    {x: -orientationA.x, y: -orientationA.y, z: -orientationA.z, w: orientationA.w});
+  const axial = fdot(relative, axis);
+  // A half-turn perpendicular to the hinge axis has no defined twist.
+  if (Math.hypot(axial, relative.w) < 1e-12) return null;
+  return closestTurn(degrees(Math.atan2(axial, relative.w) * 360 / Math.PI), 0);
+}
+
+function solveHingeRotation(joint: Extract<RuntimeSpatialJoint, {type: 'hinge'}>, a: RuntimeSpatialBody, b: RuntimeSpatialBody): void {
+  const bounded = joint.lowerAngleDeg !== undefined || joint.upperAngleDeg !== undefined;
+  const motorSpeed = joint.motorSpeedDeg ?? 0;
+  if (!bounded && motorSpeed === 0) return;
+  const axis = normalizeQ(joint.axis ?? v3(0, Q, 0));
+  const invA = bounded && a.fixedRotation ? 0 : a.inverseMassQ;
+  const invB = bounded && b.fixedRotation ? 0 : b.inverseMassQ;
+  const invTotal = invA + invB;
+  if (invTotal <= 0) return;
+
+  let atLower = false, atUpper = false;
+  if (bounded) {
+    const direction = fnormalize(axis);
+    const measured = signedHingeAngle(a, b, direction);
+    if (measured !== null) {
+      const previous = joint.hingeAngleDeg ?? dot(sub(b.rotationDeg, a.rotationDeg), axis) / Q;
+      const angle = closestTurn(measured, previous);
+      const limited = clamp(angle, joint.lowerAngleDeg ?? -Infinity, joint.upperAngleDeg ?? Infinity);
+      const correction = limited - angle;
+      rotateAroundAxis(a, direction, -correction * invA / invTotal);
+      rotateAroundAxis(b, direction, correction * invB / invTotal);
+      joint.hingeAngleDeg = limited;
+      atLower = limited === joint.lowerAngleDeg;
+      atUpper = limited === joint.upperAngleDeg;
+    }
+  }
+
+  const current = dot(sub(b.angularVelocityDeg, a.angularVelocityDeg), axis) / Q;
+  const outward = (speed: number) => (atLower && speed < 0) || (atUpper && speed > 0);
+  const target = outward(motorSpeed) ? 0 : motorSpeed;
+  const torque = joint.maxMotorTorque ?? Math.abs(motorSpeed);
+  let change = motorSpeed === 0 ? 0 : clamp(target - current, -torque, torque);
+  if (outward(current + change)) change = -current;
+  if (invA) a.angularVelocityDeg = sub(a.angularVelocityDeg, mul(axis, change * invA / invTotal / Q));
+  if (invB) b.angularVelocityDeg = add(b.angularVelocityDeg, mul(axis, change * invB / invTotal / Q));
 }
 function rotateLocal(body: RuntimeSpatialBody, local: IntVector3): IntVector3 {
   const axes = rotationAxes(body.rotationDeg), point = toFloat3(local);
@@ -954,7 +1054,11 @@ export class SpatialEmbodimentWorld {
     for (const material of config.materials ?? []) { if (this.materialMap.has(material.id)) throw new Error(`duplicate material ${material.id}`); this.materialMap.set(material.id, deepClone(material)); }
     for (const body of config.bodies) { if (this.bodyMap.has(body.id)) throw new Error(`duplicate body ${body.id}`); this.bodyMap.set(body.id, makeRuntimeBody(body)); }
     for (const character of config.characters ?? []) { if (!this.bodyMap.has(character.bodyId)) throw new Error(`character ${character.id} missing body ${character.bodyId}`); this.characterMap.set(character.id, makeCharacter(character)); }
-    for (const joint of config.joints ?? []) { if (!this.bodyMap.has(joint.bodyA) || !this.bodyMap.has(joint.bodyB)) throw new Error(`joint ${joint.id} references missing body`); this.jointMap.set(joint.id, { ...deepClone(joint), enabled: joint.enabled ?? true, broken: false, lastForce: 0 }); }
+    for (const joint of config.joints ?? []) {
+      if (!this.bodyMap.has(joint.bodyA) || !this.bodyMap.has(joint.bodyB)) throw new Error(`joint ${joint.id} references missing body`);
+      if (joint.type === 'hinge' && !hasValidHingeLimits(joint)) throw new Error(`hinge joint ${joint.id} requires ordered millidegree limits`);
+      this.jointMap.set(joint.id, { ...deepClone(joint), enabled: joint.enabled ?? true, broken: false, lastForce: 0 });
+    }
     for (const listener of config.listeners ?? []) this.listenerMap.set(listener.id, makeListener(listener));
   }
 
@@ -1281,7 +1385,7 @@ export class SpatialEmbodimentWorld {
       const stiffnessQ = joint.type === 'hinge' ? 900_000 : (joint.stiffnessQ ?? 850_000); const force = Math.abs(qmul(Math.round(error), stiffnessQ)); joint.lastForce = force;
       if (joint.breakForce !== undefined && force > joint.breakForce) { joint.broken = true; this.currentEvents.push({ kind: 'joint', phase: 'break', tick: this.tickValue, jointId: joint.id, force }); continue; }
       const correction = qmul(Math.round(error), stiffnessQ); if (a.kind === 'dynamic') a.position = add(a.position, mul(normal, correction * invA / Math.max(1, invTotal) / Q)); if (b.kind === 'dynamic') b.position = sub(b.position, mul(normal, correction * invB / Math.max(1, invTotal) / Q));
-      if (joint.type === 'hinge' && (joint.motorSpeedDeg ?? 0) !== 0) { const axis = normalizeQ(joint.axis ?? v3(0, Q, 0)); const target = joint.motorSpeedDeg ?? 0; const current = (dot(sub(b.angularVelocityDeg, a.angularVelocityDeg), axis) / Q); const maxTorque = joint.maxMotorTorque ?? Math.abs(target); const delta = clamp(target - current, -maxTorque, maxTorque); if (a.kind === 'dynamic') a.angularVelocityDeg = sub(a.angularVelocityDeg, mul(axis, delta * invA / Math.max(1, invTotal) / Q)); if (b.kind === 'dynamic') b.angularVelocityDeg = add(b.angularVelocityDeg, mul(axis, delta * invB / Math.max(1, invTotal) / Q)); }
+      if (joint.type === 'hinge') solveHingeRotation(joint, a, b);
       this.diagnosticsValue.jointConstraints++;
     }
   }

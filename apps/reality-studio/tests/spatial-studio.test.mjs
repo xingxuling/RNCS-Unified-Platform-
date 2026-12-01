@@ -44,3 +44,14 @@ test('unified project includes valid spatial workspace',()=>{const p=project(),v
 test('unified session exposes spatial inspection',()=>{const s=new UnifiedManufacturingSession(project()),i=s.inspect();assert.equal(i.spatial.validation.valid,true);assert.equal(i.spatial.snapshot.bodies.length,4);assert.equal(i.spatial.frame.verified,true)});
 test('unified session spatial body edit enters project history',()=>{const s=new UnifiedManufacturingSession(project()),root=s.project.project_root;s.spatialAddBody({id:'body:history',shape:'box'});assert.notEqual(s.project.project_root,root);assert.ok(s.inspect().project_full.spatial3d.worlds[s.project.spatial3d.active_world_id].bodies.some(b=>b.id==='body:history'));s.undo();assert.equal(s.inspect().project_full.spatial3d.worlds[s.project.spatial3d.active_world_id].bodies.some(b=>b.id==='body:history'),false)});
 test('unified export contains spatial artifacts',()=>{const s=new UnifiedManufacturingSession(project()),e=s.exportArtifacts();for(const k of ['spatial_workspace','spatial_world','spatial_snapshot','spatial_scene','spatial_frame_plan','spatial_causal_delta','spatial_runtime_manifest'])assert.ok(e[k]);assert.ok(e.build_plan.files.includes('spatial-runtime.manifest.json'))});
+test('invalid hinge limits preserve the Studio joint and workspace root', () => {
+  const session = new SpatialStudioSession(createDefaultSpatialWorkspace());
+  session.addJoint({id: 'joint:limited', bodyA: 'avatar', bodyB: 'crate-a', type: 'hinge'});
+  const previous = structuredClone(session.config.joints.find(joint => joint.id === 'joint:limited'));
+  const root = session.workspace.workspace_root;
+  assert.throws(() => session.patchJoint('joint:limited', {lowerAngleDeg: previous.upperAngleDeg + 1}), {code: 'SPATIAL_HINGE_LIMITS_INVALID'});
+  assert.deepEqual(session.config.joints.find(joint => joint.id === 'joint:limited'), previous);
+  assert.equal(session.workspace.workspace_root, root);
+  session.patchJoint('joint:limited', {lowerAngleDeg: -12000, upperAngleDeg: 34000});
+  assert.equal(session.config.joints.find(joint => joint.id === 'joint:limited').lowerAngleDeg, -12000);
+});
