@@ -210,7 +210,16 @@ test('Reality Build carries the existing network compilation into a runnable loc
     assert.equal(checkpointRecovered.status, 'RECOVERED_CANDIDATE');
     assert.equal(checkpointRecovered.checkpointRoot, savedAuthorityRoot);
     assert.equal(checkpointRecovered.receipt.candidateOnly, true);
-    const resumedClient = new HttpAuthorityClient({ baseUrl });
+    let dropNextInputResponse = false;
+    const resumedClient = new HttpAuthorityClient({ baseUrl, fetchImpl: async (url, options) => {
+      const response = await fetch(url, options);
+      if (dropNextInputResponse && url.endsWith('/network/authority/input')) {
+        dropNextInputResponse = false;
+        await response.arrayBuffer();
+        throw new Error('simulated lost response');
+      }
+      return response;
+    } });
     const resumedJoin = await resumedClient.join({ slotId: 'slot:blue', subjectId: 'subject:blue' });
     assert.equal(resumedJoin.resumed, true);
     assert.equal(resumedJoin.snapshot.stateRoot, savedCheckpoint.stateRoot);
@@ -224,6 +233,23 @@ test('Reality Build carries the existing network compilation into a runnable loc
     const resumedTick = await resumedClient.tick();
     assert.equal(resumedTick.reconciliation.converged, true);
     assert.equal(resumedClient.metrics().clientStateRoot, resumedTick.snapshot.stateRoot);
+
+    dropNextInputResponse = true;
+    await assert.rejects(resumedClient.submitInput(command), /simulated lost response/);
+    const [queuedRetry] = await resumedClient.retryPendingInputs();
+    assert.equal(queuedRetry.duplicate, true);
+    assert.equal(queuedRetry.ack.status, 'duplicate');
+    assert.equal(resumedClient.metrics().unacknowledgedInputs, 1);
+    const missingAck = await requestJson(`${baseUrl}/network/authority/tick`, 'POST', { ticks: 1 });
+    assert.deepEqual(missingAck.inputs.map(entry => entry.inputSequence), [queuedRetry.input.inputSequence]);
+    const [appliedRetry] = await resumedClient.retryPendingInputs();
+    assert.equal(appliedRetry.duplicate, true);
+    assert.equal(appliedRetry.ack.status, 'accepted');
+    assert.equal(appliedRetry.ack.inputSequence, queuedRetry.input.inputSequence);
+    assert.equal(resumedClient.metrics().unacknowledgedInputs, 0);
+    assert.equal(resumedClient.metrics().clientStateRoot, missingAck.snapshot.stateRoot);
+    assert.equal(resumedClient.metrics().syncStatus, 'synchronized');
+    assert.deepEqual(await resumedClient.retryPendingInputs(), []);
 
     const networkFile = path.join(outputDir, 'network-world-compilation.json');
     const networkFileBytes = fs.readFileSync(networkFile);

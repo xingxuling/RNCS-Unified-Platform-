@@ -90,11 +90,33 @@ export class HttpAuthorityClient {
 
   async submitInput(command, options = {}) {
     const prediction = this.requirePrediction();
-    const input = prediction.createInput(command, options);
+    return this.#sendInput(prediction, prediction.createInput(command, options));
+  }
+
+  async retryPendingInputs() {
+    const prediction = this.requirePrediction();
+    const results = [];
+    for (const {input} of prediction.unacknowledged) {
+      if (this.prediction !== prediction) break;
+      results.push(await this.#sendInput(prediction, input));
+    }
+    return results;
+  }
+
+  async #sendInput(prediction, input) {
     const result = await this.request('/network/authority/input', {method: 'POST', body: {input}});
+    if (this.prediction !== prediction) return {...clone(result), input: clone(input)};
     this.transportTick += 1;
     prediction.markSent(input.inputSequence, this.transportTick);
     if (result.accepted === false && result.rejection) prediction.receiveRejection(result.rejection);
+    if (result.accepted && result.duplicate && result.ack && result.snapshot) {
+      const acknowledgement = prediction.receiveAck(result.ack, result.snapshot, {cumulative: false});
+      if (acknowledgement) {
+        const {tick, stateRoot} = prediction.lastConfirmed;
+        this.recordServerHead(tick, stateRoot);
+        this.transportTick = Math.max(this.transportTick, tick);
+      }
+    }
     return {...clone(result), input: clone(input)};
   }
 

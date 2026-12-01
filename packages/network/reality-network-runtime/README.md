@@ -22,6 +22,7 @@ npm run demo:network
 它返回 `sourceStateRoot`、`authorityFrameRoot`、选中对象、优先级和 `viewRoot`；这是复制/呈现前的相关性合同，不是客户端权威状态替代品。
 
 `HttpAuthorityClient.tick(n)` 会处理批次中每个已执行输入的确认，并在增量缺少基准帧时用批次末尾的已验证快照收敛。恢复已有会话时，`join()` 使用服务端返回的 `nextInputSequence` 继续分配编号。Loopback 重试已执行的输入会收到绑定当前权威快照的确认，仍在等待执行的输入会继续留在队列中。
+HTTP 输入响应丢失后，可调用 `retryPendingInputs()` 重发原始输入和序号。服务端会返回该输入的排队状态或已执行确认。
 
 会话候选恢复入口：
 
