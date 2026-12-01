@@ -17,11 +17,12 @@ import {
   verifyUniversalArtAssetComponentRepresentationDirectory,
   verifyUniversalArtAssetComponentRepresentationImport
 } from '@taowind/large-world-runtime';
-import {AssetProviderAdapter, createAssetProviderManifest, generateAnimationClips, generateMesh3d, generateParticlePreset, generatePbrTexturePack, generateSkeletonRig} from '@taowind/reality-asset-genesis-fabric';
+import {AssetProviderAdapter, createAssetProviderManifest, createVfxReferenceProvider, generateAnimationClips, generateMesh3d, generatePbrTexturePack, generateSkeletonRig} from '@taowind/reality-asset-genesis-fabric';
 import {
   VSRSpatialAssetStreamer,
   compileSpatialFrame,
   composeSpatialSceneFragments,
+  lowerVsrParticleEmitterToSpatialScene,
   renderSpatialReference,
   resolveSpatialAssetStreaming,
   verifySpatialAssetStreamingReceipt,
@@ -33,7 +34,7 @@ import {createUrrfVsrArtAssetImportBinding, createUrrfVsrArtAssetSpatialImportBi
 
 const root = letter => letter.repeat(64);
 
-function createFixture({validMesh = false, includeBlade = false, includeAnimation = false, includeParticle = false, includeMaterialComponent = false, pbrMesh = false} = {}) {
+function createFixture({validMesh = false, includeBlade = false, includeAnimation = false, includeMaterialComponent = false, pbrMesh = false} = {}) {
   const rootGenome = createUniversalArtAssetGenome({
     asset_profile: 'character',
     asset_kind: 'character-3d',
@@ -113,7 +114,7 @@ function createFixture({validMesh = false, includeBlade = false, includeAnimatio
     scene_id: 'scene:representation-directory-integration',
     components: specs.map(spec => ({...spec, genome: genomes[spec.component_id]}))
   });
-  const outputRoles = ['mesh-glb', 'pbr-texture-pack', 'rig-candidate', 'animation-clips', ...(includeParticle ? ['particle-preset'] : [])];
+  const outputRoles = ['mesh-glb', 'pbr-texture-pack', 'rig-candidate', 'animation-clips'];
   const manifest = createAssetProviderManifest({
     id: 'provider:test:component-representation-directory',
     name: 'Component Representation Directory Fixture',
@@ -123,7 +124,6 @@ function createFixture({validMesh = false, includeBlade = false, includeAnimatio
       'asset.generate.3d.production',
       'asset.generate.mesh',
       'asset.generate.pbr',
-      'asset.generate.vfx',
       'asset.rig.predict',
       'asset.pose.initial',
       'asset.generate.skeleton-rig',
@@ -133,7 +133,6 @@ function createFixture({validMesh = false, includeBlade = false, includeAnimatio
       {capability_id: 'asset.generate.3d.production', outputs: outputRoles, quality_tier: 'PRODUCTION'},
       {capability_id: 'asset.generate.mesh', outputs: ['mesh-glb'], quality_tier: 'PRODUCTION'},
       {capability_id: 'asset.generate.pbr', outputs: ['pbr-texture-pack'], quality_tier: 'PRODUCTION'},
-      {capability_id: 'asset.generate.vfx', outputs: ['mesh-glb', 'pbr-texture-pack'], quality_tier: 'PRODUCTION'},
       {capability_id: 'asset.rig.predict', outputs: ['rig-candidate'], quality_tier: 'PRODUCTION'},
       {capability_id: 'asset.pose.initial', outputs: ['animation-clips'], quality_tier: 'PRODUCTION'}
     ],
@@ -164,14 +163,11 @@ function createFixture({validMesh = false, includeBlade = false, includeAnimatio
     return Object.fromEntries(specs.map(spec => [spec.component_id, payload]));
   })() : {};
   const provider = new AssetProviderAdapter(manifest, {
-    runner: ({operation, input}) => ({
-      asset_id: input.asset_id,
-      format: 'component-representation-directory-provider-output',
-      outputs: outputRoles,
-      files: outputRoles.flatMap(role => {
-        const componentId = input.component_context?.component_id;
-        const componentGenome = genomes[componentId] ?? rootGenome;
-        const ragfGenome = componentGenome.ragf_genome;
+    runner: ({operation, input}) => {
+      const componentId = input.component_context?.component_id;
+      const ragfGenome = (genomes[componentId] ?? rootGenome).ragf_genome;
+      const componentOutputs = componentId === 'blade' ? ['mesh-glb', 'pbr-texture-pack'] : outputRoles;
+      const files = componentOutputs.flatMap(role => {
         if (role === 'pbr-texture-pack' && pbrMesh) {
           const pbr = generatePbrTexturePack({genome: ragfGenome, variant: 'standard'});
           const channelFiles = pbr.files.map(file => ({
@@ -201,10 +197,6 @@ function createFixture({validMesh = false, includeBlade = false, includeAnimatio
           const payload = Buffer.from(JSON.stringify(generateAnimationClips({genome: ragfGenome, variant: 'standard'})), 'utf8');
           return [{name: `${operation}/rig/animation-clips.json`, path: `${operation}/rig/animation-clips.json`, role, format: 'application/json', mime: 'application/json', base64: payload.toString('base64')}];
         }
-        if (includeParticle && role === 'particle-preset') {
-          const payload = Buffer.from(JSON.stringify(generateParticlePreset({genome: ragfGenome, variant: 'standard'})), 'utf8');
-          return [{name: `${operation}/effects/particle-preset.json`, path: `${operation}/effects/particle-preset.json`, role, format: 'application/json', mime: 'application/json', base64: payload.toString('base64')}];
-        }
         const meshPayload = role === 'mesh-glb' ? validMeshPayloadByComponent[componentId] : null;
         const mesh = role === 'mesh-glb' && meshPayload !== null && meshPayload !== undefined;
         const payload = mesh ? meshPayload : Buffer.from(`${input.asset_id}:${componentId}:${role}`);
@@ -216,17 +208,25 @@ function createFixture({validMesh = false, includeBlade = false, includeAnimatio
           mime: mesh ? 'model/gltf-binary' : 'application/json',
           base64: Buffer.from(payload).toString('base64')
         }];
-      }),
-      generator_version: 'component-representation-directory-provider-fixture',
-      seed: input.seed,
-      evidence: {provider_success: true}
-    })
+      });
+      return {
+        asset_id: input.asset_id,
+        format: 'component-representation-directory-provider-output',
+        outputs: componentOutputs,
+        files,
+        generator_version: 'component-representation-directory-provider-fixture',
+        seed: input.seed,
+        evidence: {provider_success: true}
+      };
+    }
   });
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'urrf-component-representation-directory-'));
   const run = executeUniversalArtAssetComponentGraph({
     graph,
     componentGenomes: genomes,
-    providersByComponent: Object.fromEntries(graph.components.map(component => [component.component_id, provider])),
+    providersByComponent: Object.fromEntries(graph.components.map(component => [
+      component.component_id, component.component_id === 'sparks' ? createVfxReferenceProvider() : provider
+    ])),
     outDir
   });
   const assembly = createUniversalArtAssetComponentAssembly({
@@ -247,7 +247,7 @@ test('component representation directory is consumed by real VSR streaming and k
   assert.equal(verifyUniversalArtAssetComponentRepresentationDirectory(directory, {assembly}).valid, true);
 
   const catalog = directory.vsr_catalog.assets;
-  assert.deepEqual([...new Set(catalog.map(asset => asset.kind))].sort(), ['animation', 'material', 'mesh', 'other']);
+  assert.deepEqual([...new Set(catalog.map(asset => asset.kind))].sort(), ['animation', 'material', 'mesh', 'other', 'texture']);
   const totalBytes = catalog.reduce((sum, asset) => sum + asset.byteLength, 0);
   const resolved = resolveSpatialAssetStreaming(catalog, {
     activeCellIds: directory.representations.map(entry => entry.component_id),
@@ -394,8 +394,7 @@ test('component representation imports compose multiple VSR scenes under URRF tr
   const binding = createUrrfVsrArtAssetImportBinding({
     mesh: {
       aggregateMeshAssets: false,
-      consumeRigAnimation: true,
-      requireRigAnimation: true
+      consumeRigAnimation: true
     },
     imageDecoder: async input => {
       if (input.mimeType === 'image/ktx2' || input.image?.mimeType === 'image/ktx2') return decodeGltfImageToSpatialTexture(input);
@@ -424,8 +423,8 @@ test('component representation imports compose multiple VSR scenes under URRF tr
   assert.equal(verifyUniversalArtAssetComponentRepresentationImport(imported, {directory, importerRegistry: binding.registry}).valid, true);
   assert.equal(importedScenes.size, 2);
   assert.deepEqual(imported.entries.map(entry => entry.resource_coverage_status), ['PARTIAL', 'COMPLETE']);
-  assert.deepEqual(imported.entries.map(entry => [entry.metrics.texture_count, entry.metrics.material_texture_binding_count, entry.metrics.external_pbr_channel_count, entry.metrics.rig_bone_count, entry.metrics.animation_clip_count]), [[8, 5, 4, 8, 4], [8, 5, 4, 8, 4]]);
-  assert.deepEqual(imported.entries.map(entry => [entry.metrics.skin_count, entry.metrics.animation_count, entry.consumed_asset_ids.length]), [[1, 4, 7], [1, 4, 7]]);
+  assert.deepEqual(imported.entries.map(entry => [entry.metrics.texture_count, entry.metrics.material_texture_binding_count, entry.metrics.external_pbr_channel_count, entry.metrics.rig_bone_count, entry.metrics.animation_clip_count]), [[8, 5, 4, 8, 4], [8, 5, 4, 0, 0]]);
+  assert.deepEqual(imported.entries.map(entry => [entry.metrics.skin_count, entry.metrics.animation_count, entry.consumed_asset_ids.length]), [[1, 4, 7], [0, 0, 5]]);
   const fragments = ['body', 'blade'].map(componentId => {
     const entry = directory.representations.find(candidate => candidate.component_id === componentId);
     assert.ok(entry);
@@ -520,21 +519,15 @@ test('component representation import fuses standalone rig and animation with ge
   assert.equal(verifyUniversalArtAssetComponentRepresentationImport(imported, {directory, importerRegistry: binding.registry}).valid, true);
 });
 
-test('component representation import executes a particle preset handler with explicit non-particle deferral', async () => {
-  const {assembly} = createFixture({validMesh: true, includeParticle: true, pbrMesh: true});
+test('component representation import executes a reference VFX particle with explicit non-particle deferral', async () => {
+  const {assembly} = createFixture({validMesh: true, pbrMesh: true});
   const directory = lowerUniversalArtAssetComponentAssemblyToRepresentationDirectory({assembly});
   const loadAsset = asset => fs.readFileSync(path.resolve(asset.metadata.output_directory, asset.metadata.relative_path));
-  const binding = createUrrfVsrArtAssetSpatialImportBinding({
-    spatial: {
-      particle: {
-        sceneId: 'directory:sparks',
-        timeSeconds: 0.05,
-        origin: [0, 0, 0],
-        sizeScale: 0.02,
-        seed: 'directory-particle-regression'
-      }
-    }
-  });
+  const spatialOptions = {
+    sceneId: 'directory:sparks', timeSeconds: 0.05, origin: [0, 0, 0],
+    sizeScale: 0.02, seed: 'directory-particle-regression'
+  };
+  const binding = createUrrfVsrArtAssetSpatialImportBinding({spatial: {particle: spatialOptions}});
   const handler = binding.importers.particle;
   const imported = await executeUniversalArtAssetComponentRepresentationImport({
     directory,
@@ -543,14 +536,15 @@ test('component representation import executes a particle preset handler with ex
     loadAsset,
     importerRegistry: binding.registry
   });
-  const particleAsset = directory.vsr_catalog.assets.find(asset => asset.metadata?.component_id === 'sparks' && asset.metadata?.role === 'particle-preset');
+  const particleAsset = directory.vsr_catalog.assets.find(asset => asset.metadata?.component_id === 'sparks' && asset.metadata?.role === 'vfx-particle');
   assert.ok(particleAsset);
   assert.equal(imported.status, 'CANDIDATE_COMPONENT_REPRESENTATION_IMPORT_EXECUTED');
   assert.equal(imported.importer_registry_root, binding.registry.registry_root);
   assert.equal(imported.entries[0].representation_kind, 'particle');
   assert.equal(imported.entries[0].resource_coverage_status, 'PARTIAL');
   assert.equal(imported.entries[0].metrics.emitter_count, 1);
-  assert.equal(imported.entries[0].metrics.particle_max, 64);
+  const particleSource = JSON.parse(loadAsset(particleAsset));
+  assert.equal(imported.entries[0].metrics.particle_max, particleSource.budget.max_particles);
   assert.deepEqual(imported.entries[0].consumed_asset_ids, [particleAsset.id]);
   assert.ok(imported.entries[0].deferred_asset_ids.length > 0);
   assert.equal(verifyUniversalArtAssetComponentRepresentationImport(imported, {directory, importerRegistry: binding.registry}).valid, true);
@@ -559,7 +553,13 @@ test('component representation import executes a particle preset handler with ex
   const particleAssets = directory.vsr_catalog.assets.filter(asset => asset.metadata?.component_id === 'sparks');
   const particlePayloads = new Map(particleAssets.map(asset => [asset.id, loadAsset(asset)]));
   const particleResult = await handler.compile({entry: particleEntry, assets: particleAssets, payloads: particlePayloads});
+  assert.deepEqual(particleResult.emitter.emitter.gravity_vector, particleSource.emitter.gravity_meters_per_second_squared);
   const spatialParticles = particleResult.spatial;
+  const {emitterRoot, ...emitter} = particleResult.emitter;
+  const neutral = lowerVsrParticleEmitterToSpatialScene({
+    ...emitter, emitter: {...emitter.emitter, gravity_vector: [0, 0, 0]}
+  }, spatialOptions);
+  assert.ok(spatialParticles.particles[0].position[1] > neutral.particles[0].position[1]);
   assert.equal(particleResult.output_root, spatialParticles.root);
   assert.equal(await handler.verify({result: particleResult}), true);
   const frame = renderSpatialReference(spatialParticles.scene, {width: 96, height: 96, enableShadows: false, transparencyMode: 'weighted-blended-oit'});

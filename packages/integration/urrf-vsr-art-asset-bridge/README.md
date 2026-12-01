@@ -6,7 +6,7 @@ It covers all eleven current component representation kinds:
 
 - mesh: glTF/PBR component import;
 - rig and animation: standalone or optional geometry-fused rig/clip import;
-- particle: RAGF particle-preset normalization;
+- Particle import accepts RAGF particle presets and `rsr.vfx-particle-emitter.v0.1` reference emitters, including directional gravity. Spatial mode projects the emitter into bounded cross-billboards for VSR rendering.
 - sdf, voxel, point-cloud, gaussian-splat, neural-field, curve, and material:
   descriptor/payload-page validation. An explicit four-channel RAGF PBR pack
   is routed through `createVsrPbrMaterialComponentImportHandler`, which

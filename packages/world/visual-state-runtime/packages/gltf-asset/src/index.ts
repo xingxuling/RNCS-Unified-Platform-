@@ -342,6 +342,54 @@ function particleAssetBinding(assets:VSRGltfComponentAsset[],payloads:Map<string
 function particleNumber(value:unknown,field:string,min=-Infinity,max=Infinity):number{const result=Number(value);if(!Number.isFinite(result)||result<min||result>max)throw new Error(`VSR particle ${field} must be finite and within bounds.`);return result}
 function particleRange(value:unknown,field:string,min=0):[number,number]{if(!Array.isArray(value)||value.length!==2)throw new Error(`VSR particle ${field} must be a two-value range.`);const result=[particleNumber(value[0],`${field}[0]`,min),particleNumber(value[1],`${field}[1]`,min)] as [number,number];if(result[1]<result[0])throw new Error(`VSR particle ${field} must be ordered.`);return result}
 function particleCurve(value:unknown,field:string,color=false):Array<[number,number|string]>{if(!Array.isArray(value)||value.length<2)throw new Error(`VSR particle ${field} must contain at least two points.`);let previous=-Infinity;return value.map((point,index)=>{if(!Array.isArray(point)||point.length!==2)throw new Error(`VSR particle ${field}[${index}] must be a time/value pair.`);const time=particleNumber(point[0],`${field}[${index}].time`,0,1);if(time<previous)throw new Error(`VSR particle ${field} times must be ordered.`);previous=time;if(color){if(typeof point[1]!=='string'||!/^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/i.test(point[1]))throw new Error(`VSR particle ${field}[${index}] color is invalid.`);return[time,point[1]]}return[time,particleNumber(point[1],`${field}[${index}].value`,0)]})}
+
+function normalizeVfxReferenceParticle(source: Json): Json {
+  const simulation = source.simulation;
+  const emitter = source.emitter;
+  if (source.version !== '0.1.0' || typeof source.asset_id !== 'string' || !source.asset_id.trim()
+      || simulation?.mode !== 'fixed-step-cpu-reference' || simulation.deterministic !== true
+      || particleNumber(simulation.time_step_seconds, 'simulation.time_step_seconds', 0) === 0
+      || typeof simulation.seed !== 'string' || !simulation.seed.trim()
+      || emitter?.shape !== 'sphere' || source.budget?.cpu_reference !== true) {
+    throw new Error('VSR VFX particle reference contract is invalid.');
+  }
+  const modules = source.modules;
+  const gravity = emitter.gravity_meters_per_second_squared;
+  if (!Array.isArray(modules) || !Array.isArray(gravity) || gravity.length !== 3
+      || new Set(modules.map(module => module?.module)).size !== modules.length) {
+    throw new Error('VSR VFX particle modules or gravity vector are invalid.');
+  }
+  const size = particleCurve(modules.find(module => module?.module === 'size-over-life')?.curve, 'curves.size');
+  const opacity = particleCurve(modules.find(module => module?.module === 'opacity-over-life')?.curve, 'curves.opacity');
+  const palette = modules.find(module => module?.module === 'color-over-life')?.colors;
+  if (!Array.isArray(palette)) throw new Error('VSR VFX particle palette is invalid.');
+  const colors = palette.length > 1 ? palette : [palette[0] ?? '#ffffff', palette[0] ?? '#ffffff'];
+  const sourceRoot = cryptographicHash(source);
+  const normalized = {
+    format: 'rsr.particle-preset.v0.4',
+    version: '0.1.0',
+    preset_id: `vfx:${source.asset_id}:${sourceRoot.slice(0, 16)}`,
+    asset_id: source.asset_id,
+    variant: 'reference',
+    semantic_event: 'vfx-particle-emitter',
+    source_payload_root: sourceRoot,
+    emitter: {
+      shape: emitter.shape,
+      burst: emitter.burst,
+      rate: emitter.rate,
+      lifetime: emitter.lifetime_seconds,
+      speed: emitter.speed_meters_per_second,
+      angle_degrees: [0, 180],
+      gravity: [0, 0],
+      gravity_vector: gravity.map((component, index) => particleNumber(component, `emitter.gravity[${index}]`)),
+      drag: emitter.drag
+    },
+    curves: {size, opacity, color: particleCurve(colors.map((color, index) => [index / (colors.length - 1), color]), 'curves.color', true)},
+    budget: {max_particles: source.budget.max_particles, quality: 'reference'}
+  };
+  return {...normalized, effect_root: cryptographicHash(normalized)};
+}
+
 function particlePreset(payload:Json,expectedAssetId?:string):{presetRoot:string;effectRoot:string;maxParticles:number}{
   if(payload.format!=='rsr.particle-preset.v0.4'||payload.version!=='0.1.0'||typeof payload.preset_id!=='string'||!payload.preset_id.trim()||typeof payload.asset_id!=='string'||!payload.asset_id.trim()||typeof payload.variant!=='string'||!payload.variant.trim()||typeof payload.semantic_event!=='string'||!payload.semantic_event.trim())throw new Error('VSR particle preset contract is invalid.');
   if(expectedAssetId&&payload.asset_id!==expectedAssetId)throw new Error('VSR particle preset asset identity is not bound.');
@@ -377,7 +425,53 @@ export function createVsrParticleComponentImportHandler(options:VSRParticleCompo
     if(assets.some(asset=>!asset||typeof asset.id!=='string'||!asset.id.trim())||new Set(assets.map(asset=>asset.id)).size!==assets.length)throw new Error('VSR particle component asset IDs must be unique and non-empty.');
     const binding=particleAssetBinding(assets,payloads);if(!binding)throw new Error('VSR particle component import requires a particle preset resource.');
     const componentId=standaloneAssetId(entry,binding.asset.id),sceneId=String(options.sceneId?.(entry,binding.asset)??`component-vsr-particle-import-${componentId}`).trim();if(!sceneId)throw new Error('VSR particle scene id is required.');
-    const expectedAssetId=typeof entry.asset_id==='string'?entry.asset_id:typeof entry.assetId==='string'?entry.assetId:undefined,payload=componentJsonPayload(payloads,binding.asset),validated=particlePreset(payload,expectedAssetId),emitterBase={format:'vsr.particle-emitter.v0.1',version:'0.1.0',componentId,presetId:payload.preset_id,assetId:payload.asset_id,variant:payload.variant,semanticEvent:payload.semantic_event,emitter:{shape:payload.emitter.shape,burst:payload.emitter.burst,rate:payload.emitter.rate,lifetime:payload.emitter.lifetime,speed:payload.emitter.speed,angle_degrees:payload.emitter.angle_degrees,gravity:payload.emitter.gravity,drag:payload.emitter.drag},curves:{size:payload.curves.size,opacity:payload.curves.opacity,color:payload.curves.color},budget:{max_particles:validated.maxParticles,quality:payload.budget.quality},sourceEffectRoot:validated.effectRoot,candidateOnly:true,authoritative:false},emitter={...emitterBase,emitterRoot:particleEmitterRoot(emitterBase)},resourceRoot=particleResourceRoot(componentId,binding),receiptBase:Omit<VSRParticleImportReceipt,'receiptRoot'>={format:VSR_PARTICLE_IMPORT_FORMAT,componentId,sceneId,presetId:payload.preset_id,semanticEvent:payload.semantic_event,presetRoot:validated.presetRoot,effectRoot:validated.effectRoot,emitterRoot:emitter.emitterRoot,resourceRoot,maxParticles:validated.maxParticles,candidateOnly:true,authoritative:false},receipt={...receiptBase,receiptRoot:cryptographicHash(receiptBase)},consumed_asset_ids=[binding.asset.id],consumed=new Set(consumed_asset_ids),deferred_asset_ids=assets.map(asset=>asset.id).filter(id=>!consumed.has(id));
+    const expectedAssetId = typeof entry.asset_id === 'string' ? entry.asset_id : typeof entry.assetId === 'string' ? entry.assetId : undefined;
+    const source = componentJsonPayload(payloads, binding.asset);
+    const isVfxReference = source.format === 'rsr.vfx-particle-emitter.v0.1';
+    const payload = isVfxReference ? normalizeVfxReferenceParticle(source) : source;
+    const validated = particlePreset(payload, expectedAssetId);
+    const emitterBase = {
+      format: 'vsr.particle-emitter.v0.1',
+      version: '0.1.0',
+      componentId,
+      presetId: payload.preset_id,
+      assetId: payload.asset_id,
+      variant: payload.variant,
+      semanticEvent: payload.semantic_event,
+      emitter: {
+        shape: payload.emitter.shape,
+        burst: payload.emitter.burst,
+        rate: payload.emitter.rate,
+        lifetime: payload.emitter.lifetime,
+        speed: payload.emitter.speed,
+        angle_degrees: payload.emitter.angle_degrees,
+        gravity: payload.emitter.gravity,
+        ...(isVfxReference ? {gravity_vector: payload.emitter.gravity_vector} : {}),
+        drag: payload.emitter.drag
+      },
+      curves: {size: payload.curves.size, opacity: payload.curves.opacity, color: payload.curves.color},
+      budget: {max_particles: validated.maxParticles, quality: payload.budget.quality},
+      sourceEffectRoot: validated.effectRoot,
+      candidateOnly: true,
+      authoritative: false
+    };
+    const emitter = {...emitterBase, emitterRoot: particleEmitterRoot(emitterBase)};
+    const receiptBase: Omit<VSRParticleImportReceipt, 'receiptRoot'> = {
+      format: VSR_PARTICLE_IMPORT_FORMAT,
+      componentId, sceneId,
+      presetId: payload.preset_id,
+      semanticEvent: payload.semantic_event,
+      presetRoot: validated.presetRoot,
+      effectRoot: validated.effectRoot,
+      emitterRoot: emitter.emitterRoot,
+      resourceRoot: particleResourceRoot(componentId, binding),
+      maxParticles: validated.maxParticles,
+      candidateOnly: true,
+      authoritative: false
+    };
+    const receipt = {...receiptBase, receiptRoot: cryptographicHash(receiptBase)};
+    const consumed_asset_ids = [binding.asset.id];
+    const deferred_asset_ids = assets.map(asset => asset.id).filter(id => id !== binding.asset.id);
     return{status:'EXECUTED',emitter,receipt,output_root:receipt.emitterRoot,consumed_asset_ids,deferred_asset_ids,metrics:{emitter_count:1,particle_max:receipt.maxParticles,burst_count:payload.emitter.burst,curve_channel_count:3,resource_count:1,resource_byte_length:binding.bytes.byteLength,semantic_event_bound:1}};
   },verify:({result})=>Boolean(result&&result.status==='EXECUTED'&&result.output_root===result.receipt.emitterRoot&&particleCoverageValid(result)&&verifyVsrParticleImportReceipt(result.receipt,result.emitter)&&result.metrics.emitter_count===1&&result.metrics.particle_max===result.receipt.maxParticles)}
 }
