@@ -6,6 +6,7 @@ import {
   isSha256,
   quaternionToEulerMilliDegrees,
   rsrBodySettings,
+  rsrCharacterSpec,
   semanticHash,
 } from '@taowind/world-body-ir';
 import { createWorldBodyEventDeliveryPlan } from '@taowind/world-body-ir/event-runtime';
@@ -469,6 +470,10 @@ function createDeclaration(project, options = {}) {
     entities,
     ...(sourceWorld.joints?.length ? {joints: clone(sourceWorld.joints)} : {}),
     ...(sourceWorld.materials?.length ? {materials: clone(sourceWorld.materials)} : {}),
+    ...(characters.length ? {characters: characters.map(rsrCharacterSpec)} : {}),
+    ...(sourceWorld.listeners?.length ? {listeners: sourceWorld.listeners.map(({id, position, forward, up}) => ({
+      id, position, ...(forward === undefined ? {} : {forward}), ...(up === undefined ? {} : {up}),
+    }))} : {}),
     observers: [],
     events: authoredEvents,
     renderGraphs: [],
@@ -578,8 +583,9 @@ function aetherFixture(fixture, source) {
 }
 
 function aetherCharacterBindings(bundle) {
-  const bodiesById = new Map(bundle.worldBody.ir.physicalBodyState.bodies.map(body => [body.id, body]));
-  return (bundle.sidecar.preserved_source_facets?.character_runtime ?? []).map(character => ({
+  const physical = bundle.worldBody.ir.physicalBodyState;
+  const bodiesById = new Map(physical.bodies.map(body => [body.id, body]));
+  return (physical.characters ?? bundle.sidecar.preserved_source_facets?.character_runtime ?? []).map(character => ({
     character,
     body: bodiesById.get(character.bodyId) ?? null,
   }));
@@ -771,7 +777,7 @@ function aetherWorldCollections(bundle) {
   const anchor = state.bodies.map(body => body.entityId).sort()[0];
   const items = [
     {fragmentId: 'spatial.materials', expected: state.materials?.length ?? materialCount, data: state.materials ?? (Array.isArray(materials) ? materials : []), gap: 'RCL_GAP_WB_AETHER_MATERIAL_FACETS'},
-    {fragmentId: 'spatial.listeners', expected: listenerCount, data: Array.isArray(listeners) ? listeners : [], gap: 'RCL_GAP_WB_AETHER_LISTENER_FACETS'},
+    {fragmentId: 'spatial.listeners', expected: state.listeners?.length ?? listenerCount, data: state.listeners ?? (Array.isArray(listeners) ? listeners : []), gap: 'RCL_GAP_WB_AETHER_LISTENER_FACETS'},
   ];
   const ready = item => item.expected === item.data.length && (item.data.length === 0 || Boolean(anchor));
   return {
@@ -860,8 +866,12 @@ function aetherProjectionLosses(bundle, { assetBindingReady = false, networkBind
     });
   }
   const characterBindings = aetherCharacterBindings(bundle);
+  const charactersByBody = new Map();
+  for (const {body} of characterBindings) {
+    if (body) charactersByBody.set(body.id, (charactersByBody.get(body.id) ?? 0) + 1);
+  }
   const unboundCharacters = characterBindings
-    .filter(item => !item.body || typeof item.character.id !== 'string' || item.character.id.length === 0)
+    .filter(item => !item.body || typeof item.character.id !== 'string' || item.character.id.length === 0 || charactersByBody.get(item.body.id) > 1)
     .map(item => ({ characterId: item.character.id ?? null, bodyId: item.character.bodyId ?? null }));
   if (unboundCharacters.length > 0) {
     losses.push({
@@ -869,7 +879,7 @@ function aetherProjectionLosses(bundle, { assetBindingReady = false, networkBind
       severity: 'blocking-loss',
       sourceFacet: 'Studio source characters',
       target: 'Aether Reality Cell',
-      detail: 'Some Studio character facets do not bind to a physical World Body entity for the existing RSR character contract.',
+      detail: 'The Aether character facet requires one character per physical entity row.',
       characters: unboundCharacters,
     });
   }

@@ -178,6 +178,8 @@ test('Aether projection lowers verified Studio assets, joint constraints and net
   assert.equal(generatedBlue.allowSleep, false);
   assert.deepEqual(generatedRsr.materials, bundle.worldBody.ir.physicalBodyState.materials);
   assert.equal(generatedRsr.materials.find(item => item.id === generatedBlue.fixtures[0].materialId).impactSound, 'impact.object');
+  assert.deepEqual(generatedRsr.characters, bundle.worldBody.ir.physicalBodyState.characters);
+  assert.deepEqual(generatedRsr.listeners, bundle.worldBody.ir.physicalBodyState.listeners);
   const asset = assetRuntime(project, 'asset:studio-network-player');
   const bodyIds = bundle.worldBody.ir.physicalBodyState.bodies.map(body => body.entityId);
   const result = await projectStudioWorldBodyCandidateToRealityCell(bundle, {
@@ -268,6 +270,18 @@ test('Aether projection receipt tampering is detected', async () => {
   const tampered = structuredClone(result);
   tampered.receipt.runtimeRoots.vsr_frame_root = '0'.repeat(64);
   assert.equal(verifyStudioWorldBodyAetherProjection(tampered), false);
+});
+
+test('Aether reports its per-body character limit while the RSR config preserves both controllers', () => {
+  const {session} = createStudioNetworkWorld();
+  const source = session.project.spatial3d.worlds[session.project.spatial3d.active_world_id].characters
+    .find(character => character.bodyId === 'studio-player-blue');
+  session.spatialUpsertCharacter({...source, id: 'character:alternate-blue'});
+  const bundle = compileStudioWorldBodyCandidate(session.project);
+  const config = compileRsrWorldConfig(bundle.worldBody.compilation, bundle.declaration);
+  assert.equal(config.characters.filter(character => character.bodyId === source.bodyId).length, 2);
+  const loss = inspectStudioWorldBodyAetherProjection(bundle).losses.find(item => item.code === 'RCL_GAP_WB_AETHER_CHARACTER_FACETS');
+  assert.deepEqual(loss.characters.map(character => character.characterId).sort(), [source.id, 'character:alternate-blue'].sort());
 });
 
 test('Aether can load a Studio project’s embedded GLB through the sealed World Body asset binding', async () => {

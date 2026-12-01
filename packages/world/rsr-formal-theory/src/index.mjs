@@ -37,6 +37,9 @@ export function worldBodyToRsrReferenceState(ir) {
   if (ir.physicalBodyState.joints?.length) {
     throw Object.assign(new Error('RSR_FORMAL_JOINT_SOLVER_UNSUPPORTED'), {code: 'RSR_FORMAL_JOINT_SOLVER_UNSUPPORTED'});
   }
+  if (ir.physicalBodyState.characters?.length) {
+    throw Object.assign(new Error('RSR_FORMAL_CHARACTER_SOLVER_UNSUPPORTED'), {code: 'RSR_FORMAL_CHARACTER_SOLVER_UNSUPPORTED'});
+  }
   const explicitDynamics = ['inverseMassQ', 'gravityScaleQ', 'linearDampingQ', 'angularDampingQ', 'sleepSpeedThreshold', 'sleepTicks'];
   if (ir.physicalBodyState.bodies.some(body => body.enabled === false || body.allowSleep === true || body.bullet === true
     || explicitDynamics.some(field => body[field] !== undefined))) {
@@ -53,6 +56,7 @@ export function worldBodyToRsrReferenceState(ir) {
     sourceAuthorityRoot: ir.authorityState.sourceRealityRoot,
     bodies: sortById(ir.physicalBodyState.bodies).map(body => canonicalClone(body)),
     ...(ir.physicalBodyState.materials === undefined ? {} : {materials: sortById(ir.physicalBodyState.materials)}),
+    ...(ir.physicalBodyState.listeners === undefined ? {} : {listeners: sortById(ir.physicalBodyState.listeners)}),
     eventKeys: ir.worldEventState.events.map(event => event.exactlyOnceKey).sort(),
   });
 }

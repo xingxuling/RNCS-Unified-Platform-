@@ -44,6 +44,12 @@ test('the RSR reference excludes worlds that require a physical joint solver', (
   assert.throws(() => worldBodyToRsrReferenceState(ir), {code: 'RSR_FORMAL_JOINT_SOLVER_UNSUPPORTED'});
 });
 
+test('the RSR reference reports character controllers outside its motion model', () => {
+  const input = structuredClone(minimalWorldBodyInput);
+  input.physicalBodyState.characters = [{id: 'character:test', bodyId: 'body:hero', walkSpeed: 3000, acceleration: 12000, jumpSpeed: 5000}];
+  assert.throws(() => worldBodyToRsrReferenceState(createWorldBodyIR(input)), {code: 'RSR_FORMAL_CHARACTER_SOLVER_UNSUPPORTED'});
+});
+
 test('the RSR reference excludes explicit dynamics outside its free-motion step', () => {
   const input = structuredClone(minimalWorldBodyInput);
   input.physicalBodyState.bodies.find(body => body.id === 'body:hero').linearDampingQ = 500_000;

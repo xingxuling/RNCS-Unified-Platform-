@@ -57,6 +57,10 @@ const JOINT_FIELDS = new Map([
 const JOINT_VECTOR_FIELDS = new Set(['localAnchorA', 'localAnchorB', 'axis']);
 const RSR_BODY_INTEGER_FIELDS = ['inverseMassQ', 'gravityScaleQ', 'linearDampingQ', 'angularDampingQ', 'frictionQ', 'restitutionQ', 'sleepSpeedThreshold', 'sleepTicks'];
 const RSR_BODY_BOOLEAN_FIELDS = ['enabled', 'allowSleep', 'bullet'];
+const RSR_CHARACTER_REQUIRED_FIELDS = ['walkSpeed', 'acceleration', 'jumpSpeed'];
+const RSR_CHARACTER_INTEGER_FIELDS = ['airControlQ', 'groundProbe', 'maxSlopeDeg', 'footstepDistance', 'stepHeight', 'groundSnapDistance', 'skinWidth', 'platformInheritanceQ', 'coyoteTicks', 'jumpBufferTicks'];
+const RSR_CHARACTER_ZONE_FIELDS = ['leftFootZone', 'rightFootZone'];
+const RSR_CHARACTER_FIELDS = ['id', 'bodyId', ...RSR_CHARACTER_REQUIRED_FIELDS, ...RSR_CHARACTER_INTEGER_FIELDS, ...RSR_CHARACTER_ZONE_FIELDS];
 const TEMPORAL_MODES = new Set(['hold', 'interpolate', 'extrapolate', 'snap']);
 const RESIDENCY = new Set(['unloaded', 'requested', 'resident', 'evicted']);
 const ASSET_KINDS = new Set(['mesh', 'material', 'texture', 'animation', 'shader', 'audio']);
@@ -71,6 +75,10 @@ function isRecord(value) {
 export function rsrBodySettings(body) {
   return Object.fromEntries([...RSR_BODY_INTEGER_FIELDS, ...RSR_BODY_BOOLEAN_FIELDS]
     .filter(field => body[field] !== undefined).map(field => [field, body[field]]));
+}
+
+export function rsrCharacterSpec(character) {
+  return Object.fromEntries(RSR_CHARACTER_FIELDS.filter(field => character[field] !== undefined).map(field => [field, character[field]]));
 }
 
 function push(errors, condition, code, path, message, details = undefined) {
@@ -333,6 +341,41 @@ function validatePhysicalMaterials(state, errors) {
   }
 }
 
+function validatePhysicalCharacters(state, bodies, errors) {
+  if (state.characters === undefined) return;
+  const collection = '/physicalBodyState/characters';
+  for (const [id, character] of unique(state.characters, collection, 'id', errors)) {
+    const path = `${collection}/${id}`;
+    push(errors, bodies.has(character.bodyId), 'WBIR_CHARACTER_BODY_MISSING', `${path}/bodyId`, 'character must refer to a physical body');
+    for (const field of Object.keys(character)) {
+      push(errors, RSR_CHARACTER_FIELDS.includes(field), 'WBIR_CHARACTER_FIELD_INVALID', `${path}/${field}`, 'field is not part of the RSR character contract');
+    }
+    for (const field of RSR_CHARACTER_REQUIRED_FIELDS) {
+      push(errors, Number.isSafeInteger(character[field]), 'WBIR_CHARACTER_INTEGER_REQUIRED', `${path}/${field}`, 'expected a safe integer');
+    }
+    for (const field of RSR_CHARACTER_INTEGER_FIELDS) {
+      if (character[field] !== undefined) push(errors, Number.isSafeInteger(character[field]), 'WBIR_CHARACTER_INTEGER_REQUIRED', `${path}/${field}`, 'expected a safe integer');
+    }
+    for (const field of RSR_CHARACTER_ZONE_FIELDS) {
+      if (character[field] !== undefined) push(errors, typeof character[field] === 'string', 'WBIR_CHARACTER_ZONE_INVALID', `${path}/${field}`, 'expected a fixture zone string');
+    }
+  }
+}
+
+function validatePhysicalListeners(state, errors) {
+  if (state.listeners === undefined) return;
+  const collection = '/physicalBodyState/listeners';
+  for (const [id, listener] of unique(state.listeners, collection, 'id', errors)) {
+    const path = `${collection}/${id}`;
+    for (const field of Object.keys(listener)) {
+      push(errors, ['id', 'position', 'forward', 'up'].includes(field), 'WBIR_LISTENER_FIELD_INVALID', `${path}/${field}`, 'field is not part of the RSR listener contract');
+    }
+    validateVector3(listener.position, `${path}/position`, errors);
+    if (listener.forward !== undefined) validateVector3(listener.forward, `${path}/forward`, errors);
+    if (listener.up !== undefined) validateVector3(listener.up, `${path}/up`, errors);
+  }
+}
+
 function validatePhysical(ir, errors) {
   const state = ir.physicalBodyState;
   if (!isRecord(state)) return new Map();
@@ -422,6 +465,8 @@ function validatePhysical(ir, errors) {
   }
   validatePhysicalJoints(state, bodies, errors);
   validatePhysicalMaterials(state, errors);
+  validatePhysicalCharacters(state, bodies, errors);
+  validatePhysicalListeners(state, errors);
   return bodies;
 }
 
@@ -679,7 +724,7 @@ function normalizeWorldCollections(value) {
     fixtures: sortBy(body.fixtures, item => item.id),
     ...(body.tags === undefined ? {} : { tags: sortBy(body.tags, item => item) }),
   }));
-  for (const field of ['joints', 'materials']) {
+  for (const field of ['joints', 'materials', 'characters', 'listeners']) {
     const collection = output.physicalBodyState[field];
     if (Array.isArray(collection)) {
       if (collection.length === 0) delete output.physicalBodyState[field];

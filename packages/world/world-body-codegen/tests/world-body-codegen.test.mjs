@@ -152,6 +152,30 @@ test('an authored fixture material reaches the real RSR contact audio event', ()
   assert.ok(control.events.some(event => event.kind === 'spatial-audio' && event.cue === 'impact.generic'));
 });
 
+test('generated character controllers and listeners can be driven by RSR commands', () => {
+  const input = structuredClone(declaration);
+  const hero = input.entities.find(entity => entity.physical?.bodyId === 'body:hero');
+  hero.physical.linearVelocityMmPerSecond.x = 0;
+  input.characters = [{id: 'character:hero', bodyId: 'body:hero', walkSpeed: 3000, acceleration: 12000, jumpSpeed: 4800, airControlQ: 1_000_000}];
+  input.listeners = [{id: 'listener:hero', position: {x: 0, y: 1600, z: 0}, up: {x: 0, y: 1_000_000, z: 0}}];
+  const compilation = compileWorldDeclaration(input);
+  const config = compileRsrWorldConfig(compilation, input);
+  assert.deepEqual(config.characters, input.characters);
+  assert.deepEqual(config.listeners, input.listeners);
+  const movement = {id: 'probe:move-hero', type: 'move-character', tick: 1, characterId: 'character:hero', direction: {x: 1_000_000, y: 0, z: 0}};
+  const position = {x: 2500, y: 1500, z: 0};
+  const forward = {x: 1_000_000, y: 0, z: 0};
+  const listener = {id: 'probe:listener', type: 'set-listener', tick: 1, listenerId: 'listener:hero', position, forward};
+  const snapshot = new SpatialEmbodimentWorld(config).step([movement, listener]).snapshot;
+  assert.ok(snapshot.bodies.find(body => body.id === 'body:hero').velocity.x > 0);
+  assert.equal(snapshot.characters[0].bodyId, 'body:hero');
+  assert.deepEqual(snapshot.listeners[0].position, position);
+  assert.deepEqual(snapshot.listeners[0].forward, forward);
+  const control = new SpatialEmbodimentWorld(config).step([movement]).snapshot;
+  assert.equal(snapshot.characterRoot, control.characterRoot);
+  assert.notEqual(snapshot.stateRoot, control.stateRoot);
+});
+
 test('generated RCL artifact compiles with the repository real RCL compiler', () => {
   const bundle = generateWorldBodyArtifacts(declaration);
   const source = bundle.artifacts.find(item => item.path.endsWith('.rcl')).content;

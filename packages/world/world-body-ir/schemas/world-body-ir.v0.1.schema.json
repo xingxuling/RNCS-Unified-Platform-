@@ -275,6 +275,41 @@
       },
       "additionalProperties": false
     },
+    "physicalCharacter": {
+      "type": "object",
+      "required": ["id", "bodyId", "walkSpeed", "acceleration", "jumpSpeed"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "bodyId": { "$ref": "#/$defs/id" },
+        "walkSpeed": { "type": "integer" },
+        "acceleration": { "type": "integer" },
+        "jumpSpeed": { "type": "integer" },
+        "airControlQ": { "type": "integer" },
+        "groundProbe": { "type": "integer" },
+        "maxSlopeDeg": { "type": "integer" },
+        "footstepDistance": { "type": "integer" },
+        "leftFootZone": { "type": "string" },
+        "rightFootZone": { "type": "string" },
+        "stepHeight": { "type": "integer" },
+        "groundSnapDistance": { "type": "integer" },
+        "skinWidth": { "type": "integer" },
+        "platformInheritanceQ": { "type": "integer" },
+        "coyoteTicks": { "type": "integer" },
+        "jumpBufferTicks": { "type": "integer" }
+      },
+      "additionalProperties": false
+    },
+    "physicalListener": {
+      "type": "object",
+      "required": ["id", "position"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "position": { "$ref": "#/$defs/vector3" },
+        "forward": { "$ref": "#/$defs/vector3" },
+        "up": { "$ref": "#/$defs/vector3" }
+      },
+      "additionalProperties": false
+    },
     "physicalBodyState": {
       "type": "object",
       "required": ["format", "coordinateSystem", "positionUnit", "bodies"],
@@ -284,7 +319,9 @@
         "positionUnit": { "const": "millimetre" },
         "bodies": { "type": "array", "items": { "$ref": "#/$defs/physicalBody" } },
         "joints": { "type": "array", "items": { "$ref": "#/$defs/physicalJoint" } },
-        "materials": { "type": "array", "items": { "$ref": "#/$defs/physicalMaterial" } }
+        "materials": { "type": "array", "items": { "$ref": "#/$defs/physicalMaterial" } },
+        "characters": { "type": "array", "items": { "$ref": "#/$defs/physicalCharacter" } },
+        "listeners": { "type": "array", "items": { "$ref": "#/$defs/physicalListener" } }
       },
       "additionalProperties": false
     },

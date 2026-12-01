@@ -45,6 +45,8 @@ World Body also carries the authored RSR gravity scale, damping, friction, resti
 
 The optional `physicalBodyState.materials` collection holds RSR surface definitions. A fixture retains its `materialId` in the generated RSR config, where the contact runtime resolves the authored impact cue.
 
+`physicalBodyState.characters` and `physicalBodyState.listeners` hold RSR character and spatial-listener specifications. Codegen carries both collections into the RSR world, including the character-to-body references.
+
 This runtime is a routing and evidence boundary, not an audio decoder, haptic driver, renderer, network transport, or authority commit path. Providers must be admitted by the caller, and browser/Build targets remain candidate-only until their concrete consumer providers and real-device evidence exist.
 
 ## Run
