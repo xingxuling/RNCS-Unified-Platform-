@@ -7,7 +7,13 @@ It covers all eleven current component representation kinds:
 - mesh: glTF/PBR component import;
 - rig and animation: standalone or optional geometry-fused rig/clip import;
 - Particle import accepts RAGF particle presets and `rsr.vfx-particle-emitter.v0.1` reference emitters, including directional gravity. Spatial mode projects the emitter into bounded cross-billboards for VSR rendering.
-- sdf, voxel, point-cloud, gaussian-splat, neural-field, curve, and material:
+- Curve import accepts both the generic binary curve descriptor and the
+  RAGF `vsr.vfx-curve-ribbon.v0.1` resource. Spatial mode samples the
+  Catmull–Rom spline on the CPU within the render point budget and creates
+  a ribbon with authored widths, an arc-length UV gradient, and open or
+  closed topology. The receipt binds the source bytes, curve candidate, and
+  output scene. Other VFX resources are recorded as deferred.
+- sdf, voxel, point-cloud, gaussian-splat, neural-field, and material:
   descriptor/payload-page validation. An explicit four-channel RAGF PBR pack
   is routed through `createVsrPbrMaterialComponentImportHandler`, which
   verifies `pbr/material.json`, channel roots, color spaces, and logical-to-

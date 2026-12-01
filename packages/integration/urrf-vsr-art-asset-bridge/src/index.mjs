@@ -14,6 +14,8 @@ import {
   hasVsrPbrMaterialAssets
 } from '@taowind/visual-state-runtime/representation-provider';
 import {
+  createVsrVfxCurveComponentImportHandler,
+  hasVsrVfxCurveAssets,
   lowerVsrCurveCandidateToSpatialScene,
   lowerVsrGaussianSplatCandidateToSpatialScene,
   lowerVsrNeuralFieldCandidateToSpatialScene,
@@ -244,6 +246,12 @@ export function createUrrfVsrArtAssetImporters(options = {}) {
   const bindParticle = spatialEnabled
     ? bindSpatialHandler('particle', particle, lowerVsrParticleEmitterToSpatialScene, verifyVsrSpatialParticleScene, spatialOptionsFor(spatialOptions, 'particle'), onVerifiedResult)
     : bindHandler('particle', particle, onVerifiedResult);
+  const descriptorCurve = bindNonMesh('curve', nonMesh.curve);
+  const vfxCurve = bindHandler('curve', createVsrVfxCurveComponentImportHandler(
+    descriptorCurve.handler_id,
+    spatialEnabled ? spatialOptionsFor(spatialOptions, 'curve') : undefined
+  ), onVerifiedResult);
+  const curveHandler = context => hasVsrVfxCurveAssets(context?.assets ?? []) ? vfxCurve : descriptorCurve;
 
   return Object.freeze({
     mesh: bindHandler('mesh', mesh, onVerifiedResult),
@@ -252,7 +260,12 @@ export function createUrrfVsrArtAssetImporters(options = {}) {
     'point-cloud': bindNonMesh('point-cloud', nonMesh['point-cloud']),
     'gaussian-splat': bindNonMesh('gaussian-splat', nonMesh['gaussian-splat']),
     'neural-field': bindNonMesh('neural-field', nonMesh['neural-field']),
-    curve: bindNonMesh('curve', nonMesh.curve),
+    curve: Object.freeze({
+      representation_kind: 'curve',
+      handler_id: descriptorCurve.handler_id,
+      compile: context => curveHandler(context).compile(context),
+      verify: input => curveHandler(input).verify(input)
+    }),
     particle: bindParticle,
     material: bindHandler('material', material, onVerifiedResult),
     rig: bindHandler('rig', rig, onVerifiedResult),

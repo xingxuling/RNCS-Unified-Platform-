@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -25,6 +26,7 @@ import {
   lowerVsrParticleEmitterToSpatialScene,
   renderSpatialReference,
   resolveSpatialAssetStreaming,
+  verifyVsrCurveSpatialScene,
   verifySpatialAssetStreamingReceipt,
   verifySpatialSceneCompositionReceipt
 } from '@taowind/visual-state-runtime/spatial-reality-3d';
@@ -34,7 +36,7 @@ import {createUrrfVsrArtAssetImportBinding, createUrrfVsrArtAssetSpatialImportBi
 
 const root = letter => letter.repeat(64);
 
-function createFixture({validMesh = false, includeBlade = false, includeAnimation = false, includeMaterialComponent = false, pbrMesh = false} = {}) {
+function createFixture({validMesh = false, includeBlade = false, includeAnimation = false, includeMaterialComponent = false, includeRibbon = false, pbrMesh = false} = {}) {
   const rootGenome = createUniversalArtAssetGenome({
     asset_profile: 'character',
     asset_kind: 'character-3d',
@@ -87,6 +89,18 @@ function createFixture({validMesh = false, includeBlade = false, includeAnimatio
       seed: 'component-representation-directory-material',
       representation_kind: 'material',
       representation_profile: 'pbr-texture-pack'
+    }] : []),
+    ...(includeRibbon ? [{
+      component_id: 'ribbon',
+      role: 'impact-trail',
+      asset_profile: 'vfx',
+      asset_kind: 'vfx-3d',
+      description: '空间命中特效轨迹。',
+      seed: 'component-representation-directory-ribbon',
+      representation_kind: 'curve',
+      representation_profile: 'urrf.vfx.curve.ribbon.v0.1',
+      depends_on: ['body'],
+      transform_mm: [0, 1200, 0]
     }] : []),
     {
       component_id: 'sparks',
@@ -221,11 +235,12 @@ function createFixture({validMesh = false, includeBlade = false, includeAnimatio
     }
   });
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'urrf-component-representation-directory-'));
+  const vfxProvider = createVfxReferenceProvider();
   const run = executeUniversalArtAssetComponentGraph({
     graph,
     componentGenomes: genomes,
     providersByComponent: Object.fromEntries(graph.components.map(component => [
-      component.component_id, component.component_id === 'sparks' ? createVfxReferenceProvider() : provider
+      component.component_id, ['particle', 'curve'].includes(component.representation.kind) ? vfxProvider : provider
     ])),
     outDir
   });
@@ -567,6 +582,66 @@ test('component representation import executes a reference VFX particle with exp
   assert.ok(spatialParticles.renderableCount > 0);
   assert.ok(frame.framePlan.stats.transparentDraws > 0);
   assert.notEqual(frame.pixelRoot, '0'.repeat(64));
+});
+
+test('component representation directory binds and renders the RAGF VFX ribbon resource', async () => {
+  const {assembly} = createFixture({includeRibbon: true});
+  const directory = lowerUniversalArtAssetComponentAssemblyToRepresentationDirectory({assembly});
+  const loadAsset = asset => fs.readFileSync(path.resolve(asset.metadata.output_directory, asset.metadata.relative_path));
+  const assets = directory.vsr_catalog.assets.filter(asset => asset.metadata?.component_id === 'ribbon');
+  const asset = assets.find(asset => asset.metadata?.role === 'vfx-curve');
+  assert.ok(asset);
+  const entry = directory.representations.find(entry => entry.component_id === 'ribbon');
+  assert.ok(entry);
+  const payloads = new Map(assets.map(asset => [asset.id, loadAsset(asset)]));
+  const source = JSON.parse(payloads.get(asset.id));
+  const candidateHandler = createUrrfVsrArtAssetImportBinding().importers.curve;
+  const descriptor = await candidateHandler.compile({entry, assets, payloads});
+  assert.equal(descriptor.metrics.rendered, 0);
+  assert.equal(await candidateHandler.verify({entry, assets, payloads, result: descriptor}), true);
+
+  const verified = [];
+  const binding = createUrrfVsrArtAssetSpatialImportBinding({spatial: {curve: {maxPoints: 13}}, onVerifiedResult: event => verified.push(event)});
+  const imported = await executeUniversalArtAssetComponentRepresentationImport({directory, assembly, requestedComponentIds: ['ribbon'], loadAsset, importerRegistry: binding.registry});
+  assert.equal(imported.status, 'CANDIDATE_COMPONENT_REPRESENTATION_IMPORT_EXECUTED');
+  assert.equal(imported.entries[0].resource_coverage_status, 'PARTIAL');
+  assert.deepEqual(imported.entries[0].consumed_asset_ids, [asset.id]);
+  assert.equal(imported.entries[0].deferred_asset_ids.length, assets.length - 1);
+  assert.equal(verifyUniversalArtAssetComponentRepresentationImport(imported, {directory, importerRegistry: binding.registry}).valid, true);
+  assert.equal(verified.length, 1);
+  const {spatial, receipt} = verified[0].result;
+  assert.equal(receipt.contentRoot, asset.sha256);
+  assert.equal(receipt.candidateRoot, descriptor.output_root);
+  assert.equal(imported.entries[0].output_root, spatial.root);
+  assert.equal(verifyVsrCurveSpatialScene(spatial), true);
+  assert.equal(spatial.pointCount, 13);
+  assert.deepEqual(spatial.points[0].position, source.curve.points[0]);
+  assert.deepEqual(spatial.points.at(-1).position, source.curve.points.at(-1));
+  assert.equal(spatial.points.at(-1).radius, 0);
+  assert.notDeepEqual(spatial.points[2].position, source.curve.points[0].map((value, axis) => (value + source.curve.points[1][axis]) / 2));
+  assert.equal(spatial.scene.meshes[0].uvs.at(-2), 1);
+  assert.equal(spatial.scene.textures[0].width, source.curve.colors.length);
+  const renderOptions = {width: 128, height: 128, enableShadows: false};
+  const frame = renderSpatialReference(spatial.scene, renderOptions);
+  const hidden = {...spatial.scene, nodes: spatial.scene.nodes.map(node => ({...node, visible: false}))};
+  assert.equal(frame.framePlan.stats.visibleDraws, 1);
+  assert.notEqual(frame.pixelRoot, renderSpatialReference(hidden, renderOptions).pixelRoot);
+
+  const handler = binding.importers.curve;
+  const context = {entry, assets, payloads};
+  assert.equal(await handler.verify({...context, result: {...verified[0].result, output_root: '0'.repeat(64)}}), false);
+  await assert.rejects(handler.compile({...context, payloads: new Map(payloads).set(asset.id, Buffer.from('{}'))}), /content root/);
+  const closed = {...source, curve: {...source.curve, closed: true}};
+  const withSource = value => {
+    const bytes = Buffer.from(JSON.stringify(value));
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    return {...context, assets: assets.map(item => item.id === asset.id ? {...item, sha256} : item), payloads: new Map(payloads).set(asset.id, bytes)};
+  };
+  const closedResult = await handler.compile(withSource(closed));
+  assert.deepEqual(closedResult.spatial.points[0], closedResult.spatial.points.at(-1));
+  const {positions} = closedResult.spatial.scene.meshes[0];
+  assert.deepEqual(positions.slice(0, 6), positions.slice(-6));
+  await assert.rejects(handler.compile(withSource({...source, runtime: {...source.runtime, canonical_world_write: true}})), /resource contract/);
 });
 
 test('component representation directory imports a generated RAGF PBR material pack', async () => {
