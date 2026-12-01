@@ -2,7 +2,23 @@ import fs from 'node:fs';import path from 'node:path';import {fileURLToPath} fro
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..'),checks=[];const check=(name,ok,detail='')=>checks.push({name,ok:Boolean(ok),detail});
 const required=['README.md','LICENSE','CHANGELOG.md','STATUS.md','开发验收报告.md','RELEASE_NOTES_v0.2.0-alpha.1.md','docs/NAMING_BOUNDARY_INVERSION_BUILD_FABRIC_v0.1.md','docs/BUILD_FABRIC_CONTRACT_v0.2.md','docs/TARGET_MATRIX_v0.2.md','docs/NATIVE_PACKAGING_ARCHITECTURE_v0.2.md','docs/IAL_现实构建织构_自执行提示词.md','schemas/reality-build-request.v0.2.schema.json','examples/冰境试炼.unified-project.json','examples/资产对账记录.json'];for(const f of required)check(`required:${f}`,fs.existsSync(path.join(root,f)));
 const out=path.join(root,'output','冰境试炼-release'),verification=verifyBuild(out);check('sample-build-verifies',verification.valid,verification.errors);
-if(verification.valid){check('five-targets',verification.receipt.targets.length===5,verification.receipt.targets.map(x=>x.target));check('deterministic-outputs',verification.receipt.deterministic_outputs===true);check('core-files',verification.receipt.core_files.length===5);check('preflight-root',typeof verification.receipt.preflight_root==='string');}
+if (verification.valid) {
+  const expectedTargets = ['web-release', 'web-single', 'windows-portable', 'windows-native', 'android-project'];
+  const builtTargets = verification.receipt.targets.map(({target}) => target);
+  check('five-targets', builtTargets.length === expectedTargets.length && expectedTargets.every(target => builtTargets.includes(target)), builtTargets);
+  check('deterministic-outputs', verification.receipt.deterministic_outputs === true);
+  const requiredCoreFiles = [
+    'build-graph.json', 'validation.json', 'build-preflight.json', 'runtime-evidence.json',
+    'runtime-timeline.json', 'runtime-replay.json', 'runtime-checkpoint.json', 'spatial-initial-snapshot.json',
+    'spatial-world.json', 'spatial-scene.json', 'spatial-frame-plan.json', 'spatial-snapshot.json',
+    'spatial-causal-delta.json', 'spatial-runtime.manifest.json', 'gpu-frame-plan.json',
+    'gpu-frame-summary.json', 'gpu-viewport.manifest.json', 'asset-manifest.json', 'integrity-manifest.json',
+  ];
+  const recordedFiles = new Set(verification.receipt.core_files.map(({path}) => path));
+  const missing = requiredCoreFiles.filter(file => !recordedFiles.has(file));
+  check('core-files', missing.length === 0, {recorded: recordedFiles.size, required: requiredCoreFiles.length, missing});
+  check('preflight-root', typeof verification.receipt.preflight_root === 'string');
+}
 const preflightFile=path.join(out,'build-preflight.json');check('preflight-evidence',fs.existsSync(preflightFile));if(fs.existsSync(preflightFile)){const p=readJson(preflightFile);check('preflight-ready',p.status==='ready',p.blocked);check('preflight-seal',verifySeal(p,'preflight_root'));}
 const browserFile=path.join(root,'evidence','BROWSER_ACCEPTANCE_v0.2.json');check('browser-evidence',fs.existsSync(browserFile));if(fs.existsSync(browserFile)){const b=readJson(browserFile);check('browser-pass',b.pass===true);check('three-browser-hosts',b.results?.length===3);check('browser-roots-equal',new Set(b.results.map(x=>x.outcome.state_root)).size===1);}
 const android=path.join(out,'android-project','android-build-manifest.json');check('android-manifest',fs.existsSync(android));if(fs.existsSync(android)){const a=readJson(android);check('android-honest-boundary',a.apk_built===false&&a.artifact_status==='source-project');check('android-build-script',a.automatic_build_script===true&&fs.existsSync(path.join(out,'android-project','构建调试APK.bat')));}
