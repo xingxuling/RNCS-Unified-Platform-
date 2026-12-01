@@ -1,4 +1,5 @@
 import {rootHash,sha256} from './canonical.mjs';
+import {verifySequenceFrame} from '@taowind/reality-studio-native';
 
 export const REALITY_BUILD_SPATIAL_PRESENTATION_FORMAT = 'reality-build.spatial-presentation-candidate.v0.1';
 export const REALITY_BUILD_SPATIAL_PRESENTATION_VERSION = '0.1.0-alpha.1';
@@ -251,6 +252,7 @@ function normalizeSequenceFrameProjection(value, scene) {
   if (!String(base.sequence_root ?? '').trim() || !String(frame.frame_root ?? '').trim() || !String(frame.authority_root ?? '').trim() || !String(frame.presentation_root ?? '').trim()) fail('REALITY_BUILD_SEQUENCE_FRAME_ROOTS_REQUIRED', 'Sequence frame projection must retain sequence and frame roots');
   if (!Number.isFinite(Number(frame.time)) || Number(frame.time) < 0) fail('REALITY_BUILD_SEQUENCE_FRAME_TIME_INVALID', 'Sequence frame time must be finite and non-negative');
   if (!Array.isArray(frame.active) || !Array.isArray(frame.presentation_state) || !Array.isArray(frame.authority_events)) fail('REALITY_BUILD_SEQUENCE_FRAME_SHAPE_INVALID', 'Sequence frame active, presentation_state and authority_events must be arrays');
+  if (!verifySequenceFrame(frame, {sequenceRoot: base.sequence_root})) fail('REALITY_BUILD_SEQUENCE_FRAME_EVIDENCE_INVALID', 'Sequence frame roots must match the recorded Studio frame');
   const activeAnimation = frame.presentation_state.filter(entry => entry?.track_type === 'animation');
   const activeCamera = frame.presentation_state.filter(entry => entry?.track_type === 'camera');
   if (activeCamera.length > 1) fail('REALITY_BUILD_SEQUENCE_FRAME_CAMERA_AMBIGUOUS', 'Sequence frame projection supports at most one active camera presentation clip');
@@ -282,6 +284,7 @@ export function createSpatialSequenceFrameProjection({scene, sequence, frame, an
   if (!isRecord(sequence) || sequence.format !== 'reality-studio.sequence.v1.7' || sequence.version !== '1.7.0-alpha.1') fail('REALITY_BUILD_SEQUENCE_INVALID', 'Sequence frame projection requires a Reality Studio sequence v1.7');
   if (!String(sequence.sequence_id ?? '').trim() || !String(sequence.sequence_root ?? '').trim()) fail('REALITY_BUILD_SEQUENCE_ROOTS_REQUIRED', 'Sequence frame projection requires sequence_id and sequence_root');
   if (!isRecord(frame) || frame.format !== 'reality-studio.sequence-frame.v1.6' || frame.sequence_id !== sequence.sequence_id) fail('REALITY_BUILD_SEQUENCE_FRAME_INVALID', 'Sequence frame must come from the supplied Studio sequence');
+  if (!verifySequenceFrame(frame, {sequence})) fail('REALITY_BUILD_SEQUENCE_FRAME_SOURCE_MISMATCH', 'Sequence frame roots and clip selection must match the supplied Studio sequence');
   if (!Array.isArray(animationBindings)) fail('REALITY_BUILD_SEQUENCE_ANIMATION_BINDINGS_INVALID', 'Sequence animation bindings must be an array');
   if (!Array.isArray(cameraBindings)) fail('REALITY_BUILD_SEQUENCE_CAMERA_BINDINGS_INVALID', 'Sequence camera bindings must be an array');
   const bindings = animationBindings.map((binding, index) => {

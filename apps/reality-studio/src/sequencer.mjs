@@ -35,11 +35,44 @@ export function normalizeSequence(raw={}){
   seq.sequence_root=hash({fps:seq.fps,duration:seq.duration,tracks});return seq;
 }
 
-export function evaluateSequence(sequence,time,{previousTime=-Infinity}={}){
-  const seq=normalizeSequence(sequence);const active=[],fired=[];
+function sealSequenceFrame(sequenceId, sequenceRoot, time, active, fired) {
+  const authority = fired.filter(clip => authorityTracks.has(clip.track_type));
+  const presentation = active.filter(clip => presentationTracks.has(clip.track_type));
+  return {format:'reality-studio.sequence-frame.v1.6',sequence_id:sequenceId,time,active,fired,authority_events:authority,presentation_state:presentation,authority_root:hash(authority),presentation_root:hash(presentation),frame_root:hash({sequence_root:sequenceRoot,time,active,fired})};
+}
+
+function evaluateNormalizedSequence(seq,time,previousTime){
+  const active=[],fired=[];
   for(const track of seq.tracks){if(track.muted)continue;for(const clip of track.clips){if(!clip.enabled)continue;const end=clip.start+clip.duration;if(time>=clip.start&&time<=end)active.push({track_id:track.track_id,track_type:track.type,clip_id:clip.clip_id,local_time:Math.max(0,time-clip.start),progress:clip.duration?Math.min(1,Math.max(0,(time-clip.start)/clip.duration)):1,payload:clone(clip.payload)});if(previousTime<clip.start&&time>=clip.start)fired.push({track_id:track.track_id,track_type:track.type,clip_id:clip.clip_id,payload:clone(clip.payload)});}}
-  const authority=fired.filter(x=>authorityTracks.has(x.track_type));const presentation=active.filter(x=>presentationTracks.has(x.track_type));
-  return{format:'reality-studio.sequence-frame.v1.6',sequence_id:seq.sequence_id,time,active,fired,authority_events:authority,presentation_state:presentation,authority_root:hash(authority),presentation_root:hash(presentation),frame_root:hash({sequence_root:seq.sequence_root,time,active,fired})};
+  return sealSequenceFrame(seq.sequence_id, seq.sequence_root, time, active, fired);
+}
+
+export function evaluateSequence(sequence,time,{previousTime=-Infinity}={}){
+  return evaluateNormalizedSequence(normalizeSequence(sequence), time, previousTime);
+}
+
+export function verifySequenceFrame(frame, {sequence, sequenceRoot = sequence?.sequence_root} = {}) {
+  try {
+    if (frame?.format !== 'reality-studio.sequence-frame.v1.6' || typeof frame.sequence_id !== 'string' || !frame.sequence_id
+      || !Number.isFinite(frame.time) || typeof sequenceRoot !== 'string' || !/^[0-9a-f]{64}$/.test(sequenceRoot)) return false;
+    if (![frame.active, frame.fired, frame.presentation_state, frame.authority_events].every(Array.isArray)) return false;
+    const sealed = sealSequenceFrame(frame.sequence_id, sequenceRoot, frame.time, frame.active, frame.fired);
+    if (frame.frame_root !== sealed.frame_root || frame.authority_root !== sealed.authority_root || frame.presentation_root !== sealed.presentation_root
+      || hash(frame.authority_events) !== sealed.authority_root || hash(frame.presentation_state) !== sealed.presentation_root) return false;
+    if (!sequence) return true;
+    const authored = normalizeSequence(sequence);
+    if (authored.sequence_root !== sequenceRoot || authored.sequence_id !== frame.sequence_id) return false;
+
+    // A frame stores the fired clips but omits its previous time. Their count identifies the preceding start boundary.
+    const starts = authored.tracks.filter(track => !track.muted)
+      .flatMap(track => track.clips.filter(clip => clip.enabled && clip.start <= frame.time).map(clip => clip.start))
+      .sort((left, right) => left - right);
+    if (frame.fired.length > starts.length) return false;
+    const previousTime = starts[starts.length - frame.fired.length - 1] ?? -Infinity;
+    return evaluateNormalizedSequence(authored, frame.time, previousTime).frame_root === frame.frame_root;
+  } catch {
+    return false;
+  }
 }
 
 export class SequencerSession{

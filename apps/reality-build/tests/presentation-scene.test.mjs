@@ -4,6 +4,7 @@ import {createSpatialShowcaseScene,verifySpatialFrame} from '../../../packages/w
 import {createSpatialPresentationCandidate,createSpatialSequenceFrameProjection,verifySpatialPresentationCandidate,verifySpatialSequenceFrameProjection} from '../src/presentation-candidate.mjs';
 import {compileBoundPresentationScene} from '../src/runtime-evidence.mjs';
 import {normalizeSequence,evaluateSequence} from '@taowind/reality-studio-native';
+import {seal} from '../src/canonical.mjs';
 
 test('Reality Build binds external VSR presentation scene to authoritative RSR body',()=>{
   const scene=createSpatialShowcaseScene();
@@ -177,4 +178,24 @@ test('Reality Build lowers a Studio camera cut through an explicit VSR camera bi
   assert.equal(result.scene.activeCameraId,'camera:alternate');
   assert.equal(result.frame_plan.camera.id,'camera:alternate');
   assert.equal(result.sequence_frame_projection.camera_binding.track_id,'track:camera');
+});
+
+test('a packaged Sequence projection binds the authored timeline and the Studio frame receipts', () => {
+  const scene = createSpatialShowcaseScene();
+  const cameraId = scene.cameras[0].id;
+  const sequence = normalizeSequence({sequence_id: 'sequence:rooted-camera', fps: 60, duration: 2, tracks: [{
+    track_id: 'track:camera', type: 'camera', clips: [{clip_id: 'shot', start: 0, duration: 2, payload: {camera_id: cameraId}}],
+  }, {
+    track_id: 'track:behavior', type: 'behavior', clips: [{clip_id: 'event', start: .25, duration: 0, payload: {event_id: 'advance'}}],
+  }]});
+  const frame = evaluateSequence(sequence, .5, {previousTime: .1});
+  assert.deepEqual(frame.fired.map(clip => clip.clip_id), ['event']);
+  const options = {scene, sequence, frame, cameraBindings: [{track_id: 'track:camera', clip_id: 'shot', camera_id: cameraId}]};
+  const changedSequence = normalizeSequence({...sequence, duration: 3});
+  assert.throws(() => createSpatialSequenceFrameProjection({...options, sequence: changedSequence}), {code: 'REALITY_BUILD_SEQUENCE_FRAME_SOURCE_MISMATCH'});
+
+  const projection = createSpatialSequenceFrameProjection(options);
+  assert.equal(verifySpatialSequenceFrameProjection(projection, scene), true);
+  const inconsistent = seal({...projection, frame: {...frame, presentation_root: '0'.repeat(64)}}, 'projection_root');
+  assert.equal(verifySpatialSequenceFrameProjection(inconsistent, scene), false);
 });
