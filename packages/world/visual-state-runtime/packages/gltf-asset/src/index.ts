@@ -544,6 +544,7 @@ export interface VSRSpatialAssetComposeOptions {
   sourceMeshId?:string;
   targetNodeIds?:string[];
   placement?:VSRSpatialTransform;
+  parentNodeId?:string;
   cellIds?:string[];
   payloadRoot?:string;
   assetFormat?:string;
@@ -558,6 +559,7 @@ export interface VSRSpatialAssetBinding {
   assetFormat?:string;
   payloadRoot?:string;
   sourceMeshId?:string;
+  attachment?:{parentNodeId:string;nodeId:string;transformRoot:string};
   resourceAssetIds:string[];
   importReceiptRoot:string;
   meshIds:string[];
@@ -601,6 +603,12 @@ export function composeImportedSpatialScene(baseScene:VSRSpatialScene3D,imported
   if(!imported?.scene||!verifyGltfImportReceipt(imported.receipt))throw new TypeError('VSR_SPATIAL_ASSET_IMPORT_RECEIPT_INVALID');
   const assetId=String(options?.assetId??'').trim();if(!assetId)throw new TypeError('VSR_SPATIAL_ASSET_ID_REQUIRED');
   const mode=options.mode??'append',instanceId=String(options.instanceId??assetId),prefix=String(options.idPrefix??`asset:${instanceId}:`);
+  const parentNodeId=options.parentNodeId;
+  const attachmentNodeId=parentNodeId===undefined?undefined:`${prefix}placement`;
+  if (parentNodeId!==undefined) {
+    if (mode!=='append'||!baseScene.nodes.some(node=>node.id===parentNodeId)) throw new TypeError('VSR_SPATIAL_ASSET_ATTACHMENT_PARENT_INVALID');
+    if (baseScene.nodes.some(node=>node.id===attachmentNodeId)) throw new TypeError('VSR_SPATIAL_ASSET_ATTACHMENT_NODE_DUPLICATE');
+  }
   const meshIds=new Map(imported.scene.meshes.map(mesh=>[mesh.id,`${prefix}mesh:${mesh.id}`]));
   const textureIds=new Map((imported.scene.textures??[]).map(texture=>[texture.id,`${prefix}texture:${texture.id}`]));
   const nodeIds=new Map(imported.scene.nodes.map(node=>[node.id,`${prefix}node:${node.id}`]));
@@ -608,7 +616,16 @@ export function composeImportedSpatialScene(baseScene:VSRSpatialScene3D,imported
   const materialIds=new Map(imported.scene.materials.map(material=>[material.id,`${prefix}material:${material.id}`]));
   const animationIds=new Map((imported.scene.animations??[]).map(animation=>[animation.id,`${prefix}animation:${animation.id}`]));
   const importedRootNodeIds=new Set(imported.scene.nodes.filter(node=>!node.parentId||!nodeIds.has(node.parentId)).map(node=>node.id));
-  const importedNodes=imported.scene.nodes.map(node=>({...node,id:nodeIds.get(node.id)!,...(node.parentId?{parentId:nodeIds.get(node.parentId)}:{}),...(node.meshId?{meshId:meshIds.get(node.meshId)}:{}),...(node.materialId?{materialId:materialIds.get(node.materialId)}:{}),...(node.skinId?{skinId:skinIds.get(node.skinId)}:{}),tags:[...(node.tags??[]),`asset:${assetId}`,...(importedRootNodeIds.has(node.id)?['asset-root']:[])],...(importedRootNodeIds.has(node.id)&&options.placement?{transform:{...(node.transform??{}),...options.placement}}:{})}));
+  const importedNodes=imported.scene.nodes.map(node=>{
+    const isRoot=importedRootNodeIds.has(node.id);
+    const parentId=isRoot?attachmentNodeId:nodeIds.get(node.parentId!);
+    return {...node,id:nodeIds.get(node.id)!,...(parentId!==undefined||node.parentId?{parentId}:{}),
+      ...(node.meshId?{meshId:meshIds.get(node.meshId)}:{}),...(node.materialId?{materialId:materialIds.get(node.materialId)}:{}),...(node.skinId?{skinId:skinIds.get(node.skinId)}:{}),
+      tags:[...(node.tags??[]),`asset:${assetId}`,...(isRoot?['asset-root']:[])],
+      ...(isRoot&&!attachmentNodeId&&options.placement?{transform:{...(node.transform??{}),...options.placement}}:{})};
+  });
+  const attachmentTransform=attachmentNodeId?structuredClone(options.placement??{}):{};
+  if (attachmentNodeId) importedNodes.push({id:attachmentNodeId,parentId:parentNodeId,transform:attachmentTransform,tags:['asset-placement']});
   const materials=imported.scene.materials.map(material=>remapImportedMaterial(material,prefix,textureIds));
   const skins=(imported.scene.skins??[]).map(skin=>({...skin,id:skinIds.get(skin.id)!,joints:skin.joints.map(nodeId=>nodeIds.get(nodeId)??nodeId)}));
   const animations=(imported.scene.animations??[]).map(animation=>({...animation,id:animationIds.get(animation.id)!,channels:animation.channels.map(channel=>({...channel,nodeId:nodeIds.get(channel.nodeId)??channel.nodeId}))}));
@@ -645,10 +662,15 @@ export function composeImportedSpatialScene(baseScene:VSRSpatialScene3D,imported
     const replacedAnimations=(imported.scene.animations??[]).map(animation=>({...animation,id:animationIds.get(animation.id)!,channels:animation.channels.map(channel=>({...channel,nodeId:importedNodeId(channel.nodeId)}))}));
     scene={...baseScene,meshes:[...baseScene.meshes,...imported.scene.meshes.map(mesh=>({...mesh,id:meshIds.get(mesh.id)!}))],materials:[...baseScene.materials,...materials],textures:[...(baseScene.textures??[]),...(imported.scene.textures??[]).map(texture=>({...texture,id:textureIds.get(texture.id)!}))],nodes:[...replacedNodes,...supportNodes],skins:[...(baseScene.skins??[]),...skins],animations:[...(baseScene.animations??[]),...replacedAnimations],lights:[...(baseScene.lights??[]),...lights]};
   }else if(mode==='append'){
-    const streamCells=(baseScene.streaming?.cells??[]).map(cell=>options.cellIds?.includes(cell.id)?{...cell,nodeIds:uniqueSortedStrings([...(cell.nodeIds??[]),...importedNodeIds])}:cell);
-    scene={...baseScene,meshes:[...baseScene.meshes,...imported.scene.meshes.map(mesh=>({...mesh,id:meshIds.get(mesh.id)!}))],materials:[...baseScene.materials,...materials],textures:[...(baseScene.textures??[]),...(imported.scene.textures??[]).map(texture=>({...texture,id:textureIds.get(texture.id)!}))],nodes:[...baseScene.nodes,...importedNodes],skins:[...(baseScene.skins??[]),...skins],animations:[...(baseScene.animations??[]),...animations],lights:[...(baseScene.lights??[]),...lights],...(baseScene.streaming?{streaming:{...baseScene.streaming,cells:streamCells}}:{})};
+    const streamCells=(baseScene.streaming?.cells??[]).map(cell=>{
+      const containsAsset=parentNodeId?cell.nodeIds?.includes(parentNodeId):options.cellIds?.includes(cell.id);
+      return containsAsset?{...cell,nodeIds:uniqueSortedStrings([...(cell.nodeIds??[]),...importedNodeIds])}:cell;
+    });
+    const persistentNodes=parentNodeId&&baseScene.streaming?.persistentNodeIds?.includes(parentNodeId)
+      ? {persistentNodeIds:uniqueSortedStrings([...baseScene.streaming.persistentNodeIds,...importedNodeIds])}:{};
+    scene={...baseScene,meshes:[...baseScene.meshes,...imported.scene.meshes.map(mesh=>({...mesh,id:meshIds.get(mesh.id)!}))],materials:[...baseScene.materials,...materials],textures:[...(baseScene.textures??[]),...(imported.scene.textures??[]).map(texture=>({...texture,id:textureIds.get(texture.id)!}))],nodes:[...baseScene.nodes,...importedNodes],skins:[...(baseScene.skins??[]),...skins],animations:[...(baseScene.animations??[]),...animations],lights:[...(baseScene.lights??[]),...lights],...(baseScene.streaming?{streaming:{...baseScene.streaming,cells:streamCells,...persistentNodes}}:{})};
   }else throw new TypeError(`VSR_SPATIAL_ASSET_COMPOSE_MODE_UNSUPPORTED:${String(mode)}`);
-  const bindingBase={format:'vsr.spatial-asset-binding.v0.1' as const,version:'0.1.0' as const,mode,assetId,...(instanceId===assetId?{}:{instanceId}),...(options.assetFormat?{assetFormat:String(options.assetFormat)}:{}),...(options.payloadRoot?{payloadRoot:String(options.payloadRoot)}:{}),...(sourceMeshId?{sourceMeshId}:{}),resourceAssetIds:uniqueSortedStrings(options.resourceAssetIds??[]),importReceiptRoot:imported.receipt.receiptRoot,meshIds:[...meshIds.values()].sort((a,b)=>a.localeCompare(b)),materialIds:[...materialIds.values()].sort((a,b)=>a.localeCompare(b)),textureIds:[...textureIds.values()].sort((a,b)=>a.localeCompare(b)),nodeIds:mode==='append'?importedNodeIds:[],...(supportNodeIds.length?{supportNodeIds}:{}),boundNodeIds};
+  const bindingBase={format:'vsr.spatial-asset-binding.v0.1' as const,version:'0.1.0' as const,mode,assetId,...(instanceId===assetId?{}:{instanceId}),...(options.assetFormat?{assetFormat:String(options.assetFormat)}:{}),...(options.payloadRoot?{payloadRoot:String(options.payloadRoot)}:{}),...(sourceMeshId?{sourceMeshId}:{}),...(attachmentNodeId&&parentNodeId?{attachment:{parentNodeId,nodeId:attachmentNodeId,transformRoot:cryptographicHash(attachmentTransform)}}:{}),resourceAssetIds:uniqueSortedStrings(options.resourceAssetIds??[]),importReceiptRoot:imported.receipt.receiptRoot,meshIds:[...meshIds.values()].sort((a,b)=>a.localeCompare(b)),materialIds:[...materialIds.values()].sort((a,b)=>a.localeCompare(b)),textureIds:[...textureIds.values()].sort((a,b)=>a.localeCompare(b)),nodeIds:mode==='append'?importedNodeIds:[],...(supportNodeIds.length?{supportNodeIds}:{}),boundNodeIds};
   return {scene,binding:{...bindingBase,bindingRoot:cryptographicHash(bindingBase)}};
 }
 

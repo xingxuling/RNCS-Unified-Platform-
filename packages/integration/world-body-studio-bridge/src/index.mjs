@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import {
   canonicalClone,
   composeBodyMapTransform,
@@ -575,16 +576,26 @@ function aetherCharacterBindings(bundle) {
   }));
 }
 
+function aetherPlacement({positionMm, rotationMilliDegrees, scaleQ}) {
+  return {
+    translation: [positionMm.x / 1000, positionMm.y / 1000, positionMm.z / 1000],
+    rotationEulerDeg: [rotationMilliDegrees.x / 1000, rotationMilliDegrees.y / 1000, rotationMilliDegrees.z / 1000],
+    scale: [scaleQ.x / scaleQ.scale, scaleQ.y / scaleQ.scale, scaleQ.z / scaleQ.scale],
+  };
+}
+
 function aetherAssetInstancePlan(bundle) {
   const ir = bundle.worldBody.ir;
   const physicalByEntityId = new Map(ir.physicalBodyState.bodies.map(body => [body.entityId, body]));
   const bodyMapByEntityId = new Map(ir.bodyMaps.map(bodyMap => [bodyMap.entityId, bodyMap]));
+  const sourceAssets = new Map(ir.assetState.assets.map(asset => [asset.id, asset]));
   return ir.visualBodyState.bodies.flatMap(visualBody => visualBody.nodes
     .filter(node => node.assetRef !== undefined)
     .map(node => {
       const physical = physicalByEntityId.get(visualBody.entityId);
       const bodyMap = bodyMapByEntityId.get(visualBody.entityId);
       const composed = physical && bodyMap ? composeBodyMapTransform(physical.transform, bodyMap.visualOnlyOffset) : null;
+      const payloadRoot = sourceAssets.get(node.assetRef)?.importReceiptRoot;
       const instanceId = `world-body:${visualBody.entityId}:${node.id}`;
       return {
         assetId: node.assetRef,
@@ -592,21 +603,54 @@ function aetherAssetInstancePlan(bundle) {
         bodyId: visualBody.entityId,
         nodeId: node.id,
         parentId: node.parentId ?? null,
+        ...(payloadRoot ? {payloadRoot} : {}),
         ...(composed ? {
           placementQ: {
             positionMm: composed.positionMm,
             rotationMilliDegrees: quaternionToEulerMilliDegrees(composed.rotation),
             scaleQ: composed.scale,
           },
-          placement: {
-            translation: [composed.positionMm.x / 1000, composed.positionMm.y / 1000, composed.positionMm.z / 1000],
-            rotationEulerDeg: Object.values(quaternionToEulerMilliDegrees(composed.rotation)).map(value => value / 1000),
-            scale: [composed.scale.x / composed.scale.scale, composed.scale.y / composed.scale.scale, composed.scale.z / composed.scale.scale],
+          localPlacementQ: {
+            positionMm: bodyMap.visualOnlyOffset.positionMm,
+            rotationMilliDegrees: quaternionToEulerMilliDegrees(bodyMap.visualOnlyOffset.rotation),
+            scaleQ: bodyMap.visualOnlyOffset.scale,
           },
         } : {}),
         executable: Boolean(composed && node.parentId === null),
       };
     }));
+}
+
+function verifyRuntimeAssetInstances(instances, runtime) {
+  const assetBinding = runtime?.assetBinding;
+  const bindings = assetBinding?.assetBindings;
+  if (!Array.isArray(bindings) || bindings.length !== instances.length || runtime.roots?.asset_binding_root !== assetBinding.bindingRoot) return false;
+  const bindingBase = {
+    format: assetBinding.format, cellStateRoot: runtime.cellState?.root, assetStreamingRoot: runtime.cellState?.assetStreaming?.root,
+    assetIds: bindings.map(binding => binding.assetId).sort(),
+    instanceIds: bindings.map(binding => binding.instanceId ?? binding.assetId).sort(), bindings,
+  };
+  if (rootHash(bindingBase) !== assetBinding.bindingRoot) return false;
+  const byInstance = new Map(bindings.map(binding => [binding.instanceId ?? binding.assetId, binding]));
+  const sceneNodes = new Map((runtime.projection?.scene?.nodes ?? []).map(node => [node.id, node]));
+  const bodyById = new Map((runtime.snapshot?.bodies ?? []).map(body => [body.id, body]));
+  return instances.every(instance => {
+    const binding = byInstance.get(instance.instanceId);
+    if (!binding || binding.assetId !== instance.assetId || (instance.payloadRoot && binding.payloadRoot !== instance.payloadRoot)) return false;
+    if (!instance.localPlacementQ) return true;
+    const { bindingRoot, ...payload } = binding;
+    if (!isSha256(binding.vsrBindingRoot) || rootHash(payload) !== bindingRoot) return false;
+    const parentNodeId = `body:${instance.bodyId}`;
+    const body = bodyById.get(instance.bodyId);
+    const parent = sceneNodes.get(parentNodeId);
+    const attachment = sceneNodes.get(binding.attachment?.nodeId);
+    return body && parent && binding.attachment?.parentNodeId === parentNodeId
+      && isDeepStrictEqual(parent.transform?.translation, [body.position.x / 1000, body.position.y / 1000, body.position.z / 1000])
+      && isDeepStrictEqual(parent.transform?.rotationEulerDeg, [body.rotationDeg.x / 1000, body.rotationDeg.y / 1000, body.rotationDeg.z / 1000])
+      && attachment?.parentId === parentNodeId && isDeepStrictEqual(attachment.transform, aetherPlacement(instance.localPlacementQ))
+      && binding.nodeIds.includes(attachment.id)
+      && binding.nodeIds.some(nodeId => sceneNodes.get(nodeId)?.parentId === attachment.id);
+  });
 }
 
 function aetherNetworkBindingPlan(bundle) {
@@ -961,6 +1005,8 @@ function createAetherEntityStateProjection(bundle, options = {}) {
           bodyId: instance.bodyId,
           nodeId: instance.nodeId,
           placementQ: instance.placementQ,
+          localPlacementQ: instance.localPlacementQ,
+          ...(instance.payloadRoot ? {payloadRoot: instance.payloadRoot} : {}),
         })),
       },
     } : {}),
@@ -987,7 +1033,10 @@ export async function projectStudioWorldBodyCandidateToRealityCell(bundle, optio
     ...worldSettings,
     ...(assetBindingReady && assetInstances.length > 0 ? {
       assetCatalog: runtimeOptions.assetCatalog ?? aetherAssetRuntimeCatalog(runtimeOptions),
-      assetSceneInstances: assetInstances.map(instance => ({ assetId: instance.assetId, instanceId: instance.instanceId, placement: instance.placement })),
+      assetSceneInstances: assetInstances.map(instance => ({
+        assetId: instance.assetId, instanceId: instance.instanceId,
+        parentNodeId: `body:${instance.bodyId}`, placement: aetherPlacement(instance.localPlacementQ)
+      })),
     } : {}),
     ...(networkBindingReady ? {
       sessionId: runtimeOptions.sessionId ?? networkBinding.sessionId,
@@ -1002,12 +1051,8 @@ export async function projectStudioWorldBodyCandidateToRealityCell(bundle, optio
   if (!verifyRuntimeWorldCollections(projection.batch, runtime)) fail('STUDIO_WB_AETHER_WORLD_COLLECTION_INCOMPLETE', 'Aether Reality Cell materials or listeners differ from the projected batch');
   const cellVerification = verifyRealityCellState(runtime.cellState);
   if (!cellVerification.ok) fail('STUDIO_WB_AETHER_CELL_VERIFICATION_FAILED', 'Aether Reality Cell did not verify after projection', { diagnostics: cellVerification.diagnostics });
-  if (assetBindingReady) {
-    const expectedInstances = new Set(assetInstances.map(instance => instance.instanceId));
-    const actualInstances = new Set((runtime.assetBinding?.assetBindings ?? []).map(binding => binding.instanceId ?? binding.assetId));
-    if (!runtime.assetBinding || expectedInstances.size !== actualInstances.size || [...expectedInstances].some(instanceId => !actualInstances.has(instanceId))) {
-      fail('STUDIO_WB_AETHER_ASSET_BINDING_INCOMPLETE', 'Aether Reality Cell did not bind every World Body asset instance', { expectedInstances: [...expectedInstances], actualInstances: [...actualInstances] });
-    }
+  if (assetBindingReady && assetInstances.length && !verifyRuntimeAssetInstances(assetInstances, runtime)) {
+    fail('STUDIO_WB_AETHER_ASSET_BINDING_INCOMPLETE', 'Aether Reality Cell did not bind every World Body asset instance to its RSR body pose');
   }
   if (networkBindingReady) {
     const relevance = runtime.cellState.relevanceView;
@@ -1042,11 +1087,7 @@ export function verifyStudioWorldBodyAetherProjection(result) {
     if (!verifyRuntimeWorldSettings(result.worldSettings, runtime)) return false;
     if (!verifyRuntimeJointBindings(result.batch, runtime)) return false;
     if (!verifyRuntimeWorldCollections(result.batch, runtime)) return false;
-    if (result.assetBindingPlan) {
-      const expected = new Set(result.assetBindingPlan.instances.map(instance => instance.instanceId));
-      const actual = new Set((runtime?.assetBinding?.assetBindings ?? []).map(binding => binding.instanceId ?? binding.assetId));
-      if (expected.size !== actual.size || [...expected].some(instanceId => !actual.has(instanceId))) return false;
-    }
+    if (result.assetBindingPlan && !verifyRuntimeAssetInstances(result.assetBindingPlan.instances, runtime)) return false;
     if (result.networkBinding) {
       const relevance = runtime?.cellState?.relevanceView;
       const selected = new Set((relevance?.selectedObjects ?? []).map(object => object.objectId));

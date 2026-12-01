@@ -207,6 +207,18 @@ test('Aether projection lowers verified Studio assets, joint constraints and net
   assert.ok(result.batch.fragment_ids.includes('spatial.materials'));
   assert.ok(result.batch.fragment_ids.includes('spatial.listeners'));
   const body = result.runtime.snapshot.bodies.find(item => item.id === 'entity:studio:studio-player-blue');
+  const blueInstance = result.assetBindingPlan.instances.find(item => item.bodyId === body.id);
+  const blueAsset = result.runtime.assetBinding.assetBindings.find(item => item.instanceId === blueInstance.instanceId);
+  const sceneNodes = result.runtime.projection.scene.nodes;
+  const attachment = sceneNodes.find(node => node.id === blueAsset.attachment.nodeId);
+  const rsrNode = sceneNodes.find(node => node.id === attachment.parentId);
+  assert.equal(attachment.parentId, `body:${body.id}`);
+  assert.equal(blueAsset.payloadRoot, blueInstance.payloadRoot);
+  const movedPosition = [body.position.x / 1000, body.position.y / 1000, body.position.z / 1000];
+  assert.deepEqual(rsrNode.transform.translation, movedPosition);
+  const initialPosition = blueInstance.placementQ.positionMm;
+  assert.notDeepEqual(movedPosition, [initialPosition.x / 1000, initialPosition.y / 1000, initialPosition.z / 1000]);
+  assert.ok(sceneNodes.some(node => node.parentId === attachment.id && blueAsset.nodeIds.includes(node.id)));
   assert.equal(body.massQ, 1234567);
   assert.equal(body.frictionQ, 410000);
   assert.equal(body.gravityScaleQ, 800000);
@@ -222,6 +234,9 @@ test('Aether projection lowers verified Studio assets, joint constraints and net
   assert.equal(verifyStudioWorldBodyAetherProjection({...result, runtime: {...result.runtime, snapshot: {...result.runtime.snapshot, joints: editedJoints}}}), false);
   const editedMaterials = result.runtime.snapshot.materials.map(item => item.id === material.id ? {...item, frictionQ: item.frictionQ + 1} : item);
   assert.equal(verifyStudioWorldBodyAetherProjection({...result, runtime: {...result.runtime, snapshot: {...result.runtime.snapshot, materials: editedMaterials}}}), false);
+  const misplacedNodes = sceneNodes.map(node => node.id === attachment.id ? {...node, parentId: 'ground'} : node);
+  const alteredRuntime = {...result.runtime, projection: {...result.runtime.projection, scene: {...result.runtime.projection.scene, nodes: misplacedNodes}}};
+  assert.equal(verifyStudioWorldBodyAetherProjection({...result, runtime: alteredRuntime}), false);
   asset.runtime.release(result.runtime.assetBinding.receipt.leasedAssetIds);
   asset.runtime.evict(result.runtime.assetBinding.receipt.leasedAssetIds);
 });

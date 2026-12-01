@@ -88,9 +88,11 @@ function resolveGltfExternalResources(rootAsset,document,catalog,receipt,runtime
   return {buffers,imageBytes,resources:uniqueResources,resourceAssetIds:uniqueResources.map(resource=>resource.id)};
 }
 
-function mergeImportedAssetScene(baseScene,imported,asset,placement,resourceAssetIds=[],instanceId=asset.id){
-  const composed=composeImportedSpatialScene(baseScene,imported,{assetId:asset.id,instanceId,idPrefix:`cell-asset:${instanceId}:`,mode:'append',placement,cellIds:asset.cellIds,payloadRoot:asset.sha256,assetFormat:assetFormat(asset),resourceAssetIds});
-  const bindingBase={...composed.binding,format:'rncs.reality-cell-asset-binding.v0.1'};
+function mergeImportedAssetScene(baseScene,imported,asset,target,resourceAssetIds=[]){
+  const {instanceId,placement,parentNodeId}=target;
+  const composed=composeImportedSpatialScene(baseScene,imported,{assetId:asset.id,instanceId,idPrefix:`cell-asset:${instanceId}:`,mode:'append',placement,parentNodeId,cellIds:asset.cellIds,payloadRoot:asset.sha256,assetFormat:assetFormat(asset),resourceAssetIds});
+  const {bindingRoot: vsrBindingRoot, ...binding}=composed.binding;
+  const bindingBase={...binding,format:'rncs.reality-cell-asset-binding.v0.1',...(binding.attachment?{vsrBindingRoot}:{bindingRoot:vsrBindingRoot})};
   return {scene:composed.scene,binding:{...bindingBase,bindingRoot:rootHash(bindingBase)}};
 }
 
@@ -122,7 +124,7 @@ export async function bindRealityCellAssetScene(runtime,state,scene,{assetIds,pl
   fail(scene?.format,'REALITY_CELL_SCENE_INVALID');
   let receipt;
   try{
-    const requestedInstances=Array.isArray(instances)&&instances.length>0?instances.map((item,index)=>({assetId:String(item?.assetId??''),instanceId:String(item?.instanceId??`${item?.assetId??'asset'}:instance:${index}`),placement:item?.placement??placements?.[item?.assetId]})):undefined;
+    const requestedInstances=Array.isArray(instances)&&instances.length>0?instances.map((item,index)=>({assetId:String(item?.assetId??''),instanceId:String(item?.instanceId??`${item?.assetId??'asset'}:instance:${index}`),placement:item?.placement??placements?.[item?.assetId],parentNodeId:item?.parentNodeId})):undefined;
     if(requestedInstances?.some(item=>!item.assetId||!item.instanceId))throw new TypeError('REALITY_CELL_ASSET_INSTANCE_INVALID');
     if(requestedInstances&&new Set(requestedInstances.map(item=>item.instanceId)).size!==requestedInstances.length)throw new TypeError('REALITY_CELL_ASSET_INSTANCE_DUPLICATE');
     receipt=await acquireRealityCellAssets(runtime,state,{requestedAssetIds:requestedInstances?.map(item=>item.assetId)});
@@ -142,7 +144,7 @@ export async function bindRealityCellAssetScene(runtime,state,scene,{assetIds,pl
         imported=await gltf.importGltfToSpatialSceneAsync(document,{sceneId:`cell-asset:${target.instanceId}`,title:`Cell Asset ${id}`,defaultCamera:true,buffers:external.buffers,imageBytes:external.imageBytes,imageDecoder:decodeGltfExternalImage,sourceRoot:rootHash({assetRoot:asset.sha256,resources:external.resources})});
       }
       fail(gltf.verifyGltfImportReceipt(imported.receipt),'REALITY_CELL_GLTF_RECEIPT_INVALID');
-      const merged=mergeImportedAssetScene(boundScene,imported,asset,target.placement,resourceAssetIds,target.instanceId);
+      const merged=mergeImportedAssetScene(boundScene,imported,asset,target,resourceAssetIds);
       boundScene=merged.scene;bindings.push(merged.binding);
     }
     const base={format:'rncs.reality-cell-asset-scene-binding.v0.1',cellStateRoot:state.root,assetStreamingRoot:state.assetStreaming.root,assetIds:bindings.map(binding=>binding.assetId).sort(),instanceIds:bindings.map(binding=>binding.instanceId??binding.assetId).sort(),bindings};
