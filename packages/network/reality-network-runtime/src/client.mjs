@@ -3,6 +3,7 @@ import {clone, FORMATS, frameObjectProjection, hash, makeCorrectionReceipt, NETW
 import {applyAuthoritativeStateDelta, projectAuthoritativeBodies} from '@taowind/reality-simulation-runtime/network-reconciliation';
 import {verifySpatialEmbodimentSnapshot} from '@taowind/reality-simulation-runtime/spatial-embodiment';
 import {SnapshotInterpolator} from './interpolation.mjs';
+import {lowerPlayerCommand} from './player-command.mjs';
 
 const invalidRsrDeltas = new Set(['RSR_BASE_SNAPSHOT_INTEGRITY_MISMATCH', 'RSR_DELTA_INTEGRITY_MISMATCH', 'RSR_DELTA_TARGET_ROOT_MISMATCH']);
 
@@ -60,15 +61,13 @@ export class ClientPredictionRuntime {
     return clone(packet.rsrSnapshot);
   }
   commandToRsr(command,tick,sequence){
-    if(command.type==='move')return {id:`client:${this.player.playerId}:${sequence}`,tick,type:'move-character',characterId:this.player.characterId,direction:{x:Math.round(command.x??0),y:0,z:Math.round(command.z??0)},speedQ:Math.round(command.speedQ??1000000)};
-    if(command.type==='jump')return {id:`client:${this.player.playerId}:${sequence}`,tick,type:'jump-character',characterId:this.player.characterId};
-    if(command.type==='impulse')return {id:`client:${this.player.playerId}:${sequence}`,tick,type:'apply-impulse',bodyId:this.player.bodyId,impulse:{x:Math.round(command.x??0),y:Math.round(command.y??0),z:Math.round(command.z??0)}};
-    throw new Error('ACTION_NOT_ALLOWED');
+    return lowerPlayerCommand(command,this.player,{id:`client:${this.player.playerId}:${sequence}`,tick});
   }
   createInput(command,{targetServerTick=this.currentSnapshot().tick+1}={}){
-    const world=this.world,sequence=this.nextSequence++,clientTick=world.tick,clientPredictionRoot=world.snapshot().stateRoot;
+    const world=this.world,sequence=this.nextSequence,clientTick=world.tick,clientPredictionRoot=world.snapshot().stateRoot;
     const input={format:FORMATS.input,protocol:NETWORK_PROTOCOL,subjectId:this.player.subjectId,playerId:this.player.playerId,sessionId:this.player.sessionId,inputSequence:sequence,clientTick,targetServerTick,command:clone(command),authorizationRoot:this.delegation.delegation_root,clientPredictionRoot};
     const result=world.step([this.commandToRsr(command,world.tick+1,sequence)]).snapshot;
+    this.nextSequence++;
     this.cachedSnapshot=null;this.unacknowledged.push({input:clone(input),lastSentTransportTick:-1});
     this.predictionSnapshots.push(clone(result));this.predictionRootHistory.push({tick:result.tick,root:result.stateRoot});return input;
   }

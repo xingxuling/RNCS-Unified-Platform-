@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {
-  RealityNetworkRuntime, issuePlayerDelegation, FORMATS, SnapshotInterpolator,
+  RealityNetworkRuntime, ServerAuthoritativeWorld, issuePlayerDelegation, FORMATS, SnapshotInterpolator,
   createTwoPlayerWorldConfig, hash, NETWORK_PROTOCOL, OBSERVER_RELEVANCE_FORMAT, verifyNetworkWorldCompilationEnvelope, verifyNetworkSessionCheckpoint
 } from '../src/index.mjs';
 import {NetworkSessionCheckpointStore, verifyNetworkCheckpointStoreReceipt} from '../src/node.mjs';
@@ -23,6 +23,40 @@ async function setup({id='session:test',network={seed:1},joinB=true}={}){
   return {runtime,ctx:runtime.require(id),id};
 }
 function drain(runtime,id,ticks=12){for(let i=0;i<ticks;i++)runtime.advanceServerTick({sessionId:id});}
+
+test('invalid command numbers leave prediction and the authoritative input queue retryable', async () => {
+  const {ctx} = await setup({id:'session:finite-input',joinB:false});
+  const client = ctx.clients.get('a'), server = ctx.server;
+  const before = client.currentSnapshot();
+  assert.throws(() => client.createInput({type:'move', x:'unavailable'}), {code:'INPUT_COMMAND_COMPONENT_INVALID',field:'x'});
+  assert.deepEqual(client.currentSnapshot(), before);
+  assert.equal(client.nextSequence, 1);
+  assert.equal(client.unacknowledged.length, 0);
+
+  // Retain the previous rounding of numeric strings and fractional inputs.
+  const valid = client.createInput({type:'move', x:'999999.6', z:-.6});
+  const invalid = {...valid, command:{...valid.command, speedQ:'unavailable'}};
+  const rejected = server.submitInput(invalid);
+  assert.equal(rejected.rejection.code,'INPUT_COMMAND_COMPONENT_INVALID');
+  assert.deepEqual(rejected.rejection.details,{field:'speedQ'});
+  assert.equal(server.pendingByTick.size,0);
+  assert.equal(server.accepted.length,0);
+  assert.equal(server.rateByTick.size,0);
+  assert.equal(server.submitInput(valid).accepted,true);
+  const pending = server.createCheckpoint();
+  const invalidCheckpoint = structuredClone(pending);
+  invalidCheckpoint.pendingInputs[0].inputs[0].command = invalid.command;
+  delete invalidCheckpoint.checkpointRoot;
+  invalidCheckpoint.checkpointRoot = hash(invalidCheckpoint);
+  await assert.rejects(ServerAuthoritativeWorld.fromCheckpoint({checkpoint:invalidCheckpoint}),
+    /NETWORK_CHECKPOINT_PENDING_INPUT_INVALID:INPUT_COMMAND_COMPONENT_INVALID:speedQ/);
+  const restored = await ServerAuthoritativeWorld.fromCheckpoint({checkpoint:pending});
+  const authority = server.advanceTick();
+  const recovered = restored.advanceTick();
+  assert.equal(authority.acks[0].inputSequence, 1);
+  assert.deepEqual(authority.receipt, recovered.receipt);
+  assert.equal(authority.snapshot.stateRoot, client.currentSnapshot().stateRoot);
+});
 
 // 1
 test('two players keep one authoritative State Root after 60 ticks',async()=>{

@@ -5,6 +5,7 @@ import {verifyPlayerInputAuthority} from './authority.mjs';
 import {clone, hash, FORMATS, makeInputAcknowledgement, makeSnapshotPacket, makeDeltaPacket, makeRfeEvidence, NETWORK_PROTOCOL, NETWORK_VERSION} from './protocol.mjs';
 import {AuthoritativeStateHistory, RSR_AUTHORITY_PROTOCOL} from '@taowind/reality-simulation-runtime/network-reconciliation';
 import {makeObserverRelevanceView} from './relevance.mjs';
+import {lowerPlayerCommand} from './player-command.mjs';
 
 const ZERO='0'.repeat(64);
 const CHECKPOINT_VERSION='0.1.0';
@@ -12,6 +13,29 @@ const CHECKPOINT_VERSION='0.1.0';
 const mapEntries=(map, mapValue=value=>value)=>[...map.entries()].map(([key,value])=>({key,value:mapValue(value)}));
 const sortedMapEntries=(map, compare, mapValue=value=>value)=>mapEntries(map,mapValue).sort(compare);
 const snapshotEntries=(map)=>sortedMapEntries(map,(a,b)=>Number(a.key)-Number(b.key),value=>clone(value));
+
+function restorePendingInputBuckets(server, entries) {
+  const buckets = new Map();
+  for (const entry of entries) {
+    const tick = Number(entry?.tick);
+    if (!Number.isSafeInteger(tick) || tick <= server.rsrWorld.tick || buckets.has(tick) || !Array.isArray(entry.inputs)) {
+      throw new Error('NETWORK_CHECKPOINT_PENDING_INPUT_BUCKET_INVALID');
+    }
+    for (const input of entry.inputs) {
+      if (input?.sessionId !== server.sessionId || !server.players.has(input.playerId)
+        || !Number.isSafeInteger(input.inputSequence) || input.inputSequence < 0) {
+        throw new Error('NETWORK_CHECKPOINT_PENDING_INPUT_INVALID');
+      }
+      try {
+        server.inputToRsr(input, tick);
+      } catch (error) {
+        throw new Error(`NETWORK_CHECKPOINT_PENDING_INPUT_INVALID:${error.message}`, {cause: error});
+      }
+    }
+    buckets.set(tick, clone(entry.inputs));
+  }
+  return buckets;
+}
 
 export function verifyNetworkSessionCheckpoint(checkpoint){
   const errors=[],check=(condition,code)=>{if(!condition)errors.push(code)};
@@ -64,7 +88,7 @@ export class ServerAuthoritativeWorld {
     for(const entry of checkpoint.delegations){if(!entry||typeof entry.playerId!=='string'||server.delegations.has(entry.playerId)||!server.players.has(entry.playerId)||!verifyDelegation(entry.delegation))throw new Error('NETWORK_CHECKPOINT_DELEGATION_INVALID');server.delegations.set(entry.playerId,clone(entry.delegation));}
     for(const playerId of server.players.keys())if(!server.delegations.has(playerId))throw new Error(`NETWORK_CHECKPOINT_PLAYER_DELEGATION_MISSING:${playerId}`);
     server.status=checkpoint.status;
-    server.pendingByTick=new Map(checkpoint.pendingInputs.map(entry=>[Number(entry.tick),clone(entry.inputs)]));
+    server.pendingByTick=restorePendingInputBuckets(server,checkpoint.pendingInputs);
     server.seenSequences=new Map(checkpoint.seenInputSequences.map(entry=>[entry.playerId,new Set(entry.sequences.map(Number))]));
     server.rateByTick=new Map(checkpoint.rateByTick.map(entry=>[String(entry.key),Number(entry.value)]));
     server.rejections=clone(checkpoint.rejections);server.accepted=clone(checkpoint.accepted);server.receipts=clone(checkpoint.receipts);
@@ -141,10 +165,19 @@ export class ServerAuthoritativeWorld {
     }
     if(input.targetServerTick < this.rsrWorld.tick-this.maxPastTicks)return this.rejection(input,'INPUT_EXPIRED');
     if(input.targetServerTick > this.rsrWorld.tick+this.maxFutureTicks)return this.rejection(input,'INPUT_TOO_FAR_FUTURE');
+    const target=Math.max(this.rsrWorld.tick+1,input.targetServerTick);
+    try {
+      this.inputToRsr(input,target);
+    } catch (error) {
+      if (error.code !== 'INPUT_COMMAND_COMPONENT_INVALID') throw error;
+      return this.rejection(input,error.code,{field:error.field});
+    }
     const rateKey=`${input.playerId}:${this.rsrWorld.tick}`,rate=(this.rateByTick.get(rateKey)??0)+1;this.rateByTick.set(rateKey,rate);if(rate>this.maxInputsPerTick)return this.rejection(input,'INPUT_RATE_EXCEEDED');
-    set.add(input.inputSequence);this.seenSequences.set(input.playerId,set);const target=Math.max(this.rsrWorld.tick+1,input.targetServerTick);const list=this.pendingByTick.get(target)??[];list.push(clone(input));this.pendingByTick.set(target,list);this.accepted.push(clone(input));return {accepted:true,queuedForTick:target};
+    set.add(input.inputSequence);this.seenSequences.set(input.playerId,set);const list=this.pendingByTick.get(target)??[];list.push(clone(input));this.pendingByTick.set(target,list);this.accepted.push(clone(input));return {accepted:true,queuedForTick:target};
   }
-  inputToRsr(input,tick){const p=this.players.get(input.playerId),c=input.command;if(c.type==='move')return {id:`network:${input.playerId}:${input.inputSequence}`,tick,type:'move-character',characterId:p.characterId,direction:{x:Math.round(c.x??0),y:0,z:Math.round(c.z??0)},speedQ:Math.round(c.speedQ??1000000)};if(c.type==='jump')return {id:`network:${input.playerId}:${input.inputSequence}`,tick,type:'jump-character',characterId:p.characterId};if(c.type==='impulse')return {id:`network:${input.playerId}:${input.inputSequence}`,tick,type:'apply-impulse',bodyId:p.bodyId,impulse:{x:Math.round(c.x??0),y:Math.round(c.y??0),z:Math.round(c.z??0)}};throw new Error('ACTION_NOT_ALLOWED');}
+  inputToRsr(input,tick){
+    return lowerPlayerCommand(input.command,this.players.get(input.playerId),{id:`network:${input.playerId}:${input.inputSequence}`,tick});
+  }
   advanceTick(){if(this.status!=='open')throw new Error('SESSION_NOT_OPEN');const next=this.rsrWorld.tick+1,inputs=(this.pendingByTick.get(next)??[]).sort((a,b)=>a.playerId.localeCompare(b.playerId)||a.inputSequence-b.inputSequence),commands=inputs.map(i=>this.inputToRsr(i,next));const previous=this.lastSnapshot;const {snapshot}=this.rsrWorld.step(commands);this.pendingByTick.delete(next);const acceptedAtTick=inputs.map(i=>({playerId:i.playerId,inputSequence:i.inputSequence,inputRoot:hash(i)}));const rejectedAtTick=this.rejections.filter(r=>r.serverTick===next);const provisional={format:FORMATS.receipt,sessionId:this.sessionId,tick:next,serverStateRoot:snapshot.stateRoot,acceptedInputRoot:hash(acceptedAtTick),rejectedInputRoot:hash(rejectedAtTick),snapshotRoot:ZERO,deltaRoot:ZERO,networkReceiptRoot:ZERO,previousTickRoot:this.previousTickRoot};const snapshotPacket=makeSnapshotPacket(this.sessionId,snapshot,ZERO,'tick',previous.stateRoot);const deltaPacket=makeDeltaPacket(this.sessionId,previous,snapshot,ZERO);const receiptBase={...provisional,snapshotRoot:snapshotPacket.snapshotRoot,deltaRoot:deltaPacket.deltaRoot};const receipt={...receiptBase,networkReceiptRoot:hash(receiptBase)};snapshotPacket.serverReceiptRoot=receipt.networkReceiptRoot;deltaPacket.serverReceiptRoot=receipt.networkReceiptRoot;this.previousTickRoot=receipt.networkReceiptRoot;this.receipts.push(receipt);this.snapshots.set(next,clone(snapshot));this.deltas.set(next,clone(deltaPacket));this.lastSnapshot=clone(snapshot);this.authorityHistory.push(snapshot);return {tick:next,inputs,acks:inputs.map(({playerId,inputSequence})=>makeInputAcknowledgement({sessionId:this.sessionId,playerId,inputSequence,serverTick:next,stateRoot:snapshot.stateRoot})),snapshot:snapshotPacket,delta:deltaPacket,receipt,evidence:makeRfeEvidence('authoritative-tick',receipt)};}
   pullSnapshot(reason='manual'){const previousTick=Math.max(0,this.lastSnapshot.tick-1),previous=this.authorityHistory.get(previousTick);return makeSnapshotPacket(this.sessionId,this.lastSnapshot,this.receipts.at(-1)?.networkReceiptRoot??ZERO,reason,previous?.stateRoot??ZERO);}
   pullDelta(tick=this.rsrWorld.tick){return clone(this.deltas.get(tick)??makeDeltaPacket(this.sessionId,null,this.lastSnapshot,this.receipts.at(-1)?.networkReceiptRoot??ZERO));}
