@@ -32,7 +32,10 @@ import {
 } from '@taowind/visual-state-runtime/spatial-reality-3d';
 import {decodeGltfImageToSpatialTexture, importGlbToSpatialScene, verifyGltfImportReceipt} from '@taowind/visual-state-runtime/gltf-asset';
 import {decodePng} from '@taowind/visual-state-runtime/backend-canvas';
-import {createUrrfVsrArtAssetImportBinding, createUrrfVsrArtAssetSpatialImportBinding, projectUrrfVsrVfxEventFrame} from '../packages/integration/urrf-vsr-art-asset-bridge/src/index.mjs';
+import {compileStudioWorldBodyCandidate} from '@taowind/world-body-studio-bridge';
+import {createWorldBodyEventRuntime} from '@taowind/world-body-ir/event-runtime';
+import {createStudioNetworkWorld} from '../examples/studio-authored-network-world-v03/project.mjs';
+import {createUrrfVsrArtAssetImportBinding, createUrrfVsrArtAssetSpatialImportBinding, createWorldBodyVfxDeliveryProvider, projectUrrfVsrVfxEventFrame} from '../packages/integration/urrf-vsr-art-asset-bridge/src/index.mjs';
 
 const root = letter => letter.repeat(64);
 
@@ -780,18 +783,41 @@ test('component representation directory projects actual VFX volume densities wi
   assert.equal(await handler.verify({...context, result: {...result, output_root: '0'.repeat(64)}}), false);
 });
 
-test('a committed large-world event can project VFX without changing the replication snapshot', async () => {
+test('a committed large-world event reaches an authored Studio visual route without changing authority', async () => {
   const genome = createUniversalArtAssetGenome({asset_profile: 'vfx', asset_kind: 'vfx-3d', description: '由世界事件触发的命中特效。', seed: 'large-world-vfx-event'}).ragf_genome;
   const assetId = genome.identity.asset_id;
   const execution = createVfxReferenceProvider().generate({genome, asset_id: assetId, seed: genome.seed});
   assert.equal(execution.status, 'COMPLETED');
-  const runtime = createLargeWorldRuntime({worldId: 'world:vfx-event-integration', seed: 'large-world-vfx-event'});
+  const {session} = createStudioNetworkWorld();
+  const workspace = session.project.spatial3d;
+  const worldId = workspace.worlds[workspace.active_world_id].worldId;
+  const runtime = createLargeWorldRuntime({worldId, seed: 'large-world-vfx-event'});
   const spawn = runtime.recordWorldEvent({objects: [assetId], authorityReceipt: {receipt_root: root('a')}});
   const worldTick = runtime.recordWorldEvent({authorityReceipt: {receipt_root: root('b')}});
   const before = runtime.exportReplicationSnapshot();
   const providerResult = execution.result;
   const first = await projectUrrfVsrVfxEventFrame({providerResult, event: spawn.event, worldTime: spawn.world_time});
-  const elapsed = await projectUrrfVsrVfxEventFrame({providerResult, event: spawn.event, worldTime: worldTick.world_time});
+  const tick = spawn.world_time.simulation_tick;
+  const bundle = compileStudioWorldBodyCandidate(session.project, {
+    tick, sourceRealityRoot: spawn.event.next_state_root,
+    events: [{
+      id: spawn.event.event_id, kind: 'vfx-impact', source: 'world', tick,
+      sequence: spawn.world_time.causal_sequence, sourceAuthorityRoot: spawn.event.next_state_root,
+      exactlyOnceKey: spawn.event.event_root,
+      routes: [{id: 'route:impact', consumer: 'visual', target: assetId}]
+    }]
+  });
+  const ir = bundle.worldBody.ir;
+  let elapsed;
+  const provider = createWorldBodyVfxDeliveryProvider({
+    ir, resolve: () => ({providerResult, event: spawn.event, worldTime: worldTick.world_time}),
+    present: frame => { elapsed = frame; }
+  });
+  const events = createWorldBodyEventRuntime({ir, providers: {visual: provider}});
+  const [delivery] = (await events.dispatchTickAsync(tick)).receipts;
+  assert.equal(delivery.status, 'delivered');
+  assert.equal(delivery.outputRoot, elapsed.receipt.receipt_root);
+  assert.equal((await events.dispatchTickAsync(tick)).receipts[0].status, 'duplicate-suppressed');
   assert.equal(elapsed.receipt.step_index, 60);
   assert.equal(first.receipt.projections.find(entry => entry.kind === 'flipbook').renderables, 1);
   assert.equal(elapsed.receipt.projections.find(entry => entry.kind === 'flipbook').renderables, 0);

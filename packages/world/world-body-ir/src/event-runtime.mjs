@@ -1,6 +1,7 @@
 import {
   canonicalClone,
   compareUtf8,
+  isSha256,
   semanticHash,
   verifyWorldBodyIR,
 } from './index.mjs';
@@ -133,7 +134,13 @@ export class WorldBodyEventRuntime {
     const complete = result => {
       const accepted = result !== false && (result?.status === undefined || result.status === 'delivered');
       const settled = receipt(accepted ? 'delivered' : 'provider-rejected', result?.providerId ?? provider.providerId);
-      if (accepted) this.delivered.add(key);
+      if (accepted) {
+        if (result?.outputRoot !== undefined) {
+          if (!isSha256(result.outputRoot)) return receipt('provider-error', provider.providerId);
+          settled.outputRoot = result.outputRoot;
+        }
+        this.delivered.add(key);
+      }
       return settled;
     };
     const error = () => receipt('provider-error', provider.providerId);

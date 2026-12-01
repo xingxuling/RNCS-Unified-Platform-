@@ -837,7 +837,8 @@
         "large-world-runtime",
         "ragf",
         "rncs-core",
-        "vsr"
+        "vsr",
+        "world-body-ir"
       ],
       "test": "npm test --workspace @taowind/urrf-vsr-art-asset-bridge"
     },

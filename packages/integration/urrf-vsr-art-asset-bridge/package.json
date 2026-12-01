@@ -20,7 +20,8 @@
     "@taowind/large-world-runtime": "*",
     "@taowind/reality-asset-genesis-fabric": "*",
     "@taowind/rncs-core-contract": "*",
-    "@taowind/visual-state-runtime": "*"
+    "@taowind/visual-state-runtime": "*",
+    "@taowind/world-body-ir": "*"
   },
   "engines": {
     "node": ">=20"

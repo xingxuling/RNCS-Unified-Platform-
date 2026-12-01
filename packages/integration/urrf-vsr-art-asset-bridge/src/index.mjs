@@ -38,6 +38,7 @@ import {
   verifyVsrSdfSpatialScene,
   verifyVsrVoxelSpatialScene
 } from '@taowind/visual-state-runtime/spatial-reality-3d';
+import {createWorldBodyEventDeliveryPlan} from '@taowind/world-body-ir/event-runtime';
 
 export const URRF_VSR_ART_ASSET_BRIDGE_FORMAT = 'urrf.vsr-art-asset-component-bridge.v0.1';
 export const URRF_VSR_ART_ASSET_BRIDGE_VERSION = '0.1.0';
@@ -429,4 +430,34 @@ export async function verifyUrrfVsrVfxEventFrame(frame, inputs) {
   } catch {
     return false;
   }
+}
+
+/** Resolve a sealed World Body visual route to an RNCS event and present its candidate VFX frame. */
+export function createWorldBodyVfxDeliveryProvider({ir, resolve, present} = {}) {
+  if (typeof resolve !== 'function' || typeof present !== 'function') throw new TypeError('World Body VFX delivery requires resolve and present functions.');
+  const {sourceWorldBodyRoot, deliveries} = createWorldBodyEventDeliveryPlan(ir);
+  const worldId = ir.worldId;
+  const routes = new Map(deliveries.filter(delivery => delivery.consumer === 'visual').map(delivery => [delivery.deliveryKey, delivery]));
+  return {
+    providerId: 'urrf.vsr-world-body-vfx',
+    async deliver(context) {
+      const delivery = routes.get(context?.delivery?.deliveryKey);
+      if (!delivery || context.sourceWorldBodyRoot !== sourceWorldBodyRoot || !isDeepStrictEqual(delivery, context.delivery)) {
+        return {status: 'rejected'};
+      }
+      const routeContext = () => ({delivery: structuredClone(delivery), sourceWorldBodyRoot});
+      const inputs = await resolve(routeContext());
+      const event = inputs?.event;
+      if (!verifyWorldEvent(event).valid || event.world_id !== worldId || event.event_id !== delivery.eventId
+        || delivery.deliveryKey !== `${event.event_root}:${delivery.routeId}`
+        || event.next_state_root !== delivery.sourceAuthorityRoot || event.world_time.simulation_tick !== delivery.tick
+        || event.world_time.causal_sequence !== delivery.sequence || inputs.providerResult?.asset_id !== delivery.target) {
+        return {status: 'rejected'};
+      }
+      const frame = await projectUrrfVsrVfxEventFrame(inputs);
+      const outputRoot = frame.receipt.receipt_root;
+      if (await present(frame, routeContext()) === false) return {status: 'rejected'};
+      return {status: 'delivered', outputRoot};
+    }
+  };
 }

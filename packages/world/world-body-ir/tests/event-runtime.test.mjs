@@ -91,8 +91,14 @@ test('a synchronous dispatch of a failing promise remains retryable', async () =
   assert.equal(status(await runtime.dispatchTickAsync(12)), 'provider-error');
   runtime.setProvider('audio', async () => false);
   assert.equal(status(await runtime.dispatchTickAsync(12)), 'provider-rejected');
-  runtime.setProvider('audio', async () => true);
-  assert.equal(status(await runtime.dispatchTickAsync(12)), 'delivered');
+  runtime.setProvider('audio', async () => ({ status: 'delivered', outputRoot: 'invalid' }));
+  assert.equal(status(await runtime.dispatchTickAsync(12)), 'provider-error');
+  assert.equal(runtime.snapshot().deliveredKeys.length, 0);
+  const outputRoot = 'a'.repeat(64);
+  runtime.setProvider('audio', async () => ({ status: 'delivered', outputRoot }));
+  const receipt = (await runtime.dispatchTickAsync(12)).receipts.find(item => item.consumer === 'audio');
+  assert.equal(receipt.status, 'delivered');
+  assert.equal(receipt.outputRoot, outputRoot);
 });
 
 test('distinct event routes cannot share an ambiguous exactly-once delivery key', () => {

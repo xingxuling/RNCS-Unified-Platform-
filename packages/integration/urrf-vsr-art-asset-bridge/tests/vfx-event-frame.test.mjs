@@ -3,7 +3,10 @@ import test from 'node:test';
 import {createVfxReferenceProvider, deriveGenomeFromIntent, normalizeIntent} from '@taowind/reality-asset-genesis-fabric';
 import {advanceWorldTime, createWorldEvent, createWorldTime, worldStateRoot} from '@taowind/rncs-core-contract';
 import {renderSpatialReference} from '@taowind/visual-state-runtime/spatial-reality-3d';
-import {projectUrrfVsrVfxEventFrame, verifyUrrfVsrVfxEventFrame} from '../src/index.mjs';
+import {createWorldBodyIR} from '@taowind/world-body-ir';
+import {createWorldBodyEventRuntime} from '@taowind/world-body-ir/event-runtime';
+import {minimalWorldBodyInput} from '../../../world/world-body-ir/examples/minimal-world-body.mjs';
+import {createWorldBodyVfxDeliveryProvider, projectUrrfVsrVfxEventFrame, verifyUrrfVsrVfxEventFrame} from '../src/index.mjs';
 
 function setup({simulationRate = '60hz', kinds} = {}) {
   const genome = deriveGenomeFromIntent(normalizeIntent({description: 'A deterministic impact flash and cloud.', asset_kind: 'vfx-3d', seed: 'event-frame'}));
@@ -61,4 +64,51 @@ test('VFX event projection converts decimal hertz exactly and executes only decl
   assert.equal(frame.receipt.step_index, 2500);
   assert.deepEqual(frame.receipt.projections.map(entry => entry.kind), ['curve']);
   assert.deepEqual(input.providerResult.files.map(file => file.role), ['vfx-curve', 'vfx-effect-graph']);
+});
+
+test('World Body VFX delivery binds a verified route, RNCS event and presentation receipt', async () => {
+  const input = setup({kinds: ['curve']});
+  const base = structuredClone(minimalWorldBodyInput);
+  base.worldId = base.authorityState.worldId = input.event.world_id;
+  base.authorityState.sourceRealityRoot = input.event.next_state_root;
+  const tick = input.event.world_time.simulation_tick;
+  base.worldEventState.events = [{
+    id: input.event.event_id, kind: 'vfx-impact', source: 'world', tick,
+    sequence: input.event.world_time.causal_sequence, sourceAuthorityRoot: input.event.next_state_root,
+    exactlyOnceKey: input.event.event_root,
+    routes: [{id: 'route:impact', consumer: 'visual', target: input.providerResult.asset_id}]
+  }];
+  const ir = createWorldBodyIR(base);
+  let resolved = input;
+  let accepted = false;
+  const presented = [];
+  const provider = createWorldBodyVfxDeliveryProvider({
+    ir, resolve: async () => resolved,
+    present: async frame => { presented.push(frame); return accepted; }
+  });
+  const runtime = createWorldBodyEventRuntime({ir, providers: {visual: provider}});
+  const [delivery] = runtime.plan.deliveries;
+  assert.deepEqual(await provider.deliver({sourceWorldBodyRoot: ir.roots.worldBodyRoot, delivery: {...delivery, tick: tick + 1}}), {status: 'rejected'});
+  const dispatch = async () => (await runtime.dispatchTickAsync(tick)).receipts[0];
+  const otherClock = createWorldTime({...input.worldTime, causal_sequence: input.worldTime.causal_sequence + 1});
+  for (const event of [
+    createWorldEvent({...input.event, event_id: 'event:unrelated'}),
+    createWorldEvent({...input.event, world_time: otherClock}),
+    createWorldEvent({...input.event, previous_state_root: 'b'.repeat(64), next_state_root: 'b'.repeat(64)}),
+    createWorldEvent({...input.event, authority_receipt: {receipt_root: 'b'.repeat(64)}})
+  ]) {
+    resolved = {...input, event};
+    assert.equal((await dispatch()).status, 'provider-rejected');
+  }
+  assert.equal(presented.length, 0);
+  resolved = input;
+  assert.equal((await dispatch()).status, 'provider-rejected');
+  assert.equal(runtime.snapshot().deliveredKeys.length, 0);
+  accepted = true;
+  const receipt = await dispatch();
+  assert.equal(receipt.status, 'delivered');
+  assert.equal(receipt.outputRoot, presented[1].receipt.receipt_root);
+  assert.equal(await verifyUrrfVsrVfxEventFrame(presented[1], input), true);
+  assert.equal((await dispatch()).status, 'duplicate-suppressed');
+  assert.equal(presented.length, 2);
 });

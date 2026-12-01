@@ -54,3 +54,11 @@ must share its world, epoch, and simulation rate. The receipt binds the event,
 clock, graph, individual projections, and composed scene. It records elapsed
 time as an integer step index and frequency. Validation and projection failures
 leave the event and any previously delivered frame available to the caller.
+
+Register `createWorldBodyVfxDeliveryProvider({ir, resolve, present})` as the
+`visual` provider on a World Body event runtime and call `dispatchTickAsync()`.
+The route target is the RAGF asset ID. Set the authored event's `exactlyOnceKey`
+to the committed RNCS `event_root` and its `sourceAuthorityRoot` to that
+event's `next_state_root`. The resolver supplies `providerResult`, `event`, and
+`worldTime`. The runtime records the candidate frame's receipt root once
+`present` completes. A presenter can return `false` to decline delivery.
