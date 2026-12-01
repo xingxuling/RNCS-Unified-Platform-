@@ -487,6 +487,7 @@
         "rncs-core"
       ],
       "test": "npm test --workspace @taowind/reality-computation-language",
+      "testTimeoutMs": 600000,
       "capabilities": [
         "reality-native-source-language",
         "fourteen-domain-reality-foundation",

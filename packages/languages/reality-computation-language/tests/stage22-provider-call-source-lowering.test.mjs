@@ -21,9 +21,10 @@ test('Stage-22 RCL-owned source lowering emits provider_call bytecode through na
   assert.equal(report.checks.decodedInterpreterContainsSourceLoweringRuntime, true);
   assert.equal(report.checks.boundaryHonest, true);
 
-  assert.equal(report.nativeVm.path, 'native/rclvm.exe');
-  assert.equal(report.nativeVm.executableFormat.mz, true);
-  assert.equal(report.nativeVm.executableFormat.pe, true);
+  const windows = process.platform === 'win32';
+  assert.equal(report.nativeVm.path, windows ? 'native/rclvm.exe' : 'native/rclvm');
+  assert.equal(report.nativeVm.executableFormat.mz, windows);
+  assert.equal(report.nativeVm.executableFormat.pe, windows);
   assert.equal(report.target.bytes, 241);
   assert.equal(report.target.program, 'RuntimeProviderSourceLoweringTarget');
   assert.equal(report.target.sourceRoot, report.compiler.sourceRoot);
