@@ -77,10 +77,17 @@ test('RCL authority plan lowers into the existing RSR/VSR session and replays', 
     authorityPlan: plan,
     snapshot: before,
     baseGenerationRoot: GENERATION_ROOT,
-    projectionOptions: { width: 320, height: 200, qualityTier: 'economy' },
+    projectionOptions: { width: 640, height: 400, qualityTier: 'economy' },
   });
   assert.equal(proposal.extensions.rclSpatialCommandLowering.lowering_root, lowering.lowering_root);
-  session.propose(proposal);
+  const sealed = session.propose(JSON.parse(JSON.stringify(proposal)));
+  assert.equal(sealed.provisional_delta.operations.filter(operation => operation.op === 'rsr.spatial-step').length, 1);
+  assert.equal(sealed.evidence.nodes.filter(node => node.kind === 'rsr-command-plan').length, 1);
+  assert.equal(sealed.foundation_governance.explicitVariables.filter(variable => variable.name === 'rsr.command_root').length, 1);
+  const previewRoot = sealed.extensions.spatial.frame_root_precommit;
+  assert.notEqual(previewRoot, proposal.extensions.spatial.frame_root_precommit);
+  assert.deepEqual(sealed.foundation_governance.explicitVariables.filter(variable => variable.name === 'vsr.frame_root'), [{name: 'vsr.frame_root', value: previewRoot}]);
+  assert.deepEqual(sealed.foundation_governance.causalParents.filter(parent => parent.kind === 'vsr-frame-plan').map(parent => parent.root), [previewRoot]);
   const simulation = session.simulate();
 
   assert.equal(session.status, 'simulated');

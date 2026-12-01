@@ -68,6 +68,18 @@ function commandRoot(commands) {
   return rootHash(commands.map(command => clone(command)));
 }
 
+function appendMissing(existing, additions) {
+  const roots = new Set(existing.map(item => rootHash(item)));
+  const merged = [...existing];
+  for (const item of additions) {
+    const root = rootHash(item);
+    if (roots.has(root)) continue;
+    roots.add(root);
+    merged.push(item);
+  }
+  return merged;
+}
+
 function compactResourceReceipt(resource) {
   if (!resource) return null;
   const wal = resource.wal ?? resource;
@@ -126,34 +138,35 @@ function normalizeFoundationTransition(value, expectedGenerationRoot) {
   };
 }
 
-function mergeGovernance(base, foundation, spatial) {
+function mergeGovernance(base, foundation, spatial, priorFrameRoot) {
   const left = clone(base ?? {});
   const right = foundation?.governance ?? {};
-  const list = (name) => [
-    ...(Array.isArray(left[name]) ? left[name] : []),
+  if (priorFrameRoot) {
+    if (Array.isArray(left.explicitVariables)) left.explicitVariables = left.explicitVariables.filter(variable => variable?.name !== 'vsr.frame_root' || variable.value !== priorFrameRoot);
+    if (Array.isArray(left.causalParents)) left.causalParents = left.causalParents.filter(parent => parent?.kind !== 'vsr-frame-plan' || parent.root !== priorFrameRoot || parent.relation !== 'projects');
+  }
+  const list = name => appendMissing(Array.isArray(left[name]) ? left[name] : [], [
     ...(Array.isArray(right[name]) ? right[name] : []),
     ...(Array.isArray(spatial[name]) ? spatial[name] : []),
-  ];
+  ]);
   const uncertainty = right.uncertainty ?? left.uncertainty ?? spatial.uncertainty;
   const providerCapabilities = {
     ...(left.providerCapabilities ?? {}),
     ...(right.providerCapabilities ?? {}),
     ...(spatial.providerCapabilities ?? {}),
-    required: [
-      ...((left.providerCapabilities?.required ?? [])),
-      ...((right.providerCapabilities?.required ?? [])),
-      ...((spatial.providerCapabilities?.required ?? [])),
-    ],
+    required: appendMissing(left.providerCapabilities?.required ?? [], [
+      ...(right.providerCapabilities?.required ?? []),
+      ...(spatial.providerCapabilities?.required ?? []),
+    ]),
   };
   const adaptiveInvariantField = {
     ...(left.adaptiveInvariantField ?? {}),
     ...(right.adaptiveInvariantField ?? {}),
     ...(spatial.adaptiveInvariantField ?? {}),
-    active: [
-      ...((left.adaptiveInvariantField?.active ?? [])),
-      ...((right.adaptiveInvariantField?.active ?? [])),
-      ...((spatial.adaptiveInvariantField?.active ?? [])),
-    ],
+    active: appendMissing(left.adaptiveInvariantField?.active ?? [], [
+      ...(right.adaptiveInvariantField?.active ?? []),
+      ...(spatial.adaptiveInvariantField?.active ?? []),
+    ]),
   };
   return {
     ...left,
@@ -294,26 +307,28 @@ function augmentProposalInput(input, snapshot, plan, foundation, framePlan) {
   const existingEvidence = input.evidence ?? { nodes: [], edges: [] };
   const existingCausalBasis = input.causal_basis ?? { events: [], rules: [], simulation_refs: [] };
   const spatial = spatialGovernance(snapshot, plan, framePlan, foundation);
-  const governance = mergeGovernance(input.foundation_governance, foundation, spatial);
+  const prepared = input.extensions?.spatial;
+  const priorFrameRoot = prepared?.format === SPATIAL_ENGINE_SESSION_FORMAT && prepared.frame_root_precommit !== framePlan.frameRoot
+    ? prepared.frame_root_precommit : null;
+  const governance = mergeGovernance(input.foundation_governance, foundation, spatial, priorFrameRoot);
   const evidence = spatialEvidence(snapshot, plan, foundation);
   return {
     ...clone(input),
     provisional_delta: {
       ...(clone(input.provisional_delta) ?? {}),
-      operations: [...existingOperations, spatialOperation(snapshot, plan)],
+      operations: appendMissing(existingOperations, [spatialOperation(snapshot, plan)]),
     },
     causal_basis: {
       ...clone(existingCausalBasis),
-      events: [
-        ...(existingCausalBasis.events ?? []),
+      events: appendMissing(existingCausalBasis.events ?? [], [
         { event_id: `event:rsr-step:${plan.commandRoot.slice(0, 24)}`, kind: 'rsr-spatial-step', before_root: snapshot.stateRoot, command_root: plan.commandRoot },
-      ],
-      rules: [...(existingCausalBasis.rules ?? []), 'rsr.fixed-point-step', 'vsr.frame-root-binding'],
-      simulation_refs: [...(existingCausalBasis.simulation_refs ?? []), snapshot.stateRoot],
+      ]),
+      rules: appendMissing(existingCausalBasis.rules ?? [], ['rsr.fixed-point-step', 'vsr.frame-root-binding']),
+      simulation_refs: appendMissing(existingCausalBasis.simulation_refs ?? [], [snapshot.stateRoot]),
     },
     evidence: {
-      nodes: [...(existingEvidence.nodes ?? []), ...evidence.nodes],
-      edges: [...(existingEvidence.edges ?? []), ...evidence.edges],
+      nodes: appendMissing(existingEvidence.nodes ?? [], evidence.nodes),
+      edges: appendMissing(existingEvidence.edges ?? [], evidence.edges),
     },
     foundation_governance: governance,
     extensions: {
