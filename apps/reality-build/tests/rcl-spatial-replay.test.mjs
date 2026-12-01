@@ -62,6 +62,29 @@ test('the Build CLI binds native RCL to the Studio world and carries it into off
     let check = run();
     assert.equal(check.status, 0, check.stderr || check.stdout);
     assert.equal(JSON.parse(check.stdout).rcl_spatial_lowering_ok, true);
+    const verifyFailure = () => {
+      const invalid = run();
+      assert.equal(invalid.status, 1, invalid.stderr || invalid.stdout);
+      const report = JSON.parse(invalid.stdout);
+      assert.equal(report.ok, false);
+      assert.equal(report.spatial_replay_ok, false);
+    };
+    for (const file of ['spatial-replay-bundle.json','spatial-replay-result.json']) {
+      const artifact = path.join(destination, file);
+      const bytes = fs.readFileSync(artifact);
+      fs.unlinkSync(artifact);
+      verifyFailure();
+      fs.writeFileSync(artifact, '{');
+      verifyFailure();
+      fs.writeFileSync(artifact, bytes);
+    }
+    const resultPath = path.join(destination, 'spatial-replay-result.json');
+    const archivedResult = readJson(resultPath);
+    const inconsistent = structuredClone(archivedResult);
+    inconsistent.final_snapshot.bodies[0].position.x += 1;
+    writeJson(resultPath, inconsistent);
+    verifyFailure();
+    writeJson(resultPath, archivedResult);
     const packaged = path.join(destination, RCL_SPATIAL_LOWERING_FILE);
     fs.appendFileSync(packaged, ' ');
     check = run();

@@ -63,6 +63,7 @@ function replayVerifierSource(){
 import path from'node:path';
 import{createHash}from'node:crypto';
 import{fileURLToPath}from'node:url';
+import{isDeepStrictEqual}from'node:util';
 import{UnifiedManufacturingSession,verifySpatialReplayBundle}from'./${HEADLESS_RUNTIME_FILE}';
 const root=path.dirname(fileURLToPath(import.meta.url));
 const project=JSON.parse(fs.readFileSync(path.join(root,'project.json'),'utf8'));
@@ -76,11 +77,20 @@ for(const commands of evidence.spatial_trace??[])spatialSession.spatial.step({co
 const spatialStateRoot=spatialSession.spatial.lastSnapshot.stateRoot;
 const spatialBundleFile=path.join(root,'spatial-replay-bundle.json');
 const spatialResultFile=path.join(root,'spatial-replay-result.json');
-const spatialBundle=fs.existsSync(spatialBundleFile)?JSON.parse(fs.readFileSync(spatialBundleFile,'utf8')):null;
-const spatialArtifact=fs.existsSync(spatialResultFile)?JSON.parse(fs.readFileSync(spatialResultFile,'utf8')):null;
+function readSpatialEvidence(file){
+  try{return JSON.parse(fs.readFileSync(file,'utf8'));}catch{return null;}
+}
+const expectedBundleRoot=evidence.spatial_replay_bundle_root;
+const expectedResultRoot=evidence.spatial_replay_result_root;
+const spatialBundle=readSpatialEvidence(spatialBundleFile);
+const spatialArtifact=readSpatialEvidence(spatialResultFile);
 const spatialVerification=spatialBundle?verifySpatialReplayBundle(spatialBundle,{includeResult:true}):null;
 const spatialReplay=spatialVerification?.result;
-const spatialReplayOk=!spatialBundle||(spatialVerification.valid&&spatialVerification.deterministic&&spatialReplay?.replay_root===evidence.spatial_replay_result_root&&spatialArtifact?.replay_root===spatialReplay.replay_root);
+const spatialReplayOk=expectedBundleRoot==null&&expectedResultRoot==null
+  ? !fs.existsSync(spatialBundleFile)&&!fs.existsSync(spatialResultFile)
+  : Boolean(expectedBundleRoot&&expectedResultRoot&&spatialReplay
+    &&spatialBundle.bundle_root===expectedBundleRoot&&spatialReplay.replay_root===expectedResultRoot
+    &&isDeepStrictEqual(JSON.parse(JSON.stringify(spatialReplay)),spatialArtifact));
 ${verifyArchivedRclSpatialReplay.toString()}
 const rclFile=path.join(root,'${RCL_SPATIAL_LOWERING_FILE}');
 const rclFileExists=fs.existsSync(rclFile);
@@ -91,7 +101,7 @@ if(rclFileExists||evidence.rcl_spatial_lowering||spatialBundle?.metadata?.rcl_sp
     rclReplayOk=verifyArchivedRclSpatialReplay(evidence.rcl_spatial_lowering,JSON.parse(bytes),createHash('sha256').update(bytes).digest('hex'),spatialBundle);
   }catch{rclReplayOk=false;}
 }
-const result={format:'reality-build.replay-verification.v0.3',build_id:evidence.build_id,evidence_root:evidence.evidence_root,expected_replay_root:evidence.replay_root,actual_replay_root:replay.replay_root,deterministic:replay.deterministic,expected_spatial_state_root:evidence.spatial_final_state_root,actual_spatial_state_root:spatialStateRoot,spatial_deterministic:evidence.spatial_deterministic===true&&spatialStateRoot===evidence.spatial_final_state_root,spatial_replay_bundle_root:evidence.spatial_replay_bundle_root??null,spatial_replay_result_root:evidence.spatial_replay_result_root??null,spatial_replay_deterministic:spatialBundle?spatialVerification.deterministic:null,spatial_replay_ok:spatialReplayOk,...(rclReplayOk===null?{}:{rcl_spatial_lowering_ok:rclReplayOk}),ok:replay.deterministic&&replay.replay_root===evidence.replay_root&&evidence.spatial_deterministic===true&&spatialStateRoot===evidence.spatial_final_state_root&&spatialReplayOk&&rclReplayOk!==false};
+const result={format:'reality-build.replay-verification.v0.3',build_id:evidence.build_id,evidence_root:evidence.evidence_root,expected_replay_root:evidence.replay_root,actual_replay_root:replay.replay_root,deterministic:replay.deterministic,expected_spatial_state_root:evidence.spatial_final_state_root,actual_spatial_state_root:spatialStateRoot,spatial_deterministic:evidence.spatial_deterministic===true&&spatialStateRoot===evidence.spatial_final_state_root,spatial_replay_bundle_root:evidence.spatial_replay_bundle_root??null,spatial_replay_result_root:evidence.spatial_replay_result_root??null,spatial_replay_deterministic:spatialVerification?.deterministic??null,spatial_replay_ok:spatialReplayOk,...(rclReplayOk===null?{}:{rcl_spatial_lowering_ok:rclReplayOk}),ok:replay.deterministic&&replay.replay_root===evidence.replay_root&&evidence.spatial_deterministic===true&&spatialStateRoot===evidence.spatial_final_state_root&&spatialReplayOk&&rclReplayOk!==false};
 console.log(JSON.stringify(result,null,2));
 if(!result.ok)process.exitCode=1;
 `;}

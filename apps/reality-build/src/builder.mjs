@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {performance} from 'node:perf_hooks';
+import {isDeepStrictEqual} from 'node:util';
 import {readJson,writeJson,ensureDir,seal,verifySeal,sha256,sha256File,rootHash,BuildError,clone} from './canonical.mjs';
 import {normalizeBuildRequest,assertRequest,assertProject,validateBuildRequest,validateUnifiedProject,createBuildIdentity,TARGET_PROFILES} from './contracts.mjs';
 import {bakeAssets,syncAssetDatabase,writeAssetDatabaseEvidence,publicAssetManifest as createPublicAssetManifest} from './assets.mjs';
@@ -265,7 +266,7 @@ function verifySpatialReplayEvidence(outRoot,receipt,runtimeEvidence,errors){
   if(expectedResultRoot&&result.replay_root!==expectedResultRoot)errors.push({code:'SPATIAL_REPLAY_RESULT_ROOT_MISMATCH'});
   const replay=verification.result;
   if(replay){
-    if(replay.replay_root!==result.replay_root)errors.push({code:'SPATIAL_REPLAY_RESULT_CONTENT_MISMATCH'});
+    if(!isDeepStrictEqual(JSON.parse(JSON.stringify(replay)),result))errors.push({code:'SPATIAL_REPLAY_RESULT_CONTENT_MISMATCH'});
     if(expectedResultRoot&&replay.replay_root!==expectedResultRoot)errors.push({code:'SPATIAL_REPLAY_RESULT_EXPECTED_ROOT_MISMATCH'});
   }
 }
