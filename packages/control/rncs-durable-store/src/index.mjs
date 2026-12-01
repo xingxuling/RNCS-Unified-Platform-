@@ -1,8 +1,21 @@
 import {mkdir, open, readFile, rename} from 'node:fs/promises';
-import {dirname, isAbsolute} from 'node:path';
+import {dirname, isAbsolute, resolve} from 'node:path';
 
 const clone=value=>structuredClone(value);
 const validResult=result=>result===true?{valid:true,errors:[]}:result&&typeof result==='object'?{valid:result.valid===true,errors:Array.isArray(result.errors)?result.errors.map(String):[]}:({valid:false,errors:['DURABLE_STORE_VERIFIER_INVALID']});
+const pendingByPath = new Map();
+
+function sequence(filePath, operation) {
+  const key = resolve(filePath);
+  const preceding = pendingByPath.get(key) ?? Promise.resolve();
+  const result = preceding.then(operation);
+  const clear = () => {
+    if (pendingByPath.get(key) === queued) pendingByPath.delete(key);
+  };
+  const queued = result.then(clear, clear);
+  pendingByPath.set(key, queued);
+  return result;
+}
 
 async function syncDirectory(directoryPath){
   let handle=null;
@@ -32,15 +45,17 @@ export class AtomicJsonStore {
   async save(value,{faultAt}={}){
     const candidate=clone(value),verification=this.verifyValue(candidate);
     if(!verification.valid)throw new Error(`${this.invalidValueCode}:${verification.errors.join(',')}`);
-    await mkdir(dirname(this.filePath),{recursive:true});
-    const serialized=JSON.stringify(candidate),handle=await open(this.tempPath,'w');
-    let fileSynced=false;
-    try{await handle.writeFile(serialized,'utf8');await handle.sync();fileSynced=true;}finally{await handle.close();}
-    injectFault(this.codePrefix,faultAt,'after-temp-sync');
-    await rename(this.tempPath,this.filePath);
-    injectFault(this.codePrefix,faultAt,'after-rename');
-    const directorySynced=await syncDirectory(dirname(this.filePath));
-    return{operation:'SAVE',status:'COMMITTED',source:'temp_rename',valueRoot:this.valueRoot(candidate),bytes:Buffer.byteLength(serialized,'utf8'),atomicRename:true,fileSynced,directorySynced};
+    return sequence(this.filePath, async () => {
+      await mkdir(dirname(this.filePath),{recursive:true});
+      const serialized=JSON.stringify(candidate),handle=await open(this.tempPath,'w');
+      let fileSynced=false;
+      try{await handle.writeFile(serialized,'utf8');await handle.sync();fileSynced=true;}finally{await handle.close();}
+      injectFault(this.codePrefix,faultAt,'after-temp-sync');
+      await rename(this.tempPath,this.filePath);
+      injectFault(this.codePrefix,faultAt,'after-rename');
+      const directorySynced=await syncDirectory(dirname(this.filePath));
+      return{operation:'SAVE',status:'COMMITTED',source:'temp_rename',valueRoot:this.valueRoot(candidate),bytes:Buffer.byteLength(serialized,'utf8'),atomicRename:true,fileSynced,directorySynced};
+    });
   }
   async readCandidate(filePath){
     try{
@@ -55,19 +70,23 @@ export class AtomicJsonStore {
     }
   }
   async load(){
-    const primary=await this.readCandidate(this.filePath);
-    if(!primary.exists)throw new Error(this.primaryMissingCode);
-    if(!primary.valid)throw new Error(`${this.primaryInvalidCode}:${primary.error??'unknown'}`);
-    return clone(primary.value);
+    return sequence(this.filePath, async () => {
+      const primary=await this.readCandidate(this.filePath);
+      if(!primary.exists)throw new Error(this.primaryMissingCode);
+      if(!primary.valid)throw new Error(`${this.primaryInvalidCode}:${primary.error??'unknown'}`);
+      return clone(primary.value);
+    });
   }
   async recover(){
-    const primary=await this.readCandidate(this.filePath),temporary=await this.readCandidate(this.tempPath);
-    if(primary.valid)return{status:'RECOVERED',source:'primary',value:clone(primary.value),receipt:{operation:'RECOVER',status:'RECOVERED',source:'primary',valueRoot:this.valueRoot(primary.value),bytes:primary.bytes,atomicRename:true,fileSynced:true,directorySynced:false},diagnostics:{primary:'VALID',temporary:temporary.valid?'VALID_IGNORED':temporary.exists?'INVALID_IGNORED':'MISSING'}};
-    if(temporary.valid){
-      await rename(this.tempPath,this.filePath);
-      const directorySynced=await syncDirectory(dirname(this.filePath));
-      return{status:'RECOVERED',source:'temporary_promoted',value:clone(temporary.value),receipt:{operation:'RECOVER',status:'RECOVERED',source:'temporary_promoted',valueRoot:this.valueRoot(temporary.value),bytes:temporary.bytes,atomicRename:true,fileSynced:true,directorySynced},diagnostics:{primary:primary.exists?'INVALID':'MISSING',temporary:'VALID_PROMOTED'}};
-    }
-    return{status:primary.exists||temporary.exists?'CORRUPT':'EMPTY',source:null,value:null,receipt:null,diagnostics:{primary:primary.exists?`INVALID:${primary.error??'unknown'}`:'MISSING',temporary:temporary.exists?`INVALID:${temporary.error??'unknown'}`:'MISSING'}};
+    return sequence(this.filePath, async () => {
+      const primary=await this.readCandidate(this.filePath),temporary=await this.readCandidate(this.tempPath);
+      if(primary.valid)return{status:'RECOVERED',source:'primary',value:clone(primary.value),receipt:{operation:'RECOVER',status:'RECOVERED',source:'primary',valueRoot:this.valueRoot(primary.value),bytes:primary.bytes,atomicRename:true,fileSynced:true,directorySynced:false},diagnostics:{primary:'VALID',temporary:temporary.valid?'VALID_IGNORED':temporary.exists?'INVALID_IGNORED':'MISSING'}};
+      if(temporary.valid){
+        await rename(this.tempPath,this.filePath);
+        const directorySynced=await syncDirectory(dirname(this.filePath));
+        return{status:'RECOVERED',source:'temporary_promoted',value:clone(temporary.value),receipt:{operation:'RECOVER',status:'RECOVERED',source:'temporary_promoted',valueRoot:this.valueRoot(temporary.value),bytes:temporary.bytes,atomicRename:true,fileSynced:true,directorySynced},diagnostics:{primary:primary.exists?'INVALID':'MISSING',temporary:'VALID_PROMOTED'}};
+      }
+      return{status:primary.exists||temporary.exists?'CORRUPT':'EMPTY',source:null,value:null,receipt:null,diagnostics:{primary:primary.exists?`INVALID:${primary.error??'unknown'}`:'MISSING',temporary:temporary.exists?`INVALID:${temporary.error??'unknown'}`:'MISSING'}};
+    });
   }
 }
