@@ -1547,7 +1547,7 @@ export class SpatialEmbodimentWorld {
 }
 
 
-export function spatialEmbodimentSnapshotBase(snapshot: SpatialEmbodimentSnapshot): Omit<SpatialEmbodimentSnapshot, 'stateRoot'> {
+function spatialEmbodimentSnapshotPayload(snapshot: SpatialEmbodimentSnapshot): Omit<SpatialEmbodimentSnapshot, 'stateRoot'> {
   return {
     format: snapshot.format,
     runtimeVersion: snapshot.runtimeVersion,
@@ -1556,21 +1556,21 @@ export function spatialEmbodimentSnapshotBase(snapshot: SpatialEmbodimentSnapsho
     stepHz: snapshot.stepHz,
     positionScale: snapshot.positionScale,
     floorY: snapshot.floorY,
-    gravity: deepClone(snapshot.gravity),
+    gravity: snapshot.gravity,
     velocityIterations: snapshot.velocityIterations,
     positionIterations: snapshot.positionIterations,
     maxSubsteps: snapshot.maxSubsteps,
     broadPhaseCellSize: snapshot.broadPhaseCellSize,
     contactPersistenceDistance: snapshot.contactPersistenceDistance,
-    materials: deepClone(snapshot.materials),
-    reality: deepClone(snapshot.reality),
-    bodies: deepClone(snapshot.bodies),
-    characters: deepClone(snapshot.characters),
-    joints: deepClone(snapshot.joints),
-    listeners: deepClone(snapshot.listeners),
-    contacts: deepClone(snapshot.contacts),
-    events: deepClone(snapshot.events),
-    diagnostics: deepClone(snapshot.diagnostics),
+    materials: snapshot.materials,
+    reality: snapshot.reality,
+    bodies: snapshot.bodies,
+    characters: snapshot.characters,
+    joints: snapshot.joints,
+    listeners: snapshot.listeners,
+    contacts: snapshot.contacts,
+    events: snapshot.events,
+    diagnostics: snapshot.diagnostics,
     bodyRoot: snapshot.bodyRoot,
     contactRoot: snapshot.contactRoot,
     characterRoot: snapshot.characterRoot,
@@ -1579,8 +1579,12 @@ export function spatialEmbodimentSnapshotBase(snapshot: SpatialEmbodimentSnapsho
   };
 }
 
+export function spatialEmbodimentSnapshotBase(snapshot: SpatialEmbodimentSnapshot): Omit<SpatialEmbodimentSnapshot, 'stateRoot'> {
+  return deepClone(spatialEmbodimentSnapshotPayload(snapshot));
+}
+
 export function computeSpatialEmbodimentStateRoot(snapshot: SpatialEmbodimentSnapshot): string {
-  return semanticHash(spatialEmbodimentSnapshotBase(snapshot));
+  return semanticHash(spatialEmbodimentSnapshotPayload(snapshot));
 }
 
 function spatialSnapshotSectionRoots({ bodies, contacts, characters, events, joints }: Pick<SpatialEmbodimentSnapshot, 'bodies' | 'contacts' | 'characters' | 'events' | 'joints'>) {

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {
   SpatialEmbodimentWorld,
   computeSpatialEmbodimentStateRoot,
+  spatialEmbodimentSnapshotBase,
   verifySpatialEmbodimentSnapshot,
   type SpatialEmbodimentWorldConfig,
   type SpatialEmbodimentSnapshot,
@@ -101,6 +102,9 @@ test('snapshot integrity ignores transport-only metadata but rejects authoritati
   const snapshot = new SpatialEmbodimentWorld(config()).snapshot() as SpatialEmbodimentSnapshot & { previousRoot?: string };
   snapshot.previousRoot = 'a'.repeat(64);
   assert.equal(computeSpatialEmbodimentStateRoot(snapshot), snapshot.stateRoot);
+  assert.equal(verifySpatialEmbodimentSnapshot(snapshot), true);
+  const detachedPayload = spatialEmbodimentSnapshotBase(snapshot);
+  detachedPayload.bodies[0]!.position.x += 1;
   assert.equal(verifySpatialEmbodimentSnapshot(snapshot), true);
   snapshot.bodies[0]!.position.x += 1;
   assert.equal(verifySpatialEmbodimentSnapshot(snapshot), false);
