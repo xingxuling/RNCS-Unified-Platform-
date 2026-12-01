@@ -85,7 +85,9 @@ test('Lovable semantic action reaches local DML Core and returns a real projecti
     });
     assert.equal(projectionResponse.status, 200);
     const projection = await projectionResponse.json();
-    const goals = Object.values(projection.state.goals || {});
+    assert.equal(projection.format, 'dml.remote-host-projection.v0.4');
+    assert.equal(projection.device.format, 'dml.device-projection.v0.4');
+    const goals = Object.values(projection.dml.state.goals);
     assert.equal(goals.some((goal) => goal.title === '真实远程任务'), true);
     assert.equal(relay.store.sessionStatus(created.session.session_id).completed_actions, 1);
   } finally {
