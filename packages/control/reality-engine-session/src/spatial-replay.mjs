@@ -67,12 +67,19 @@ function projection(snapshot, options) {
   };
 }
 
-function normalizeCommands(initialSnapshot, ticks, commands) {
+function replayEndTick(initialTick, ticks) {
+  if (!Number.isSafeInteger(initialTick) || initialTick < 0 || !Number.isSafeInteger(ticks) || ticks < 1) return null;
+  const end = initialTick + ticks;
+  return Number.isSafeInteger(end) ? end : null;
+}
+
+function normalizeCommands(initialSnapshot, ticks, commands, {sort = true} = {}) {
   const count = Number(ticks);
   requireCondition(Number.isSafeInteger(count) && count > 0, 'SPATIAL_REPLAY_TICKS_INVALID');
   requireCondition(Array.isArray(commands), 'SPATIAL_REPLAY_COMMANDS_INVALID');
+  const end = replayEndTick(initialSnapshot.tick, count);
+  requireCondition(end !== null, 'SPATIAL_REPLAY_TICK_RANGE_INVALID');
   const start = initialSnapshot.tick + 1;
-  const end = initialSnapshot.tick + count;
   const ids = new Set();
   const normalized = clone(commands).map(command => {
     requireCondition(command && typeof command === 'object', 'SPATIAL_REPLAY_COMMAND_INVALID');
@@ -82,7 +89,8 @@ function normalizeCommands(initialSnapshot, ticks, commands) {
     const tick = Number(command.tick);
     requireCondition(Number.isSafeInteger(tick) && tick >= start && tick <= end, 'SPATIAL_REPLAY_COMMAND_TICK_INVALID', { id: command.id, tick, start, end });
     return { ...command, tick };
-  }).sort((left, right) => left.tick - right.tick || left.id.localeCompare(right.id));
+  });
+  if (sort) normalized.sort((left, right) => left.tick - right.tick || left.id.localeCompare(right.id));
   return { ticks: count, commands: normalized, commandRoot: canonicalRoot(normalized) };
 }
 
@@ -257,12 +265,16 @@ function checkProjection(errors, projectionValue, label, expectedSceneRoot, expe
     errors.push(`${label}_MISSING`);
     return;
   }
-  const frameVerification = projectionValue.frame_plan
-    ? verifySpatialFrame(projectionValue.frame_plan)
-    : { ok: false, diagnostics: ['frame plan missing'] };
-  if (!frameVerification.ok) errors.push(...frameVerification.diagnostics.map(code => `${label}_FRAME_INVALID:${code}`));
-  if (spatialEmbodimentSceneRoot(projectionValue.scene) !== expectedSceneRoot) errors.push(`${label}_SCENE_ROOT_MISMATCH`);
-  if (projectionValue.frame_plan?.frameRoot !== expectedFrameRoot) errors.push(`${label}_FRAME_ROOT_MISMATCH`);
+  try {
+    const frameVerification = projectionValue.frame_plan
+      ? verifySpatialFrame(projectionValue.frame_plan)
+      : { ok: false, diagnostics: ['frame plan missing'] };
+    if (!frameVerification.ok) errors.push(...frameVerification.diagnostics.map(code => `${label}_FRAME_INVALID:${code}`));
+    if (spatialEmbodimentSceneRoot(projectionValue.scene) !== expectedSceneRoot) errors.push(`${label}_SCENE_ROOT_MISMATCH`);
+    if (projectionValue.frame_plan?.frameRoot !== expectedFrameRoot) errors.push(`${label}_FRAME_ROOT_MISMATCH`);
+  } catch (error) {
+    errors.push(`${label}_INVALID:${error.message}`);
+  }
 }
 
 function verifyBundleStructure(bundle) {
@@ -276,12 +288,32 @@ function verifyBundleStructure(bundle) {
     try { check(canonicalRoot(bundleRootPayload(bundle)) === bundle.bundle_root, 'SPATIAL_REPLAY_ROOT_MISMATCH'); }
     catch (error) { errors.push(`SPATIAL_REPLAY_ROOT_UNHASHABLE:${error.message}`); }
   }
-  check(verifySpatialEmbodimentSnapshot(bundle?.initial_snapshot), 'SPATIAL_REPLAY_INITIAL_SNAPSHOT_INVALID');
-  check(verifySpatialEmbodimentSnapshot(bundle?.final_snapshot), 'SPATIAL_REPLAY_FINAL_SNAPSHOT_INVALID');
+  const initial = bundle?.initial_snapshot;
+  const final = bundle?.final_snapshot;
+  const initialValid = verifySpatialEmbodimentSnapshot(initial);
+  const finalValid = verifySpatialEmbodimentSnapshot(final);
+  check(initialValid, 'SPATIAL_REPLAY_INITIAL_SNAPSHOT_INVALID');
+  check(finalValid, 'SPATIAL_REPLAY_FINAL_SNAPSHOT_INVALID');
+  const endTick = replayEndTick(initial?.tick, bundle?.ticks);
+  const interval = bundle?.checkpoint_every;
+  const validInterval = Number.isSafeInteger(interval) && interval > 0 && interval <= bundle?.ticks;
+  check(endTick !== null, 'SPATIAL_REPLAY_TICK_RANGE_INVALID');
+  check(validInterval, 'SPATIAL_REPLAY_CHECKPOINT_INTERVAL_INVALID');
+  if (endTick !== null) check(final?.tick === endTick, 'SPATIAL_REPLAY_FINAL_TICK_MISMATCH');
+  if (initialValid && finalValid) check(final.worldId === initial.worldId, 'SPATIAL_REPLAY_FINAL_WORLD_MISMATCH');
+  let commands = null;
   if (!Array.isArray(bundle?.commands)) errors.push('SPATIAL_REPLAY_COMMANDS_INVALID');
-  else {
-    try { check(canonicalRoot(bundle.commands) === bundle.command_root, 'SPATIAL_REPLAY_COMMAND_ROOT_MISMATCH'); }
-    catch (error) { errors.push(`SPATIAL_REPLAY_COMMAND_ROOT_UNHASHABLE:${error.message}`); }
+  else if (endTick !== null) {
+    try {
+      const plan = normalizeCommands(initial, bundle.ticks, bundle.commands, {sort: false});
+      commands = plan.commands;
+      check(plan.commandRoot === bundle.command_root, 'SPATIAL_REPLAY_COMMAND_ROOT_MISMATCH');
+      // Preserve the recorded order of commands sharing a tick across locales.
+      check(bundle.commands.every((command, index) => Number.isSafeInteger(command.tick)
+        && (index === 0 || command.tick >= commands[index - 1].tick)), 'SPATIAL_REPLAY_COMMANDS_NON_CANONICAL');
+    } catch (error) {
+      errors.push(error.code ?? `SPATIAL_REPLAY_COMMAND_ROOT_UNHASHABLE:${error.message}`);
+    }
   }
   try { check(canonicalRoot(bundle?.metadata ?? {}) === bundle?.metadata_root, 'SPATIAL_REPLAY_METADATA_ROOT_MISMATCH'); }
   catch (error) { errors.push(`SPATIAL_REPLAY_METADATA_ROOT_UNHASHABLE:${error.message}`); }
@@ -290,20 +322,33 @@ function verifyBundleStructure(bundle) {
   checkProjection(errors, bundle?.initial_projection, 'SPATIAL_REPLAY_INITIAL_PROJECTION', bundle?.initial_projection?.scene_root, bundle?.initial_projection?.frame_root);
   checkProjection(errors, bundle?.final_projection, 'SPATIAL_REPLAY_FINAL_PROJECTION', bundle?.final_projection?.scene_root, bundle?.final_projection?.frame_root);
   check(Boolean(bundle?.final_causal_delta), 'SPATIAL_REPLAY_FINAL_CAUSAL_MISSING');
-  if (bundle?.final_snapshot && bundle?.final_causal_delta) {
-    const expectedFinalCausal = spatialEmbodimentSnapshotToCausalDelta(bundle.final_snapshot, bundle.initial_snapshot?.stateRoot);
+  if (initialValid && finalValid && bundle?.final_causal_delta) {
+    const expectedFinalCausal = spatialEmbodimentSnapshotToCausalDelta(final, initial.stateRoot);
     check(expectedFinalCausal.deltaRoot === bundle.final_causal_delta.deltaRoot, 'SPATIAL_REPLAY_FINAL_CAUSAL_ROOT_MISMATCH');
     check(bundle.final_causal_delta.tick === bundle.final_snapshot.tick, 'SPATIAL_REPLAY_FINAL_CAUSAL_TICK_MISMATCH');
   }
   if (!Array.isArray(bundle?.checkpoints) || bundle.checkpoints.length === 0) errors.push('SPATIAL_REPLAY_CHECKPOINTS_MISSING');
   else {
-    let priorTick = bundle.initial_snapshot?.tick ?? -1;
+    const expectedCount = endTick !== null && validInterval ? Math.ceil(bundle.ticks / interval) : null;
+    if (expectedCount !== null) check(bundle.checkpoints.length === expectedCount, 'SPATIAL_REPLAY_CHECKPOINT_COUNT_MISMATCH');
+    let priorTick = initial?.tick ?? -1;
     for (let index = 0; index < bundle.checkpoints.length; index += 1) {
       const checkpoint = bundle.checkpoints[index];
+      check(checkpoint?.format === SPATIAL_REPLAY_CHECKPOINT_FORMAT
+        && checkpoint?.version === SPATIAL_REPLAY_VERSION, `SPATIAL_REPLAY_CHECKPOINT_FORMAT_INVALID:${index}`);
       check(checkpoint?.index === index, `SPATIAL_REPLAY_CHECKPOINT_INDEX_INVALID:${index}`);
-      check(Number(checkpoint?.tick) > priorTick, `SPATIAL_REPLAY_CHECKPOINT_ORDER_INVALID:${index}`);
-      priorTick = Number(checkpoint?.tick);
-      check(verifySpatialEmbodimentSnapshot(checkpoint?.snapshot), `SPATIAL_REPLAY_CHECKPOINT_SNAPSHOT_INVALID:${index}`);
+      const currentTick = checkpoint?.tick;
+      check(Number.isSafeInteger(currentTick) && currentTick > priorTick, `SPATIAL_REPLAY_CHECKPOINT_ORDER_INVALID:${index}`);
+      if (expectedCount !== null) {
+        const expectedTick = index < expectedCount - 1 ? initial.tick + (index + 1) * interval : endTick;
+        check(currentTick === expectedTick, `SPATIAL_REPLAY_CHECKPOINT_SCHEDULE_MISMATCH:${index}`);
+      }
+      priorTick = currentTick;
+      const snapshotValid = verifySpatialEmbodimentSnapshot(checkpoint?.snapshot);
+      check(snapshotValid, `SPATIAL_REPLAY_CHECKPOINT_SNAPSHOT_INVALID:${index}`);
+      if (initialValid && snapshotValid) {
+        check(checkpoint.snapshot.worldId === initial.worldId, `SPATIAL_REPLAY_CHECKPOINT_WORLD_MISMATCH:${index}`);
+      }
       check(checkpoint?.snapshot?.stateRoot === checkpoint?.state_root, `SPATIAL_REPLAY_CHECKPOINT_STATE_ROOT_MISMATCH:${index}`);
       check(checkpoint?.snapshot?.tick === checkpoint?.tick, `SPATIAL_REPLAY_CHECKPOINT_TICK_MISMATCH:${index}`);
       try { check(canonicalRoot(checkpointRootPayload(checkpoint)) === checkpoint.checkpoint_root, `SPATIAL_REPLAY_CHECKPOINT_ROOT_MISMATCH:${index}`); }
@@ -311,18 +356,21 @@ function verifyBundleStructure(bundle) {
       checkProjection(errors, { scene: checkpoint?.scene, frame_plan: checkpoint?.frame_plan }, `SPATIAL_REPLAY_CHECKPOINT_${index}`, checkpoint?.scene_root, checkpoint?.frame_root);
       const causal = checkpoint?.causal_delta;
       if (!causal || causal.deltaRoot !== checkpoint?.causal_delta_root) errors.push(`SPATIAL_REPLAY_CHECKPOINT_CAUSAL_ROOT_MISMATCH:${index}`);
-      if (causal && checkpoint?.snapshot && checkpoint?.before_state_root) {
+      if (causal && snapshotValid && typeof checkpoint.before_state_root === 'string') {
         const expectedCausal = spatialEmbodimentSnapshotToCausalDelta(checkpoint.snapshot, checkpoint.before_state_root);
         if (expectedCausal.deltaRoot !== causal.deltaRoot) errors.push(`SPATIAL_REPLAY_CHECKPOINT_CAUSAL_CONTENT_MISMATCH:${index}`);
       }
-      if (bundle.commands && checkpoint?.cumulative_command_root) {
-        const tickCommands = bundle.commands.filter(command => command.tick === checkpoint.tick);
+      if (commands && checkpoint) {
+        const tickCommands = commands.filter(command => command.tick === checkpoint.tick);
         try { check(canonicalRoot(tickCommands) === checkpoint.command_root, `SPATIAL_REPLAY_CHECKPOINT_TICK_COMMAND_ROOT_MISMATCH:${index}`); }
         catch (error) { errors.push(`SPATIAL_REPLAY_CHECKPOINT_TICK_COMMAND_ROOT_UNHASHABLE:${index}:${error.message}`); }
-        const cumulative = bundle.commands.filter(command => command.tick <= checkpoint.tick);
+        const cumulative = commands.filter(command => command.tick <= checkpoint.tick);
         try { check(canonicalRoot(cumulative) === checkpoint.cumulative_command_root, `SPATIAL_REPLAY_CHECKPOINT_COMMAND_ROOT_MISMATCH:${index}`); }
         catch (error) { errors.push(`SPATIAL_REPLAY_CHECKPOINT_COMMAND_ROOT_UNHASHABLE:${index}:${error.message}`); }
       }
+    }
+    if (finalValid && endTick !== null) {
+      check(bundle.checkpoints.at(-1)?.state_root === final.stateRoot, 'SPATIAL_REPLAY_FINAL_CHECKPOINT_ROOT_MISMATCH');
     }
   }
   return errors;

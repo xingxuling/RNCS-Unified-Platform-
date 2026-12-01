@@ -103,6 +103,30 @@ test('tampering with a command or frame invalidates the replay bundle', () => {
   assert.ok(frameVerification.errors.some(error => error.includes('FRAME_INVALID') || error.includes('FRAME_ROOT_MISMATCH')));
 });
 
+test('archive verification requires a complete, canonical checkpoint schedule', () => {
+  const value = bundle({ticks:5,checkpointEvery:2});
+  assert.deepEqual(value.checkpoints.map(checkpoint => checkpoint.tick), [2,4,5]);
+  assert.equal(verifySpatialReplayBundle(value).deterministic, true);
+  const cases = [
+    [archive => {archive.ticks = '5';}, 'SPATIAL_REPLAY_TICK_RANGE_INVALID'],
+    [archive => {archive.checkpoint_every = 0;}, 'SPATIAL_REPLAY_CHECKPOINT_INTERVAL_INVALID'],
+    [archive => {archive.checkpoints.shift();}, 'SPATIAL_REPLAY_CHECKPOINT_COUNT_MISMATCH'],
+    [archive => {archive.checkpoints[0].tick += 1;}, 'SPATIAL_REPLAY_CHECKPOINT_SCHEDULE_MISMATCH:0'],
+    [archive => {archive.checkpoints[0].format = 'unsupported';}, 'SPATIAL_REPLAY_CHECKPOINT_FORMAT_INVALID:0'],
+    [archive => {archive.commands.reverse();}, 'SPATIAL_REPLAY_COMMANDS_NON_CANONICAL'],
+    [archive => {archive.commands[0].tick = 6;}, 'SPATIAL_REPLAY_COMMAND_TICK_INVALID'],
+    [archive => {archive.commands = {};}, 'SPATIAL_REPLAY_COMMANDS_INVALID'],
+  ];
+  for (const [mutate, expected] of cases) {
+    const archive = structuredClone(value);
+    mutate(archive);
+    const check = verifySpatialReplayBundle(archive, {replay:false,includeResult:true});
+    assert.equal(check.valid, false);
+    assert.equal(check.result, null);
+    assert.ok(check.errors.includes(expected), check.errors.join(','));
+  }
+});
+
 test('branches fork from a verified checkpoint and compare as counterfactual worlds', () => {
   const parent = bundle({ checkpointEvery: 1 });
   const left = createSpatialReplayBranch(parent, {
