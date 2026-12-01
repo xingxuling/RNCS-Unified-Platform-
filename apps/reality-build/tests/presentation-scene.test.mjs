@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createSpatialShowcaseScene,verifySpatialFrame} from '../../../packages/world/visual-state-runtime/dist/packages/spatial-reality-3d/src/index.js';
-import {createSpatialPresentationCandidate,createSpatialSequenceFrameProjection,verifySpatialPresentationCandidate,verifySpatialSequenceFrameProjection} from '../src/presentation-candidate.mjs';
+import {createSpatialPresentationCandidate,createSpatialSequenceAnimationPlayback,createSpatialSequenceFrameProjection,verifySpatialPresentationCandidate,verifySpatialSequenceAnimationPlayback,verifySpatialSequenceFrameProjection} from '../src/presentation-candidate.mjs';
 import {compileBoundPresentationScene} from '../src/runtime-evidence.mjs';
 import {normalizeSequence,evaluateSequence} from '@taowind/reality-studio-native';
 import {seal} from '../src/canonical.mjs';
@@ -186,6 +186,8 @@ test('a Studio animation clip can bind a differently named VSR animation', () =>
   assert.equal(projection.animation_layers[0].sequence_clip_id, 'actor:enter');
   const wrongClip = {...projection.animation_layers[0], sequence_clip_id: 'actor:exit'};
   assert.equal(verifySpatialSequenceFrameProjection(seal({...projection, animation_layers: [wrongClip]}, 'projection_root'), scene), false);
+  const wrongTime = {...projection.animation_layers[0], time_seconds: .3};
+  assert.equal(verifySpatialSequenceFrameProjection(seal({...projection, animation_layers: [wrongTime]}, 'projection_root'), scene), false);
 });
 
 test('Reality Build lowers a Studio camera cut through an explicit VSR camera binding',()=>{
@@ -285,4 +287,58 @@ test('a camera clip active through the Sequence endpoint releases the camera on 
     assert.equal(visible(19).frame_plan.camera.id, defaultCameraId);
     assert.equal(visible(19).sequence_camera_cut, null);
   }
+});
+
+test('Studio playback matches independently evaluated layers across overlap, gaps and sequence endpoints', () => {
+  const scene = createSpatialShowcaseScene();
+  const node = scene.nodes.find(entry => entry.meshId);
+  const shot = {...scene.cameras[0], id: 'camera:shot'};
+  scene.cameras.push(shot);
+  scene.animations = [['vsr:travel', 'translation', [[0, 0, 0], [2, 0, 0]]], ['vsr:rise', 'translation', [[0, 0, 0], [0, 2, 0]]]]
+    .map(([id, path, values]) => ({id, duration: 1, channels: [{nodeId: node.id, path, times: [0, 1], values}]}));
+  const sequence = normalizeSequence({sequence_id: 'sequence:animate', duration: .45, tracks: [
+    {track_id: 'camera', type: 'camera', clips: [{clip_id: 'shot', start: .1, duration: .15, payload: {camera_id: shot.id}}]},
+    {track_id: 'travel', type: 'animation', clips: [{clip_id: 'enter', start: .1, duration: .2}, {clip_id: 'exit', start: .405, duration: .045}]},
+    {track_id: 'rise', type: 'animation', clips: [{clip_id: 'jump', start: .2, duration: .1}]},
+  ]});
+  const animationBindings = [
+    {track_id: 'travel', sequence_clip_id: 'enter', clip_id: 'vsr:travel', loop: false},
+    {track_id: 'travel', sequence_clip_id: 'exit', clip_id: 'vsr:travel', loop: false, weight: .5},
+    {track_id: 'rise', sequence_clip_id: 'jump', clip_id: 'vsr:rise', mode: 'additive', weight: .25, node_ids: [node.id]},
+  ];
+  const sequenceAnimationPlayback = createSpatialSequenceAnimationPlayback({scene, sequence, animationBindings});
+  assert.deepEqual(sequenceAnimationPlayback.cuts.map(cut => [cut.tick, cut.animation_layers.length]), [[0, 0], [6, 1], [12, 2], [19, 0], [25, 1]]);
+  assert.equal(verifySpatialSequenceAnimationPlayback(sequenceAnimationPlayback, scene), true);
+  const sequenceCameraPlayback = createSpatialSequenceCameraPlayback({scene, sequence});
+  const options = {projectRoot: 'project:animate', scene, source: {kind: 'studio-sequence'}};
+  const candidate = createSpatialPresentationCandidate({...options, sequenceAnimationPlayback, sequenceCameraPlayback});
+  assert.equal(verifySpatialPresentationCandidate(JSON.parse(JSON.stringify(candidate))), true);
+  const compile = (value, tick, stepHz = 60) => compileBoundPresentationScene({}, {tick, stepHz, bodies: []}, null, null, value);
+  const animatedFrameRoots = new Set();
+  for (const tick of [0, 5, 6, 11, 12, 15, 16, 18, 19, 23, 24, 25, 27, 28]) {
+    const compiled = compile(candidate, tick);
+    const time = tick / 60;
+    const frame = evaluateSequence(sequence, time, {previousTime: time});
+    if (frame.presentation_state.length) {
+      const cameraBindings = frame.presentation_state.some(entry => entry.track_type === 'camera')
+        ? [{track_id: 'camera', clip_id: 'shot', camera_id: shot.id}] : [];
+      const projection = createSpatialSequenceFrameProjection({scene, sequence, frame, animationBindings, cameraBindings});
+      const staticFrame = compile(createSpatialPresentationCandidate({...options, sequenceFrameProjection: projection}), tick);
+      assert.deepEqual(compiled.animation_options, staticFrame.animation_options);
+      assert.equal(compiled.frame_plan.frameRoot, staticFrame.frame_plan.frameRoot);
+      animatedFrameRoots.add(compiled.frame_plan.animationRoot);
+    } else {
+      assert.deepEqual(compiled.animation_options.animationLayers, []);
+      assert.equal(compiled.frame_plan.camera.id, scene.activeCameraId);
+    }
+  }
+  assert.ok(animatedFrameRoots.size > 4);
+  assert.throws(() => compile(candidate, 0, 30), /SEQUENCE_CAMERA_PLAYBACK_CLOCK_MISMATCH/);
+  assert.throws(() => createSpatialSequenceAnimationPlayback({scene, sequence, animationBindings: animationBindings.slice(1)}), {code: 'REALITY_BUILD_SEQUENCE_ANIMATION_BINDING_MISSING'});
+  assert.throws(() => createSpatialPresentationCandidate({...options, sequenceAnimationPlayback, animationPolicy: {clip_id: 'vsr:travel'}}), {code: 'REALITY_BUILD_PRESENTATION_ANIMATION_OWNER_CONFLICT'});
+  const unrelatedCamera = createSpatialSequenceCameraPlayback({scene, sequence: normalizeSequence({...sequence, sequence_id: 'sequence:unrelated'})});
+  assert.throws(() => createSpatialPresentationCandidate({...options, sequenceAnimationPlayback, sequenceCameraPlayback: unrelatedCamera}), {code: 'SEQUENCE_PLAYBACK_SOURCE_MISMATCH'});
+  const forged = structuredClone(sequenceAnimationPlayback);
+  forged.cuts[1].animation_layers[0].start_seconds = .09;
+  assert.equal(verifySpatialSequenceAnimationPlayback(forged, scene), false);
 });

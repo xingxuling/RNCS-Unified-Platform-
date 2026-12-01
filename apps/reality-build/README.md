@@ -201,7 +201,13 @@ const candidate = createSpatialPresentationCandidate({
 });
 ```
 
-此功能覆盖镜头选择。镜头变换与焦距插值、时间线编辑及其他轨道类型仍各有独立的实现范围。
+镜头选择使用场景已有的变换和焦距。镜头插值以及时间线编辑各有独立的实现范围。
+
+### 固定 tick 动画播放
+
+`createSpatialSequenceAnimationPlayback({scene, sequence, stepHz, animationBindings})` 把 Studio 动画片段与 VSR 动画绑定。在每个 RSR tick，VSR 使用对应 Studio 片段从起点算起的局部时间，并按原有的 `weight`、`mode`、`loop` 和 `node_ids` 规则播放。重叠片段保留 Studio 轨道顺序，空档恢复场景的基础姿态。
+
+将返回值作为 `sequenceAnimationPlayback` 传入候选构造函数。镜头与动画可以一起播放，两份切换表须来自同一 Studio 序列并使用同一固定时钟。
 
 ## Audio target lowering archaeology（negative candidate）
 

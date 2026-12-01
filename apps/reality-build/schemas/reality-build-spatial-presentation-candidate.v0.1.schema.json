@@ -133,21 +133,40 @@
               }
             },
             "playback_root": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
-            "studio_sequence": {
-              "type": "object",
-              "required": ["format", "version", "sequence_id", "title", "fps", "duration", "tracks", "sequence_root"],
-              "properties": {
-                "format": {"const": "reality-studio.sequence.v1.7"},
-                "version": {"const": "1.7.0-alpha.1"},
-                "sequence_id": {"type": "string", "minLength": 1},
-                "title": {"type": "string"},
-                "fps": {"type": "number", "exclusiveMinimum": 0},
-                "duration": {"type": "number", "minimum": 0},
-                "tracks": {"type": "array", "items": {"type": "object"}},
-                "sequence_root": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
-              },
-              "additionalProperties": false
-            }
+            "studio_sequence": {"$ref": "#/$defs/studioSequence"}
+          },
+          "additionalProperties": false
+        },
+        "sequence_animation_playback": {
+          "type": "object",
+          "required": ["format", "version", "authority", "source", "sequence_id", "sequence_root", "step_hz", "duration_seconds", "end_tick", "cuts", "playback_root", "studio_sequence", "studio_bindings"],
+          "properties": {
+            "format": {"const": "reality-build.sequence-animation-playback.v0.1"},
+            "version": {"const": "0.1.0"},
+            "authority": {"const": "candidate-build-presentation-only"},
+            "source": {"const": "reality-studio.evaluateSequence"},
+            "sequence_id": {"type": "string", "minLength": 1},
+            "sequence_root": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+            "step_hz": {"type": "integer", "minimum": 1},
+            "duration_seconds": {"type": "number", "minimum": 0},
+            "end_tick": {"type": "integer", "minimum": 0},
+            "cuts": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": ["tick", "animation_layers", "studio_frame_root"],
+                "properties": {
+                  "tick": {"type": "integer", "minimum": 0},
+                  "animation_layers": {"type": "array", "items": {"$ref": "#/$defs/sequenceAnimationBinding"}},
+                  "studio_frame_root": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+                },
+                "additionalProperties": false
+              }
+            },
+            "playback_root": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+            "studio_sequence": {"$ref": "#/$defs/studioSequence"},
+            "studio_bindings": {"type": "array", "items": {"$ref": "#/$defs/sequenceAnimationBinding"}}
           },
           "additionalProperties": false
         },
@@ -157,5 +176,37 @@
       "additionalProperties": true
     }
   },
-  "additionalProperties": true
+  "additionalProperties": true,
+  "$defs": {
+    "studioSequence": {
+      "type": "object",
+      "required": ["format", "version", "sequence_id", "title", "fps", "duration", "tracks", "sequence_root"],
+      "properties": {
+        "format": {"const": "reality-studio.sequence.v1.7"},
+        "version": {"const": "1.7.0-alpha.1"},
+        "sequence_id": {"type": "string", "minLength": 1},
+        "title": {"type": "string"},
+        "fps": {"type": "number", "exclusiveMinimum": 0},
+        "duration": {"type": "number", "minimum": 0},
+        "tracks": {"type": "array", "items": {"type": "object"}},
+        "sequence_root": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+      },
+      "additionalProperties": false
+    },
+    "sequenceAnimationBinding": {
+      "type": "object",
+      "required": ["track_id", "clip_id", "weight", "loop", "mode"],
+      "properties": {
+        "track_id": {"type": "string", "minLength": 1},
+        "clip_id": {"type": "string", "minLength": 1},
+        "sequence_clip_id": {"type": "string", "minLength": 1},
+        "weight": {"type": "number", "minimum": 0, "maximum": 1},
+        "loop": {"type": "boolean"},
+        "mode": {"enum": ["override", "additive"]},
+        "node_ids": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "start_seconds": {"type": "number"}
+      },
+      "additionalProperties": false
+    }
+  }
 }

@@ -1,6 +1,11 @@
 import { normalizeSequence, sampleSequenceFrames } from '@taowind/reality-studio-native';
 import { BuildError } from './canonical.mjs';
 
+export function sequencePlaybackSourcesMatch(camera, animation) {
+  return !camera || !animation || (camera.sequence_id === animation.sequence_id
+    && camera.sequence_root === animation.sequence_root && camera.step_hz === animation.step_hz);
+}
+
 export function normalizeSequencePlaybackSource(sequence, stepHz, trackType) {
   const code = `SEQUENCE_${trackType.toUpperCase()}_PLAYBACK`;
   if (sequence?.format !== 'reality-studio.sequence.v1.7' || sequence.version !== '1.7.0-alpha.1'
@@ -55,4 +60,18 @@ export function selectSequencePlaybackCut(playback, tick) {
     else right = middle;
   }
   return cuts[left - 1];
+}
+
+export function sequenceAnimationPlaybackOptions(playback, tick, cut = selectSequencePlaybackCut(playback, tick)) {
+  const time = tick / playback.step_hz;
+  return {
+    animationLayers: (cut?.animation_layers ?? []).map(layer => ({
+      clipId: layer.clip_id,
+      timeSeconds: Math.max(0, time - layer.start_seconds),
+      weight: layer.weight,
+      loop: layer.loop,
+      mode: layer.mode,
+      ...(layer.node_ids ? {nodeIds: [...layer.node_ids]} : {}),
+    })),
+  };
 }
