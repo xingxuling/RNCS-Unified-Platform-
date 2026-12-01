@@ -205,6 +205,50 @@
       },
       "additionalProperties": false
     },
+    "physicalJoint": {
+      "type": "object",
+      "required": ["id", "type", "bodyA", "bodyB"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "bodyA": { "$ref": "#/$defs/id" },
+        "bodyB": { "$ref": "#/$defs/id" },
+        "enabled": { "type": "boolean" },
+        "breakForce": { "type": "integer" }
+      },
+      "oneOf": [
+        {
+          "required": ["restLength"],
+          "properties": {
+            "type": { "const": "distance" },
+            "restLength": { "type": "integer" },
+            "stiffnessQ": { "type": "integer" },
+            "dampingQ": { "type": "integer" }
+          }
+        },
+        {
+          "properties": {
+            "type": { "const": "ball" },
+            "localAnchorA": { "$ref": "#/$defs/vector3" },
+            "localAnchorB": { "$ref": "#/$defs/vector3" },
+            "stiffnessQ": { "type": "integer" },
+            "dampingQ": { "type": "integer" }
+          }
+        },
+        {
+          "properties": {
+            "type": { "const": "hinge" },
+            "localAnchorA": { "$ref": "#/$defs/vector3" },
+            "localAnchorB": { "$ref": "#/$defs/vector3" },
+            "axis": { "$ref": "#/$defs/vector3" },
+            "motorSpeedDeg": { "type": "integer" },
+            "maxMotorTorque": { "type": "integer" },
+            "lowerAngleDeg": { "type": "integer" },
+            "upperAngleDeg": { "type": "integer" }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
     "physicalBodyState": {
       "type": "object",
       "required": ["format", "coordinateSystem", "positionUnit", "bodies"],
@@ -212,7 +256,8 @@
         "format": { "const": "taowind.world-body.physical-state.v0.1" },
         "coordinateSystem": { "const": "right-handed-y-up" },
         "positionUnit": { "const": "millimetre" },
-        "bodies": { "type": "array", "items": { "$ref": "#/$defs/physicalBody" } }
+        "bodies": { "type": "array", "items": { "$ref": "#/$defs/physicalBody" } },
+        "joints": { "type": "array", "items": { "$ref": "#/$defs/physicalJoint" } }
       },
       "additionalProperties": false
     },

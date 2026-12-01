@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { compileReality } from '@taowind/reality-computation-language';
+import { SpatialEmbodimentWorld } from '@taowind/reality-simulation-runtime/spatial-embodiment';
 import { semanticHash } from '@taowind/world-body-ir';
 import { minimalWorldBodyIR } from '../../world-body-ir/examples/minimal-world-body.mjs';
 import {
@@ -71,6 +72,28 @@ test('generated RSR config preserves real protocol, units, bodies, and authority
   assert.equal(config.bodies.find(body => body.id === 'body:hero').position.y, 1500);
   assert.equal(config.reality.realityRoot, declaration.world.sourceRealityRoot);
   assert.equal(config.reality.evidenceRoot, compilation.ir.roots.worldBodyRoot);
+});
+
+test('generated RSR world executes a declared joint and retains the other variants', async () => {
+  const bodyA = 'body:hero';
+  const bodyB = 'body:floor';
+  const input = {...declaration, joints: [
+    {id: 'joint:distance', type: 'distance', bodyA, bodyB, restLength: 500, stiffnessQ: 850_000},
+    {id: 'joint:ball', type: 'ball', bodyA, bodyB, localAnchorA: {x: 10, y: 20, z: 30}, enabled: false},
+    {id: 'joint:hinge', type: 'hinge', bodyA, bodyB, axis: {x: 1_000_000, y: 0, z: 0}, motorSpeedDeg: 500, enabled: false},
+  ]};
+  const bundle = generateWorldBodyArtifacts(input);
+  assert.equal(bundle.manifest.metrics.physicalJointCount, 3);
+  assert.equal(verifyGeneratedArtifactBundle(bundle), true);
+  const configSource = bundle.artifacts.find(item => item.path === 'rsr-world-config.generated.mjs').content;
+  const {rsrWorldConfig} = await import(`data:text/javascript;base64,${Buffer.from(configSource).toString('base64')}`);
+  assert.deepEqual(rsrWorldConfig.joints, bundle.ir.physicalBodyState.joints);
+  const snapshot = new SpatialEmbodimentWorld(rsrWorldConfig).step().snapshot;
+  assert.ok(snapshot.joints.find(joint => joint.id === 'joint:distance').lastForce > 0);
+  assert.equal(snapshot.joints.find(joint => joint.id === 'joint:hinge').motorSpeedDeg, 500);
+  const unbound = new SpatialEmbodimentWorld({...rsrWorldConfig, joints: []}).step().snapshot;
+  assert.notEqual(unbound.jointRoot, snapshot.jointRoot);
+  assert.notDeepEqual(unbound.bodies.find(body => body.id === bodyA).position, snapshot.bodies.find(body => body.id === bodyA).position);
 });
 
 test('generated RCL artifact compiles with the repository real RCL compiler', () => {

@@ -34,6 +34,9 @@ function assertReferenceState(state) {
 export function worldBodyToRsrReferenceState(ir) {
   const verification = verifyWorldBodyIR(ir);
   if (!verification.ok) throw Object.assign(new Error('RSR_FORMAL_WBIR_INVALID'), { code: 'RSR_FORMAL_WBIR_INVALID', details: verification.errors });
+  if (ir.physicalBodyState.joints?.length) {
+    throw Object.assign(new Error('RSR_FORMAL_JOINT_SOLVER_UNSUPPORTED'), {code: 'RSR_FORMAL_JOINT_SOLVER_UNSUPPORTED'});
+  }
   return sealState({
     format: RSR_REFERENCE_STATE_FORMAT,
     theoryVersion: RSR_FORMAL_THEORY_VERSION,

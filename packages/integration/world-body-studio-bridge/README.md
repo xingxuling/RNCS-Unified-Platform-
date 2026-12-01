@@ -21,6 +21,8 @@ The current donor now consumes dynamic mass through the shared optional `spatial
 Each imported instance attaches to its RSR body node in the VSR scene. The attachment carries the World Body visual offset, and the imported asset retains its authored local transform. The receipt binds the payload and attachment, and the verifier checks the parent pose against the final RSR snapshot.
 Pass the original Unified Project as `studioProject` to load embedded GLBs from its asset registry. The bridge verifies each referenced payload against the World Body before requesting it through the Reality Cell asset streamer.
 
+Studio joints enter the World Body physical state and the generated RSR configuration. Aether resolves the same physical body IDs to its entity rows. Previously compiled Studio candidates can still load joint definitions from their verified sidecars.
+
 Studio distance, ball, and hinge constraints use `spatial.joints.items`.
 Each item is attached to its first body's row, with both body references
 translated to the projected entity IDs. The RSR materializer validates the

@@ -49,6 +49,12 @@ const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/;
 const AUTHORITY_CLASSES = new Set(['candidate', 'authoritative-snapshot', 'committed-generation']);
 const BODY_KINDS = new Set(['static', 'kinematic', 'dynamic']);
 const SHAPE_KINDS = new Set(['sphere', 'box', 'capsule', 'convex', 'heightfield']);
+const JOINT_FIELDS = new Map([
+  ['distance', ['restLength', 'stiffnessQ', 'dampingQ']],
+  ['ball', ['localAnchorA', 'localAnchorB', 'stiffnessQ', 'dampingQ']],
+  ['hinge', ['localAnchorA', 'localAnchorB', 'axis', 'motorSpeedDeg', 'maxMotorTorque', 'lowerAngleDeg', 'upperAngleDeg']],
+]);
+const JOINT_VECTOR_FIELDS = new Set(['localAnchorA', 'localAnchorB', 'axis']);
 const TEMPORAL_MODES = new Set(['hold', 'interpolate', 'extrapolate', 'snap']);
 const RESIDENCY = new Set(['unloaded', 'requested', 'resident', 'evicted']);
 const ASSET_KINDS = new Set(['mesh', 'material', 'texture', 'animation', 'shader', 'audio']);
@@ -278,6 +284,29 @@ function validateAuthority(ir, errors) {
   }
 }
 
+function validatePhysicalJoints(state, bodies, errors) {
+  if (state.joints === undefined) return;
+  const jointsPath = '/physicalBodyState/joints';
+  for (const [id, joint] of unique(state.joints, jointsPath, 'id', errors)) {
+    const path = `${jointsPath}/${id}`;
+    push(errors, joint.bodyA !== joint.bodyB && bodies.has(joint.bodyA) && bodies.has(joint.bodyB),
+      'WBIR_JOINT_BODIES_INVALID', path, 'joint must refer to two distinct physical bodies');
+    const fields = JOINT_FIELDS.get(joint.type);
+    push(errors, Boolean(fields), 'WBIR_JOINT_TYPE_INVALID', `${path}/type`, 'joint must be distance, ball, or hinge');
+    if (!fields) continue;
+    const allowed = new Set(['id', 'type', 'bodyA', 'bodyB', 'enabled', 'breakForce', ...fields]);
+    for (const field of Object.keys(joint)) {
+      push(errors, allowed.has(field), 'WBIR_JOINT_FIELD_INVALID', `${path}/${field}`, 'field is not part of this joint type');
+    }
+    for (const field of ['breakForce', ...fields]) {
+      if (joint[field] === undefined && field !== 'restLength') continue;
+      if (JOINT_VECTOR_FIELDS.has(field)) validateVector3(joint[field], `${path}/${field}`, errors);
+      else push(errors, Number.isSafeInteger(joint[field]), 'WBIR_JOINT_INTEGER_REQUIRED', `${path}/${field}`, 'expected a safe integer');
+    }
+    if (joint.enabled !== undefined) push(errors, typeof joint.enabled === 'boolean', 'WBIR_JOINT_ENABLED_INVALID', `${path}/enabled`, 'enabled must be a boolean');
+  }
+}
+
 function validatePhysical(ir, errors) {
   const state = ir.physicalBodyState;
   if (!isRecord(state)) return new Map();
@@ -350,6 +379,7 @@ function validatePhysical(ir, errors) {
       }
     }
   }
+  validatePhysicalJoints(state, bodies, errors);
   return bodies;
 }
 
@@ -607,6 +637,10 @@ function normalizeWorldCollections(value) {
     fixtures: sortBy(body.fixtures, item => item.id),
     ...(body.tags === undefined ? {} : { tags: sortBy(body.tags, item => item) }),
   }));
+  if (Array.isArray(output.physicalBodyState.joints)) {
+    if (output.physicalBodyState.joints.length === 0) delete output.physicalBodyState.joints;
+    else output.physicalBodyState.joints = sortBy(output.physicalBodyState.joints, item => item?.id);
+  }
   output.visualBodyState.bodies = sortBy(output.visualBodyState.bodies, item => item.id).map(body => ({
     ...body,
     nodes: sortBy(body.nodes, item => item.id).map(node => ({

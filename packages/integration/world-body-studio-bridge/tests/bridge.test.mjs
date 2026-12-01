@@ -168,6 +168,9 @@ test('Aether projection preserves every World Body fixture through the shared co
 test('Aether projection lowers verified Studio assets, joint constraints and network observer relevance', async () => {
   const { project, networkCompilation } = fixture({authoredJoints: true});
   const bundle = compileStudioWorldBodyCandidate(project, { networkCompilation });
+  const generatedRsr = compileRsrWorldConfig(bundle.worldBody.compilation, bundle.declaration);
+  assert.deepEqual(generatedRsr.joints, bundle.worldBody.ir.physicalBodyState.joints);
+  assert.deepEqual(generatedRsr.joints.map(item => item.type), ['ball', 'distance', 'hinge']);
   const asset = assetRuntime(project, 'asset:studio-network-player');
   const bodyIds = bundle.worldBody.ir.physicalBodyState.bodies.map(body => body.entityId);
   const result = await projectStudioWorldBodyCandidateToRealityCell(bundle, {

@@ -47,6 +47,32 @@ test('minimal World Body IR seals and verifies every component root', () => {
   assert.equal(Object.keys(minimalWorldBodyIR.roots).length, 10);
 });
 
+test('physical joints are rooted and reject invalid body references and variant fields', () => {
+  const input = inputClone();
+  const distance = {id: 'joint:rope', type: 'distance', bodyA: 'body:hero', bodyB: 'body:floor', restLength: 750};
+  const ball = {id: 'joint:ball', type: 'ball', bodyA: 'body:hero', bodyB: 'body:floor', localAnchorA: {x: 10, y: 20, z: 30}};
+  input.physicalBodyState.joints = [distance, ball];
+  const ir = createWorldBodyIR(input);
+  assert.equal(verifyWorldBodyIR(ir).ok, true);
+  assert.deepEqual(ir.physicalBodyState.joints.map(joint => joint.id), [ball.id, distance.id]);
+  assert.notEqual(ir.roots.physicalBodyRoot, minimalWorldBodyIR.roots.physicalBodyRoot);
+  assert.equal(ir.roots.authorityStateRoot, minimalWorldBodyIR.roots.authorityStateRoot);
+  input.physicalBodyState.joints.reverse();
+  assert.equal(createWorldBodyIR(input).roots.worldBodyRoot, ir.roots.worldBodyRoot);
+  const checks = [
+    [{...distance, bodyB: 'body:unavailable'}, 'WBIR_JOINT_BODIES_INVALID'],
+    [{...distance, bodyB: 'body:hero'}, 'WBIR_JOINT_BODIES_INVALID'],
+    [{...distance, localAnchorA: {x: 0, y: 0, z: 0}}, 'WBIR_JOINT_FIELD_INVALID'],
+    [{id: distance.id, type: 'distance', bodyA: distance.bodyA, bodyB: distance.bodyB}, 'WBIR_JOINT_INTEGER_REQUIRED'],
+  ];
+  for (const [joint, code] of checks) {
+    input.physicalBodyState.joints = [joint];
+    expectCode(() => createWorldBodyIR(input), code);
+  }
+  input.physicalBodyState.joints = [distance, distance];
+  expectCode(() => createWorldBodyIR(input), 'WBIR_ID_DUPLICATE');
+});
+
 test('unordered declaration collections normalize to one world root', () => {
   const reversed = inputClone();
   reversed.authorityState.capabilityScopes.reverse();

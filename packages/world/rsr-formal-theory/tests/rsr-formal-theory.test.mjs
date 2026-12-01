@@ -37,6 +37,13 @@ test('RSR reference fixture closes every executable theorem', async () => {
   assert.equal(bundle.receipts.find(receipt => receipt.theorem.id === 'RSR-T5.3').status, 'UNVERIFIED');
 });
 
+test('the RSR reference excludes worlds that require a physical joint solver', () => {
+  const input = structuredClone(minimalWorldBodyInput);
+  input.physicalBodyState.joints = [{id: 'joint:test', type: 'distance', bodyA: 'body:hero', bodyB: 'body:floor', restLength: 500}];
+  const ir = createWorldBodyIR(input);
+  assert.throws(() => worldBodyToRsrReferenceState(ir), {code: 'RSR_FORMAL_JOINT_SOLVER_UNSUPPORTED'});
+});
+
 test('fixed-step replay is deterministic and static body is unchanged', () => {
   const state = worldBodyToRsrReferenceState(minimalWorldBodyIR);
   const first = rsrReferenceStep(state, []);

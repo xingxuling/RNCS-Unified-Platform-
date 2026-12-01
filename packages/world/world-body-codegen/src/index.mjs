@@ -150,7 +150,7 @@ export function compileWorldDeclaration(declaration) {
       ...(world.proposalRoot === undefined ? {} : { proposalRoot: world.proposalRoot }),
       ...(world.commitRoot === undefined ? {} : { commitRoot: world.commitRoot }),
     },
-    physicalBodyState: { bodies: physicalBodies },
+    physicalBodyState: { bodies: physicalBodies, ...(declaration.joints === undefined ? {} : {joints: declaration.joints}) },
     visualBodyState: { bodies: visualBodies },
     temporalPresentationState: { clock: { tick: world.tick, tickHz: world.tickHz }, policies },
     assetState: { assets: declaration.assets ?? [] },
@@ -213,6 +213,7 @@ export function compileRsrWorldConfig(compilation, declaration) {
     maxSubsteps: declaration.world.solver?.maxSubsteps ?? 16,
     ...(declaration.world.solver?.broadPhaseCellSize === undefined ? {} : {broadPhaseCellSize: declaration.world.solver.broadPhaseCellSize}),
     ...(declaration.world.solver?.contactPersistenceDistance === undefined ? {} : {contactPersistenceDistance: declaration.world.solver.contactPersistenceDistance}),
+    ...(ir.physicalBodyState.joints === undefined ? {} : {joints: ir.physicalBodyState.joints}),
     bodies: ir.physicalBodyState.bodies.map(body => ({
       id: body.id,
       kind: body.kind,
@@ -388,7 +389,8 @@ test('generated specialization roots and rollback/network runtime close', () => 
   assert.equal(temporalRoot, expectedWorldBodyRoot);
   assert.equal(visualBindings.length, ${ir.bodyMaps.length});
   assert.equal(temporalBindings.length, ${ir.bodyMaps.length});
-  const authority = new SpatialEmbodimentWorld(rsrWorldConfig).snapshot();
+  const authority = new SpatialEmbodimentWorld(rsrWorldConfig).snapshot();${ir.physicalBodyState.joints ? `
+  assert.deepEqual(authority.joints.map(({id}) => id).sort(), ${JSON.stringify(ir.physicalBodyState.joints.map(joint => joint.id).sort())});` : ''}
   const frame = createAuthoritativeStateFrame(authority, { reason: 'generated-runtime-test' });
   const snapshot = createRollbackSnapshot(frame);
   const serialized = serializeNetworkSnapshot(frame);
@@ -444,6 +446,7 @@ export function generateWorldBodyArtifacts(declaration) {
     metrics: {
       entityCount: ir.bodyMaps.length,
       physicalBodyCount: ir.physicalBodyState.bodies.length,
+      ...(ir.physicalBodyState.joints === undefined ? {} : {physicalJointCount: ir.physicalBodyState.joints.length}),
       visualBodyCount: ir.visualBodyState.bodies.length,
       generatedBindingCount: bindings.length,
       eventRouteCount: ir.worldEventState.events.reduce((count, event) => count + event.routes.length, 0),
@@ -476,6 +479,7 @@ function stableIdentifiers(ir) {
     ir.worldId,
     ...ir.bodyMaps.flatMap(map => [map.entityId, map.physicalBodyRef, map.visualBodyRef, map.temporalPolicyRef]),
     ...ir.physicalBodyState.bodies.flatMap(body => [body.id, ...body.fixtures.map(fixture => fixture.id)]),
+    ...(ir.physicalBodyState.joints ?? []).map(joint => joint.id),
     ...ir.visualBodyState.bodies.flatMap(body => [body.id, ...body.nodes.flatMap(node => [node.id, node.assetRef, node.materialRef])]),
     ...ir.temporalPresentationState.policies.map(policy => policy.id),
     ...ir.assetState.assets.map(asset => asset.id),

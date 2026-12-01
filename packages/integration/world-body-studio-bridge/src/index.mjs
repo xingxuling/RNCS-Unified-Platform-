@@ -461,6 +461,7 @@ function createDeclaration(project, options = {}) {
     },
     assets: declarationAssets,
     entities,
+    ...(sourceWorld.joints?.length ? {joints: clone(sourceWorld.joints)} : {}),
     observers: [],
     events: authoredEvents,
     renderGraphs: [],
@@ -733,9 +734,11 @@ async function createEmbeddedAetherAssetRuntime(bundle, project, instances) {
 }
 
 function aetherJointBindings(bundle) {
-  const ids = new Map(bundle.worldBody.ir.physicalBodyState.bodies.map(body => [body.id, body.entityId]));
-  const {joints: sourceJoints, joint_count: expectedCount = 0} = bundle.sidecar.preserved_source_facets ?? {};
-  const joints = Array.isArray(sourceJoints) ? sourceJoints : [];
+  const state = bundle.worldBody.ir.physicalBodyState;
+  const ids = new Map(state.bodies.map(body => [body.id, body.entityId]));
+  const {joints: sourceJoints, joint_count: legacyCount = 0} = bundle.sidecar.preserved_source_facets ?? {};
+  const joints = state.joints ?? (Array.isArray(sourceJoints) ? sourceJoints : []);
+  const expectedCount = state.joints?.length ?? legacyCount;
   const byOwner = new Map();
   const unbound = [];
   const counts = new Map();
