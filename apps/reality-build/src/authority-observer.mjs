@@ -4,6 +4,7 @@ import {buildSync} from 'esbuild';
 import {BuildError, sha256} from './canonical.mjs';
 
 export const AUTHORITY_OBSERVER_ENDPOINT = '/network/authority/observer/';
+export const AUTHORITY_OBSERVER_EVENTS_ENDPOINT = `${AUTHORITY_OBSERVER_ENDPOINT}events`;
 export const AUTHORITY_SESSION_PREFIX = 'build-network-authority:';
 export const AUTHORITY_OBSERVER_ASSETS = Object.freeze({
   'authority-observer/index.html': 'text/html; charset=utf-8',

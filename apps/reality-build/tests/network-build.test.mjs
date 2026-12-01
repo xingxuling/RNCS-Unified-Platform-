@@ -10,7 +10,7 @@ import { buildProject, verifyBuild, verifyTarget } from '../src/builder.mjs';
 import { readJson, rootHash, seal, sha256File, verifySeal, writeJson } from '../src/canonical.mjs';
 import { createHeadlessAuthorityLifecycle } from '../src/targets.mjs';
 import {HEADLESS_RUNTIME_FILE} from '../src/headless-runtime.mjs';
-import {AUTHORITY_OBSERVER_ASSETS, AUTHORITY_OBSERVER_ENDPOINT} from '../src/authority-observer.mjs';
+import {AUTHORITY_OBSERVER_ASSETS, AUTHORITY_OBSERVER_ENDPOINT, AUTHORITY_OBSERVER_EVENTS_ENDPOINT} from '../src/authority-observer.mjs';
 import {authoritySnapshotEtag} from '@taowind/reality-network-runtime/authority-snapshot';
 
 function waitForHeadlessAddress(child) {
@@ -53,6 +53,26 @@ async function requestJson(url, method = 'GET', payload) {
   const body = await response.json();
   assert.equal(response.ok, true, JSON.stringify(body));
   return body;
+}
+
+function readSnapshotEvents(reader) {
+  const decoder = new TextDecoder();
+  let pending = '';
+  return async () => {
+    for (;;) {
+      const end = pending.indexOf('\n\n');
+      if (end !== -1) {
+        const frame = pending.slice(0, end);
+        pending = pending.slice(end + 2);
+        const data = /^event: snapshot\ndata: (.+)$/.exec(frame)?.[1];
+        if (data) return JSON.parse(data);
+        continue;
+      }
+      const {done, value} = await reader.read();
+      assert.equal(done, false, 'Authority event stream closed');
+      pending += decoder.decode(value, {stream: true});
+    }
+  };
 }
 
 function requestPeer(child, operation, fields = {}) {
@@ -178,7 +198,7 @@ test('Reality Build boots a bundled headless target outside the workspace and re
       '/network/disconnect', '/network/reconnect', '/network/authority/health',
       '/network/authority/join', '/network/authority/input', '/network/authority/tick',
       '/network/authority/snapshot', '/network/authority/delta',
-      '/network/authority/checkpoint', '/network/authority/recover', AUTHORITY_OBSERVER_ENDPOINT,
+      '/network/authority/checkpoint', '/network/authority/recover', AUTHORITY_OBSERVER_ENDPOINT, AUTHORITY_OBSERVER_EVENTS_ENDPOINT,
     ]);
     assert.equal(targetManifest.network_runtime_mode, 'loopback-local-candidate');
     assert.equal(targetManifest.network_checkpoint_mode, 'node-local-file-candidate');
@@ -289,7 +309,25 @@ test('Reality Build boots a bundled headless target outside the workspace and re
     assert.equal(futureBody.rejection.code, 'INPUT_TOO_FAR_FUTURE');
     const accepted = await authorityClient.submitInput({ type: 'move', x: -1_000_000, z: 0 });
     assert.equal(accepted.accepted, true);
-    const authorityTick = await authorityClient.tick(1);
+    const eventsUrl = baseUrl + AUTHORITY_OBSERVER_EVENTS_ENDPOINT;
+    assert.equal((await fetch(eventsUrl, {method:'POST'})).status, 404);
+    const events = await fetch(eventsUrl, {signal: AbortSignal.timeout(15_000)});
+    assert.equal(events.status, 200);
+    assert.match(events.headers.get('content-type'), /^text\/event-stream/);
+    assert.equal(events.headers.get('cache-control'), 'no-store');
+    const reader = events.body.getReader();
+    const nextSnapshotEvent = readSnapshotEvents(reader);
+    let authorityTick, advancedRevision;
+    try {
+      assert.deepEqual(await nextSnapshotEvent(), {
+        tick: initialSnapshot.tick, stateRoot: initialSnapshot.stateRoot,
+        serverReceiptRoot: initialSnapshot.serverReceiptRoot, etag: firstTag,
+      });
+      authorityTick = await authorityClient.tick(1);
+      advancedRevision = await nextSnapshotEvent();
+    } finally {
+      await reader.cancel();
+    }
     assert.equal(authorityTick.reconciliation.converged, true);
     const advanced = await fetch(snapshotUrl, {headers:{'if-none-match': firstTag}});
     assert.equal(advanced.status, 200);
@@ -297,6 +335,10 @@ test('Reality Build boots a bundled headless target outside the workspace and re
     const advancedSnapshot = JSON.parse(advancedBytes);
     assert.equal(advancedSnapshot.stateRoot, authorityTick.snapshot.stateRoot);
     assert.equal(advanced.headers.get('etag'), authoritySnapshotEtag(advancedSnapshot));
+    assert.deepEqual(advancedRevision, {
+      tick: advancedSnapshot.tick, stateRoot: advancedSnapshot.stateRoot,
+      serverReceiptRoot: advancedSnapshot.serverReceiptRoot, etag: advanced.headers.get('etag'),
+    });
     assert.notEqual(advanced.headers.get('etag'), firstTag);
     assert.equal(await (await fetch(snapshotUrl)).text(), advancedBytes);
     const idleBatch = await authorityClient.tick(3);
@@ -406,10 +448,22 @@ test('Reality Build boots a bundled headless target outside the workspace and re
     fs.rmSync(`${checkpointFile}.tmp`);
 
     fs.writeFileSync(checkpointFile, JSON.stringify(savedCheckpoint));
-    const checkpointRecovered = await requestJson(`${baseUrl}/network/authority/recover`, 'POST', {});
-    assert.equal(checkpointRecovered.status, 'RECOVERED_CANDIDATE');
-    assert.equal(checkpointRecovered.checkpointRoot, savedAuthorityRoot);
-    assert.equal(checkpointRecovered.receipt.candidateOnly, true);
+    const restartedStream = await fetch(baseUrl + AUTHORITY_OBSERVER_EVENTS_ENDPOINT, {signal: AbortSignal.timeout(15_000)});
+    assert.equal(restartedStream.status, 200);
+    const restartedReader = restartedStream.body.getReader();
+    const nextRestartedEvent = readSnapshotEvents(restartedReader);
+    try {
+      assert.equal((await nextRestartedEvent()).tick, 0);
+      const checkpointRecovered = await requestJson(`${baseUrl}/network/authority/recover`, 'POST', {});
+      assert.equal(checkpointRecovered.status, 'RECOVERED_CANDIDATE');
+      assert.equal(checkpointRecovered.checkpointRoot, savedAuthorityRoot);
+      assert.equal(checkpointRecovered.receipt.candidateOnly, true);
+      const recoveredRevision = await nextRestartedEvent();
+      assert.equal(recoveredRevision.tick, savedCheckpoint.tick);
+      assert.equal(recoveredRevision.stateRoot, savedCheckpoint.stateRoot);
+    } finally {
+      await restartedReader.cancel();
+    }
     let dropNextInputResponse = false;
     const resumedClient = new HttpAuthorityClient({ baseUrl, fetchImpl: async (url, options) => {
       const response = await fetch(url, options);

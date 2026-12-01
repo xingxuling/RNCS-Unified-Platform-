@@ -355,7 +355,7 @@ Unified Project.project.network
 
 `replay-bundle` 也带有独立的 Node 运行时。复制完整回放目录后，用 `node verify-replay.mjs` 校验行为与空间回放。
 
-无头服务的 `/network/authority/observer/` 会读取并验证权威快照。快照接口支持 `ETag` 和 `If-None-Match`。状态和权威 tick 回执沿用同一版本时，接口返回 `304`，观察页继续显示已验证的画面。
+无头服务的 `/network/authority/observer/` 会读取并验证权威快照。观察页通过 `/network/authority/observer/events` 接收版本变更通知，再独立读取并验证快照。事件连接不可用时会定时读取。快照接口支持 `ETag` 和 `If-None-Match`。状态和权威 tick 回执沿用同一版本时，接口返回 `304`，观察页继续显示已验证的画面。
 
 这是 `CANDIDATE_LOCAL_HTTP_AUTHORITY_VERIFIED`，不是 WAN、真实跨设备/跨节点 transport、安全密钥、压测、生产部署或 release promotion 证据。Web/Android embedded targets 只保持自身的 presentation/runtime 路径，没有被静默改成网络客户端。
 

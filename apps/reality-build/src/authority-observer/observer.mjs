@@ -13,10 +13,14 @@ const world = document.querySelector('#world');
 const tick = document.querySelector('#tick');
 const stateRoot = document.querySelector('#state-root');
 const snapshotUrl = new URL('../snapshot', import.meta.url);
+const eventsUrl = new URL('./events', import.meta.url);
 const pollInterval = 1500;
 let current = null;
 let inFlight = false;
-let timer;
+let refreshRequested = false;
+let eventStream = null;
+let streamReady = false;
+let timer = null;
 
 function showStatus(message, failed = false) {
   if (status.textContent !== message) status.textContent = message;
@@ -27,12 +31,43 @@ function showLiveStatus(assets) {
   showStatus(assets.unavailable ? 'Live · Snapshot verified · Authored assets unavailable' : 'Live · Snapshot verified', assets.unavailable);
 }
 
-async function refresh() {
-  if (inFlight) return;
+function cancelPoll() {
   clearTimeout(timer);
+  timer = null;
+}
+
+function connectEvents() {
+  if (document.hidden || eventStream || typeof EventSource !== 'function') return;
+  const source = new EventSource(eventsUrl);
+  eventStream = source;
+  source.addEventListener('snapshot', event => {
+    if (source !== eventStream) return;
+    let revision;
+    try { revision = JSON.parse(event.data); } catch { return; }
+    if (!revision || !Number.isSafeInteger(revision.tick) || revision.tick < 0) return;
+    const tag = authoritySnapshotEtag(revision);
+    if (!tag || tag !== revision.etag) return;
+    streamReady = true;
+    if (tag !== current?.etag || status.classList.contains('warning')) refresh();
+    else cancelPoll();
+  });
+  source.addEventListener('error', () => {
+    if (source !== eventStream) return;
+    streamReady = false;
+    if (!inFlight && timer === null && !document.hidden) timer = setTimeout(refresh, pollInterval);
+  });
+}
+
+async function refresh() {
   if (document.hidden) return;
+  if (inFlight) {
+    refreshRequested = true;
+    return;
+  }
+  cancelPoll();
   inFlight = true;
   let problem = 'Snapshot unavailable';
+  let failed = false;
   try {
     const requestedTag = current?.etag;
     const response = await fetch(snapshotUrl, {
@@ -81,16 +116,30 @@ async function refresh() {
     current.etag = receivedTag === authoritySnapshotEtag(packet) ? receivedTag : null;
     showLiveStatus(assets);
   } catch {
+    failed = true;
     showStatus(current ? `${problem} · Showing tick ${current.tick}` : problem, true);
   } finally {
     inFlight = false;
-    if (!document.hidden) timer = setTimeout(refresh, pollInterval);
+    const queued = refreshRequested;
+    refreshRequested = false;
+    if (!document.hidden) {
+      if (queued) refresh();
+      else if (!streamReady || failed) timer = setTimeout(refresh, pollInterval);
+    }
   }
 }
 
 refreshButton.addEventListener('click', refresh);
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) clearTimeout(timer);
-  else refresh();
+  if (document.hidden) {
+    cancelPoll();
+    eventStream?.close();
+    eventStream = null;
+    streamReady = false;
+  } else {
+    connectEvents();
+    refresh();
+  }
 });
+connectEvents();
 refresh();

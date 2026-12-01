@@ -12,7 +12,8 @@ import {commandInvocation,findCommand,inspectToolchains} from './preflight.mjs';
 import {compileAudioTargetPlan} from '@taowind/audio-target-runtime';
 import {selectBuildWorldBodyEventPlan} from './world-body-candidate.mjs';
 import {buildHeadlessRuntime, HEADLESS_RUNTIME_FILE} from './headless-runtime.mjs';
-import {AUTHORITY_OBSERVER_ENDPOINT,AUTHORITY_SESSION_PREFIX,authorityObserverRoutes,buildAuthorityObserverSources,materializeAuthorityObserver} from './authority-observer.mjs';
+import {AUTHORITY_OBSERVER_ENDPOINT,AUTHORITY_OBSERVER_EVENTS_ENDPOINT,AUTHORITY_SESSION_PREFIX,authorityObserverRoutes,buildAuthorityObserverSources,materializeAuthorityObserver} from './authority-observer.mjs';
+import {createAuthorityObserverEvents} from './authority-observer-events.mjs';
 import {materializeObserverAssets} from './authority-observer-assets.mjs';
 import {RCL_SPATIAL_LOWERING_FILE,verifyArchivedRclSpatialReplay} from './rcl-spatial-replay.mjs';
 import {authoritySnapshotEtag} from '@taowind/reality-network-runtime/authority-snapshot';
@@ -200,9 +201,15 @@ const networkAuthority=createHeadlessAuthorityLifecycle(
 );
 const ensureNetworkAuthoritySession=()=>networkAuthority.ensure();
 ${authoritySnapshotEtag.toString()}
+${createAuthorityObserverEvents.toString()}
+const observerEvents=createAuthorityObserverEvents();
+function authorityRevision(){
+  const revision=networkRuntime.getSnapshotRevision({sessionId:networkAuthoritySessionId});
+  return {...revision,etag:authoritySnapshotEtag(revision)};
+}
 let latestAuthorityResponse=null;
 function serveAuthoritySnapshot(req,res){
-  const etag=authoritySnapshotEtag(networkRuntime.getSnapshotRevision({sessionId:networkAuthoritySessionId}));
+  const {etag}=authorityRevision();
   const headers={'cache-control':'no-store',...(etag?{etag}:{})};
   const requested=req.headers['if-none-match'];
   if(requested&&(requested.trim()==='*'||etag&&requested.split(',').some(candidate=>{
@@ -219,6 +226,7 @@ function serveAuthoritySnapshot(req,res){
 ${authorityObserverRoutes(observerProjection)}
 `:'';
   const networkRoutes=networkEnabled?`if(serveAuthorityObserver(req,res,u))return;
+if(req.method==='GET'&&u.pathname===${JSON.stringify(AUTHORITY_OBSERVER_EVENTS_ENDPOINT)}){await ensureNetworkAuthoritySession();return observerEvents.subscribe(res,authorityRevision());}
 if(req.method==='GET'&&u.pathname==='/network/health'){await ensureNetworkSession();return send(res,200,networkRuntime.getSessionHealth({sessionId:networkSessionId}));}
 if(req.method==='POST'&&u.pathname==='/network/join'){const input=await body(req);await ensureNetworkSession();return send(res,200,await networkRuntime.joinCompiledSlot({sessionId:networkSessionId,slotId:input.slot_id??input.slotId,subjectId:input.subject_id??input.subjectId}));}
 if(req.method==='POST'&&u.pathname==='/network/input'){const input=await body(req);await ensureNetworkSession();return send(res,200,networkRuntime.submitInput({sessionId:networkSessionId,playerId:input.player_id??input.playerId,command:input.command??{},targetServerTick:input.target_server_tick??input.targetServerTick}));}
@@ -228,11 +236,11 @@ if(req.method==='POST'&&u.pathname==='/network/reconnect'){const input=await bod
 if(req.method==='GET'&&u.pathname==='/network/authority/health'){await ensureNetworkAuthoritySession();return send(res,200,networkRuntime.getSessionHealth({sessionId:networkAuthoritySessionId}));}
 if(req.method==='POST'&&u.pathname==='/network/authority/join'){const input=await body(req);await ensureNetworkAuthoritySession();return send(res,200,await networkRuntime.joinCompiledSlotAuthority({sessionId:networkAuthoritySessionId,slotId:input.slot_id??input.slotId,subjectId:input.subject_id??input.subjectId}));}
 if(req.method==='POST'&&u.pathname==='/network/authority/input'){const input=await body(req);await ensureNetworkAuthoritySession();return send(res,200,networkRuntime.submitInputPacket({sessionId:networkAuthoritySessionId,input:input.input??input}));}
-if(req.method==='POST'&&u.pathname==='/network/authority/tick'){const input=await body(req);await ensureNetworkAuthoritySession();return send(res,200,networkRuntime.advanceServerTick({sessionId:networkAuthoritySessionId,ticks:Math.max(1,Math.min(120,Number(input.ticks??1))),includeIntermediateAcknowledgements:true}));}
+if(req.method==='POST'&&u.pathname==='/network/authority/tick'){const input=await body(req);await ensureNetworkAuthoritySession();const result=networkRuntime.advanceServerTick({sessionId:networkAuthoritySessionId,ticks:Math.max(1,Math.min(120,Number(input.ticks??1))),includeIntermediateAcknowledgements:true});observerEvents.publish(authorityRevision());return send(res,200,result);}
 if(req.method==='GET'&&u.pathname==='/network/authority/snapshot'){await ensureNetworkAuthoritySession();return serveAuthoritySnapshot(req,res);}
 if(req.method==='GET'&&u.pathname==='/network/authority/delta'){await ensureNetworkAuthoritySession();return send(res,200,networkRuntime.pullDelta({sessionId:networkAuthoritySessionId}));}
 if(req.method==='POST'&&u.pathname==='/network/authority/checkpoint'){await ensureNetworkAuthoritySession();const store=requireNetworkCheckpointStore(),checkpoint=networkRuntime.createCheckpoint({sessionId:networkAuthoritySessionId}),receipt=await store.save(checkpoint);return send(res,200,{status:'COMMITTED_CANDIDATE',checkpointRoot:checkpoint.checkpointRoot,tick:checkpoint.tick,receipt});}
-if(req.method==='POST'&&u.pathname==='/network/authority/recover'){const recovered=await networkAuthority.recover();if(recovered.status!=='RECOVERED')return send(res,409,{error:'NETWORK_CHECKPOINT_UNAVAILABLE',status:recovered.status,source:recovered.source,diagnostics:recovered.diagnostics});return send(res,200,{status:'RECOVERED_CANDIDATE',source:recovered.source,checkpointRoot:recovered.checkpoint.checkpointRoot,tick:recovered.checkpoint.tick,receipt:recovered.receipt,diagnostics:recovered.diagnostics});}
+if(req.method==='POST'&&u.pathname==='/network/authority/recover'){const recovered=await networkAuthority.recover();if(recovered.status!=='RECOVERED')return send(res,409,{error:'NETWORK_CHECKPOINT_UNAVAILABLE',status:recovered.status,source:recovered.source,diagnostics:recovered.diagnostics});observerEvents.publish(authorityRevision());return send(res,200,{status:'RECOVERED_CANDIDATE',source:recovered.source,checkpointRoot:recovered.checkpoint.checkpointRoot,tick:recovered.checkpoint.tick,receipt:recovered.receipt,diagnostics:recovered.diagnostics});}
 `:'';
   return `import fs from'node:fs';
 import path from'node:path';
@@ -356,7 +364,7 @@ export function buildHeadlessServer({project,request,identity,outRoot,runtimeEvi
   writeText(path.join(dir,'server.mjs'),headlessServerSource({networkEnabled,observerProjection:projection?.manifest}));
   writeText(path.join(dir,'verify-replay.mjs'),replayVerifierSource());
   writeJson(path.join(dir,'package.json'),{name:`${safeName(request.app.title,'reality-app').toLowerCase().replace(/[^a-z0-9]+/g,'-')}-headless-server`,version:request.app.version_name,private:true,type:'module',engines:{node:'>=20'},scripts:{start:'node server.mjs',verify:'node verify-replay.mjs'}});
-  const networkEndpoints=networkEnabled?['/network/health','/network/join','/network/input','/network/tick','/network/disconnect','/network/reconnect','/network/authority/health','/network/authority/join','/network/authority/input','/network/authority/tick','/network/authority/snapshot','/network/authority/delta','/network/authority/checkpoint','/network/authority/recover',AUTHORITY_OBSERVER_ENDPOINT]:[];
+  const networkEndpoints=networkEnabled?['/network/health','/network/join','/network/input','/network/tick','/network/disconnect','/network/reconnect','/network/authority/health','/network/authority/join','/network/authority/input','/network/authority/tick','/network/authority/snapshot','/network/authority/delta','/network/authority/checkpoint','/network/authority/recover',AUTHORITY_OBSERVER_ENDPOINT,AUTHORITY_OBSERVER_EVENTS_ENDPOINT]:[];
   writeJson(path.join(dir,'server-manifest.json'),seal({format:'reality-build.headless-server-manifest.v0.2',version:'0.2.0-alpha.1',build_id:identity.build_id,project_root:project.project_root,entry:'server.mjs',verification_entry:'verify-replay.mjs',runtime_bundle:{entry:HEADLESS_RUNTIME_FILE,sha256:headlessRuntime.sha256},health_endpoint:'/health',inspect_endpoint:'/inspect',spatial_inspect_endpoint:'/spatial-inspect',step_endpoint:'/step',spatial_step_endpoint:'/spatial-step',replay_endpoint:'/replay',network_runtime_mode:networkEnabled?'loopback-local-candidate':null,network_checkpoint_mode:networkEnabled?'node-local-file-candidate':null,network_checkpoint_path_env:networkEnabled?'RNCS_NETWORK_CHECKPOINT_PATH':null,network_compilation_root:networkCompilation?.compilation_root??null,network_endpoints:networkEndpoints,...(observer?{authority_observer:observer.manifest}:{}),runtime_evidence:runtimeEvidenceSummary(runtimeEvidence),spatial_runtime_manifest_root:runtimeEvidence.spatial_runtime_manifest?.manifest_root??null,gpu_frame_plan_root:runtimeEvidence.evidence.gpu_frame_plan_root,gpu_frame_summary_root:runtimeEvidence.evidence.gpu_frame_summary_root,gpu_viewport_manifest_root:runtimeEvidence.evidence.gpu_viewport_manifest_root,navigation_manifest_root:runtimeEvidence.navigation_manifest?.manifest_root??null,asset_database_root:assetDatabase?.evidence?.database_root??null},'manifest_root'));
   const networkReadme=networkEnabled?` The /network/* endpoints use the deterministic Reality Network Runtime. The /network/authority/* endpoints expose the compiled authority session over local HTTP and accept verified network.input packets. Open ${AUTHORITY_OBSERVER_ENDPOINT} to view verified snapshots in a browser. RNCS_NETWORK_CHECKPOINT_PATH enables candidate file checkpoints and gives one process at a time ownership of that path on the local host. A replacement process can take ownership after the previous process exits.`:'';
   writeText(path.join(dir,'README.md'),`# ${request.app.title} Headless Server\n\nRun \`node server.mjs\` with Node.js 20 or later. The bundled RNCS runtime is ready to use offline. The server exposes /health, /inspect, /spatial-inspect, /step, /spatial-step, and /replay. Run \`node verify-replay.mjs\` to verify the replay.${networkReadme}\n`);
