@@ -198,6 +198,29 @@
       ]
     },
     {
+      "id": "generative-morphogenesis",
+      "name": "Generative Morphogenesis Fabric",
+      "version": "0.1.0-alpha.1",
+      "path": "packages/world/generative-morphogenesis-fabric",
+      "layer": "world",
+      "runtime": "rncs.generative-morphogenesis",
+      "dependsOn": [],
+      "test": "npm test --workspace @taowind/generative-morphogenesis-fabric"
+    },
+    {
+      "id": "gmf-urrf-2d-bridge",
+      "name": "Generative Morphogenesis to URRF 2D Bridge",
+      "version": "0.1.0-alpha.1",
+      "path": "packages/integration/gmf-urrf-2d-bridge",
+      "layer": "integration",
+      "runtime": "rncs.gmf-urrf-2d-bridge",
+      "dependsOn": [
+        "generative-morphogenesis",
+        "urrf"
+      ],
+      "test": "npm test --workspace @taowind/gmf-urrf-2d-bridge"
+    },
+    {
       "id": "rsr",
       "name": "Reality Simulation Runtime",
       "version": "0.9.0-alpha.1",

@@ -26,6 +26,22 @@ function authorityEnvelope(extra = {}) {
   return {candidate_only:true, authoritative:false, canonical_state_mutated:false, rncs_authority_required_for_commit:true, ...clone(extra)};
 }
 
+function hasCandidateAuthority(value) {
+  const authority = rec(value);
+  return authority.candidate_only === true && authority.authoritative === false
+    && authority.canonical_state_mutated === false && authority.rncs_authority_required_for_commit === true;
+}
+
+function hasSealedRoot(value, field) {
+  const {[field]: root, ...payload} = rec(value);
+  if (typeof root !== 'string' || !/^[0-9a-f]{64}$/.test(root)) return false;
+  try {
+    return digest(payload) === root;
+  } catch {
+    return false;
+  }
+}
+
 function normalizeId(value, fallback) {
   const id = String(value ?? fallback ?? '').trim();
   fail(id.length > 0, 'GMF_ID_REQUIRED');
@@ -105,13 +121,198 @@ export function createComplexityStateMachine(input={}) {const value=rec(input);c
 export function evaluateComplexityState(machine,signals={},currentStateId=null){const value=rec(machine);fail(value.format===GMF_COMPLEXITY_FORMAT,'GMF_COMPLEXITY_MACHINE_INVALID');const current=String(currentStateId ?? value.initial_state);const currentIndex=value.states.findIndex(s=>s.state_id===current);fail(currentIndex>=0,'GMF_COMPLEXITY_CURRENT_STATE_UNKNOWN');const normalizedSignals=Object.fromEntries(Object.entries(rec(signals)).map(([k,v])=>[k,finite01(v)]));let weighted=0,positiveCapacity=0;for(const [key,weight] of Object.entries(value.signal_weights)){const signal=normalizedSignals[key] ?? 0;weighted+=signal*weight;if(weight>0)positiveCapacity+=weight;}let demand=positiveCapacity>0?weighted/positiveCapacity:0;demand=Math.max(0,Math.min(1,demand));let targetIndex=0;for(let i=0;i<value.thresholds.length;i++)if(demand>=value.thresholds[i])targetIndex=i+1;if(targetIndex>currentIndex&&demand<(value.thresholds[currentIndex] ?? 1)+value.hysteresis)targetIndex=currentIndex;if(targetIndex<currentIndex&&currentIndex>0&&demand>value.thresholds[currentIndex-1]-value.hysteresis)targetIndex=currentIndex;const target=value.states[targetIndex];return {machine_id:value.machine_id,from_state:current,to_state:target.state_id,transition:targetIndex===currentIndex?'HOLD':targetIndex>currentIndex?'EXPAND':'CONTRACT',demand,signals:normalizedSignals,target_complexity:clone(target.complexity),authority:authorityEnvelope()};}
 
 function normalizeChannel(value,index){const c=rec(value);return {channel_id:normalizeId(c.channel_id ?? c.id,`channel.${index}`),role:String(c.role ?? c.channel_id ?? c.id ?? `channel-${index}`),depends_on:uniq(arr(c.depends_on)),damping:finite01(c.damping ?? 0.5),worker_hint:String(c.worker_hint ?? `worker.${index%4}`),initial:clone(c.initial ?? 0),metadata:clone(rec(c.metadata))};}
-function topologicalWaves(channels){const ids=new Set(channels.map(c=>c.channel_id));for(const c of channels)for(const dep of c.depends_on)fail(ids.has(dep),`GMF_DIFFUSION_DEPENDENCY_UNKNOWN:${dep}`);const pending=new Map(channels.map(c=>[c.channel_id,new Set(c.depends_on)]));const waves=[],resolved=new Set();while(pending.size){const wave=[...pending.entries()].filter(([,deps])=>[...deps].every(dep=>resolved.has(dep))).map(([id])=>id).sort();fail(wave.length>0,'GMF_DIFFUSION_GRAPH_CYCLE');waves.push(wave);for(const id of wave){pending.delete(id);resolved.add(id);}}return waves;}
-export function createDistributedGenerativeDiffusionPlan(input={}){const value=rec(input);const channels=arr(value.channels).map(normalizeChannel);fail(channels.length>0,'GMF_DIFFUSION_CHANNEL_REQUIRED');const waves=topologicalWaves(channels);const plan={format:GMF_DIFFUSION_FORMAT,version:GMF_VERSION,plan_id:normalizeId(value.plan_id ?? value.id,`diffusion.${digest(channels).slice(0,12)}`),channels,execution_waves:waves,max_iterations:Math.max(1,Math.min(128,Number(value.max_iterations ?? 12))),convergence_epsilon:Math.max(0,Number(value.convergence_epsilon ?? 1e-4)),authority:authorityEnvelope()};return {...plan,plan_root:digest(plan)};}
+function topologicalWaves(channels) {
+  const ids = new Set(channels.map(channel => channel.channel_id));
+  fail(ids.size === channels.length, 'GMF_DIFFUSION_CHANNEL_DUPLICATE');
+  for (const {depends_on} of channels) {
+    for (const dependency of depends_on) {
+      fail(ids.has(dependency), `GMF_DIFFUSION_DEPENDENCY_UNKNOWN:${dependency}`);
+    }
+  }
+  const pending = new Map(channels.map(channel => [channel.channel_id, channel.depends_on]));
+  const waves = [];
+  const resolved = new Set();
+  while (pending.size) {
+    const wave = [...pending.entries()]
+      .filter(([, dependencies]) => dependencies.every(dependency => resolved.has(dependency)))
+      .map(([id]) => id).sort();
+    fail(wave.length > 0, 'GMF_DIFFUSION_GRAPH_CYCLE');
+    waves.push(wave);
+    for (const id of wave) {
+      pending.delete(id);
+      resolved.add(id);
+    }
+  }
+  return waves;
+}
+
+export function createDistributedGenerativeDiffusionPlan(input = {}) {
+  const value = rec(input);
+  const channels = arr(value.channels).map(normalizeChannel);
+  fail(channels.length > 0, 'GMF_DIFFUSION_CHANNEL_REQUIRED');
+  const maxIterations = Number(value.max_iterations ?? 12);
+  const epsilon = Number(value.convergence_epsilon ?? 1e-4);
+  fail(Number.isInteger(maxIterations), 'GMF_DIFFUSION_MAX_ITERATIONS_INVALID');
+  fail(Number.isFinite(epsilon), 'GMF_DIFFUSION_EPSILON_INVALID');
+  const plan = {
+    format: GMF_DIFFUSION_FORMAT,
+    version: GMF_VERSION,
+    plan_id: normalizeId(value.plan_id ?? value.id, `diffusion.${digest(channels).slice(0, 12)}`),
+    channels,
+    execution_waves: topologicalWaves(channels),
+    max_iterations: Math.max(1, Math.min(128, maxIterations)),
+    convergence_epsilon: Math.max(0, epsilon),
+    authority: authorityEnvelope()
+  };
+  return {...plan, plan_root: digest(plan)};
+}
+
+function isVerifiedDiffusionPlan(plan) {
+  if (plan?.format !== GMF_DIFFUSION_FORMAT || !hasCandidateAuthority(plan.authority)) return false;
+  try {
+    const normalized = createDistributedGenerativeDiffusionPlan(plan);
+    return hasSealedRoot(plan, 'plan_root') && plan.plan_root === normalized.plan_root;
+  } catch {
+    return false;
+  }
+}
 function blend(previous,proposed,damping){if(typeof previous==='number'&&typeof proposed==='number')return previous+(proposed-previous)*damping;if(Array.isArray(previous)&&Array.isArray(proposed)&&previous.length===proposed.length&&previous.every(Number.isFinite)&&proposed.every(Number.isFinite))return previous.map((v,i)=>v+(proposed[i]-v)*damping);if(previous&&proposed&&typeof previous==='object'&&typeof proposed==='object'&&!Array.isArray(previous)&&!Array.isArray(proposed)){const out=clone(previous);for(const [key,p] of Object.entries(proposed))out[key]=key in out?blend(out[key],p,damping):clone(p);return out;}return clone(proposed);}
-function numericDelta(a,b){if(typeof a==='number'&&typeof b==='number')return Math.abs(a-b);if(Array.isArray(a)&&Array.isArray(b))return Math.max(0,...a.map((v,i)=>numericDelta(v,b[i])));if(a&&b&&typeof a==='object'&&typeof b==='object'){const keys=uniq([...Object.keys(a),...Object.keys(b)]);return Math.max(0,...keys.map(k=>numericDelta(a[k],b[k])));}return canonical(a)===canonical(b)?0:1;}
-export function runDistributedGenerativeDiffusion(plan,generators={},context={}){fail(rec(plan).format===GMF_DIFFUSION_FORMAT,'GMF_DIFFUSION_PLAN_INVALID');const channels=new Map(plan.channels.map(c=>[c.channel_id,c]));let state=Object.fromEntries(plan.channels.map(c=>[c.channel_id,clone(c.initial)]));const receipts=[];let converged=false,finalDelta=Infinity,iterations=0;for(let iteration=0;iteration<plan.max_iterations;iteration++){const before=clone(state);for(const wave of plan.execution_waves){const proposals=[];for(const channelId of wave){const channel=channels.get(channelId);const generator=generators[channelId] ?? generators[channel.role];fail(typeof generator==='function',`GMF_DIFFUSION_GENERATOR_MISSING:${channelId}`);const dependencies=Object.fromEntries(channel.depends_on.map(dep=>[dep,clone(state[dep])]));const proposed=generator({channel:clone(channel),previous:clone(state[channelId]),dependencies,global_state:clone(state),context:clone(context),iteration});proposals.push([channelId,blend(state[channelId],proposed,channel.damping),channel.worker_hint]);}for(const [channelId,next,workerHint] of proposals){state[channelId]=next;receipts.push({iteration,channel_id:channelId,worker_hint:workerHint,state_root:digest(next)});}}iterations=iteration+1;finalDelta=numericDelta(before,state);if(finalDelta<=plan.convergence_epsilon){converged=true;break;}}const result={plan_id:plan.plan_id,status:converged?'CONVERGED':'BOUNDED_STOP',iterations,final_delta:finalDelta,state,worker_receipts:receipts,authority:authorityEnvelope()};return {...result,result_root:digest(result)};}
+function numericDelta(a, b) {
+  if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b);
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b)) return 1;
+    return a.reduce((delta, value, index) => Math.max(delta, numericDelta(value, b[index])),
+      a.length === b.length ? 0 : 1);
+  }
+  if (a && b && typeof a === 'object' && typeof b === 'object') {
+    const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+    let delta = 0;
+    for (const key of keys) delta = Math.max(delta, numericDelta(a[key], b[key]));
+    return delta;
+  }
+  return canonical(a) === canonical(b) ? 0 : 1;
+}
+export function runDistributedGenerativeDiffusion(inputPlan, generators = {}, context = {}) {
+  fail(isVerifiedDiffusionPlan(inputPlan), 'GMF_DIFFUSION_PLAN_INVALID');
+  const plan = clone(inputPlan);
+  const channels = new Map(plan.channels.map(channel => [channel.channel_id, channel]));
+  const state = Object.fromEntries(plan.channels.map(channel => [channel.channel_id, clone(channel.initial)]));
+  const receipts = [];
+  let iterations = 0;
+  let finalDelta = Infinity;
+  for (let iteration = 0; iteration < plan.max_iterations; iteration++) {
+    const before = clone(state);
+    for (const wave of plan.execution_waves) {
+      const proposals = wave.map(channelId => {
+        const channel = channels.get(channelId);
+        const generator = generators[channelId] ?? generators[channel.role];
+        fail(typeof generator === 'function', `GMF_DIFFUSION_GENERATOR_MISSING:${channelId}`);
+        const dependencies = Object.fromEntries(channel.depends_on.map(id => [id, clone(state[id])]));
+        const proposed = generator({
+          channel: clone(channel),
+          previous: clone(state[channelId]),
+          dependencies,
+          global_state: clone(state),
+          context: clone(context),
+          iteration
+        });
+        return [channelId, blend(state[channelId], proposed, channel.damping)];
+      });
+      for (const [channelId, next] of proposals) {
+        state[channelId] = next;
+        receipts.push({iteration, channel_id: channelId, worker_hint: channels.get(channelId).worker_hint, state_root: digest(next)});
+      }
+    }
+    iterations = iteration + 1;
+    finalDelta = numericDelta(before, state);
+    if (finalDelta <= plan.convergence_epsilon) break;
+  }
+  const result = {
+    plan_id: plan.plan_id,
+    status: finalDelta <= plan.convergence_epsilon ? 'CONVERGED' : 'BOUNDED_STOP',
+    iterations,
+    final_delta: finalDelta,
+    state,
+    worker_receipts: receipts,
+    authority: authorityEnvelope()
+  };
+  return {...result, result_root: digest(result)};
+}
 
 export function createDownstreamProjectionPlan(input={}){const value=rec(input);const target=String(value.target ?? 'urrf');const objectId=normalizeId(value.object_id,'candidate-object');const requested=uniq(arr(value.representation_kinds));const defaults={'urrf-2d':['dvg','ppd'],'urrf-3d':['mesh','gaussian','point-cloud'],'ragf-3d':['mesh','material','rig','lod'],'ui':['component-graph','vector','layout'],'world':['entity-graph','mesh','field','simulation']};const representations=requested.length?requested:(defaults[target] ?? ['generic']);const plan={format:GMF_BRIDGE_FORMAT,version:GMF_VERSION,plan_id:normalizeId(value.plan_id,`projection.${target}.${slug(objectId)}`),object_id:objectId,target,representations:representations.map((kind,index)=>({representation_id:`${objectId}.${kind}.${index}`,kind,provider_hint:String(rec(value.provider_hints)[kind] ?? `candidate.${kind}`),candidate_only:true})),authority:authorityEnvelope({provider_can_write_authoritative_world_state:false})};return {...plan,plan_root:digest(plan)};}
-export function compileGenerativeMorphogenesisCandidate(input={}){const value=rec(input);const graph=value.graph?.format===GMF_GRAPH_FORMAT?clone(value.graph):compileTextGraphIntent(value.graph ?? value.intent ?? value.text);const attributes=value.attributes?.format===GMF_5D_FORMAT?clone(value.attributes):createFiveDimensionalAttributeModel(value.attributes);const complexity=value.complexity?.format===GMF_COMPLEXITY_FORMAT?clone(value.complexity):createComplexityStateMachine(value.complexity);const diffusion=value.diffusion?.format===GMF_DIFFUSION_FORMAT?clone(value.diffusion):createDistributedGenerativeDiffusionPlan(value.diffusion);const projection=createDownstreamProjectionPlan({object_id:attributes.object_id,target:value.target ?? 'urrf-2d',representation_kinds:value.representation_kinds,provider_hints:value.provider_hints});const candidate={format:GMF_CANDIDATE_FORMAT,version:GMF_VERSION,candidate_id:normalizeId(value.candidate_id ?? value.id,`candidate.${digest([graph.graph_root,attributes.model_root]).slice(0,12)}`),graph,attributes,complexity,diffusion,projection,acceptance:{graph_nonempty:graph.nodes.length>0,five_dimensions_exact:attributes.dimensions.length===5,complexity_bounded:complexity.states.length>=2,diffusion_acyclic:diffusion.execution_waves.length>0,downstream_candidate_only:projection.authority.candidate_only===true},authority:authorityEnvelope({source_graph_authoritative:false,generated_geometry_authoritative:false})};return {...candidate,candidate_root:digest(candidate)};}
-export function verifyGenerativeMorphogenesisCandidate(candidate){const value=rec(candidate),errors=[];if(value.format!==GMF_CANDIDATE_FORMAT)errors.push('FORMAT');if(rec(value.authority).candidate_only!==true)errors.push('CANDIDATE_ONLY');if(rec(value.authority).authoritative!==false)errors.push('AUTHORITATIVE_FALSE');if(rec(value.authority).canonical_state_mutated!==false)errors.push('NO_CANONICAL_MUTATION');if(rec(value.graph).format!==GMF_GRAPH_FORMAT)errors.push('GRAPH');if(arr(rec(value.attributes).dimensions).length!==5)errors.push('FIVE_DIMENSIONS');if(rec(value.complexity).format!==GMF_COMPLEXITY_FORMAT)errors.push('COMPLEXITY');if(rec(value.diffusion).format!==GMF_DIFFUSION_FORMAT)errors.push('DIFFUSION');if(rec(value.projection).authority?.provider_can_write_authoritative_world_state!==false)errors.push('PROVIDER_AUTHORITY');const expected=value.candidate_root?digest(Object.fromEntries(Object.entries(value).filter(([key])=>key!=='candidate_root'))):null;if(value.candidate_root&&value.candidate_root!==expected)errors.push('ROOT');return {valid:errors.length===0,errors};}
+export function compileGenerativeMorphogenesisCandidate(input = {}) {
+  const value = rec(input);
+  const graph = value.graph?.format === GMF_GRAPH_FORMAT
+    ? clone(value.graph) : compileTextGraphIntent(value.graph ?? value.intent ?? value.text);
+  const attributes = value.attributes?.format === GMF_5D_FORMAT
+    ? clone(value.attributes) : createFiveDimensionalAttributeModel(value.attributes);
+  const complexity = value.complexity?.format === GMF_COMPLEXITY_FORMAT
+    ? clone(value.complexity) : createComplexityStateMachine(value.complexity);
+  const diffusion = value.diffusion?.format === GMF_DIFFUSION_FORMAT
+    ? clone(value.diffusion) : createDistributedGenerativeDiffusionPlan(value.diffusion);
+  const projection = createDownstreamProjectionPlan({
+    object_id: attributes.object_id,
+    target: value.target ?? 'urrf-2d',
+    representation_kinds: value.representation_kinds,
+    provider_hints: value.provider_hints
+  });
+  const candidate = {
+    format: GMF_CANDIDATE_FORMAT,
+    version: GMF_VERSION,
+    candidate_id: normalizeId(value.candidate_id ?? value.id,
+      `candidate.${digest([graph.graph_root, attributes.model_root]).slice(0, 12)}`),
+    graph, attributes, complexity, diffusion, projection,
+    acceptance: candidateAcceptance({graph, attributes, complexity, diffusion, projection}),
+    authority: authorityEnvelope({source_graph_authoritative: false, generated_geometry_authoritative: false})
+  };
+  const sealed = {...candidate, candidate_root: digest(candidate)};
+  const verification = verifyGenerativeMorphogenesisCandidate(sealed);
+  fail(verification.valid, `GMF_CANDIDATE_INVALID:${verification.errors.join(',')}`);
+  return sealed;
+}
+
+function candidateAcceptance({graph, attributes, complexity, diffusion, projection}) {
+  return {
+    graph_nonempty: arr(graph.nodes).length > 0,
+    five_dimensions_exact: arr(attributes.dimensions).length === 5,
+    complexity_bounded: arr(complexity.states).length >= 2,
+    diffusion_acyclic: arr(diffusion.execution_waves).length > 0,
+    downstream_candidate_only: projection.authority?.candidate_only === true
+  };
+}
+
+export function verifyGenerativeMorphogenesisCandidate(candidate) {
+  const value = rec(candidate);
+  const graph = rec(value.graph);
+  const attributes = rec(value.attributes);
+  const complexity = rec(value.complexity);
+  const diffusion = rec(value.diffusion);
+  const projection = rec(value.projection);
+  const authority = rec(value.authority);
+  const errors = [];
+  if (value.format !== GMF_CANDIDATE_FORMAT || value.version !== GMF_VERSION) errors.push('FORMAT');
+  if (authority.candidate_only !== true) errors.push('CANDIDATE_ONLY');
+  if (authority.authoritative !== false) errors.push('AUTHORITATIVE_FALSE');
+  if (authority.canonical_state_mutated !== false) errors.push('NO_CANONICAL_MUTATION');
+  if (authority.rncs_authority_required_for_commit !== true
+      || authority.source_graph_authoritative !== false
+      || authority.generated_geometry_authoritative !== false) errors.push('AUTHORITY');
+  if (graph.format !== GMF_GRAPH_FORMAT || !hasSealedRoot(graph, 'graph_root')) errors.push('GRAPH');
+  if (arr(attributes.dimensions).length !== 5) errors.push('FIVE_DIMENSIONS');
+  if (attributes.format !== GMF_5D_FORMAT || !hasSealedRoot(attributes, 'model_root')) errors.push('ATTRIBUTES');
+  if (complexity.format !== GMF_COMPLEXITY_FORMAT || !hasSealedRoot(complexity, 'machine_root')) errors.push('COMPLEXITY');
+  if (!isVerifiedDiffusionPlan(diffusion)) errors.push('DIFFUSION');
+  if (projection.format !== GMF_BRIDGE_FORMAT || projection.object_id !== attributes.object_id
+      || !hasSealedRoot(projection, 'plan_root')) errors.push('PROJECTION');
+  if (projection.authority?.provider_can_write_authoritative_world_state !== false
+      || ![graph, attributes, complexity, projection].every(part => hasCandidateAuthority(part.authority))) {
+    errors.push('PROVIDER_AUTHORITY');
+  }
+  const acceptance = candidateAcceptance({graph, attributes, complexity, diffusion, projection});
+  if (Object.entries(acceptance).some(([key, accepted]) => !accepted || value.acceptance?.[key] !== accepted)) {
+    errors.push('ACCEPTANCE');
+  }
+  if (!hasSealedRoot(value, 'candidate_root')) errors.push('ROOT');
+  return {valid: errors.length === 0, errors};
+}
 export function canonicalRoot(value){return digest(value);}

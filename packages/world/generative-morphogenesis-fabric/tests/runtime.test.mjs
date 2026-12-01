@@ -1,6 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {compileTextGraphIntent,createFiveDimensionalAttributeModel,createComplexityStateMachine,evaluateComplexityState,createDistributedGenerativeDiffusionPlan,runDistributedGenerativeDiffusion,createDownstreamProjectionPlan,compileGenerativeMorphogenesisCandidate,verifyGenerativeMorphogenesisCandidate} from '../src/index.mjs';
+import {
+  canonicalRoot,
+  compileGenerativeMorphogenesisCandidate,
+  compileTextGraphIntent,
+  createComplexityStateMachine,
+  createDistributedGenerativeDiffusionPlan,
+  createDownstreamProjectionPlan,
+  createFiveDimensionalAttributeModel,
+  evaluateComplexityState,
+  runDistributedGenerativeDiffusion,
+  verifyGenerativeMorphogenesisCandidate
+} from '../src/index.mjs';
 
 const fiveD=()=>createFiveDimensionalAttributeModel({object_id:'tower.central',domain:'visual-asset',dimensions:[{id:'geometry',quantities:[{id:'height',value:0.9},{id:'taper',value:0.6}]},{id:'semantic',quantities:[{id:'importance',value:0.95}]},{id:'material',quantities:[{id:'reflectivity',value:0.4}]},{id:'visual',quantities:[{id:'salience',value:0.92}]},{id:'dynamic',quantities:[{id:'motion',value:0.1}]}]});
 const machine=()=>createComplexityStateMachine({representation_kind:'mesh',states:[{id:'proxy',rank:0,complexity:{faces:128}},{id:'standard',rank:1,complexity:{faces:4096}},{id:'cinematic',rank:2,complexity:{faces:65536}}],thresholds:[0.30,0.68],hysteresis:0.02});
@@ -16,3 +27,41 @@ test('URRF-2D bridge projects DVG + PPD without authority escalation',()=>{const
 test('universal projection can target 3D asset morphology',()=>{const projection=createDownstreamProjectionPlan({object_id:'actor.1',target:'ragf-3d'});assert.deepEqual(projection.representations.map(x=>x.kind),['mesh','material','rig','lod']);});
 test('candidate composes all four concepts with RNCS authority isolation',()=>{const candidate=compileGenerativeMorphogenesisCandidate({graph:{text:'CentralTower supports WorldTree.',entities:['CentralTower','WorldTree']},attributes:fiveD(),complexity:machine(),diffusion:diffusionPlan(),target:'urrf-2d'});const verification=verifyGenerativeMorphogenesisCandidate(candidate);assert.equal(verification.valid,true,verification.errors.join(','));assert.equal(candidate.authority.generated_geometry_authoritative,false);assert.equal(candidate.authority.canonical_state_mutated,false);assert.equal(candidate.acceptance.five_dimensions_exact,true);});
 test('candidate root detects tampering',()=>{const candidate=compileGenerativeMorphogenesisCandidate({graph:{text:'A contains B.',entities:['A','B'],relations:[{source:'A',target:'B',relation:'contains'}]},attributes:fiveD(),complexity:machine(),diffusion:diffusionPlan()});const tampered=structuredClone(candidate);tampered.authority.authoritative=true;const verification=verifyGenerativeMorphogenesisCandidate(tampered);assert.equal(verification.valid,false);assert.ok(verification.errors.includes('AUTHORITATIVE_FALSE'));assert.ok(verification.errors.includes('ROOT'));});
+
+test('candidate verification requires outer and nested roots and candidate authority', () => {
+  const input = {graph: 'A contains B.', attributes: fiveD(), complexity: machine(), diffusion: diffusionPlan()};
+  const {candidate_root, ...candidate} = compileGenerativeMorphogenesisCandidate(input);
+  assert.ok(verifyGenerativeMorphogenesisCandidate(candidate).errors.includes('ROOT'));
+
+  candidate.graph.nodes[0].label = 'changed';
+  const resealed = {...candidate, candidate_root: canonicalRoot(candidate)};
+  assert.ok(verifyGenerativeMorphogenesisCandidate(resealed).errors.includes('GRAPH'));
+  assert.throws(() => compileGenerativeMorphogenesisCandidate({...input, graph: candidate.graph}), /GMF_CANDIDATE_INVALID:GRAPH/);
+
+  const {graph_root, ...graph} = candidate.graph;
+  graph.authority.authoritative = true;
+  candidate.graph = {...graph, graph_root: canonicalRoot(graph)};
+  assert.ok(verifyGenerativeMorphogenesisCandidate({...candidate, candidate_root: canonicalRoot(candidate)})
+    .errors.includes('PROVIDER_AUTHORITY'));
+});
+
+test('diffusion rejects ambiguous channels, invalid bounds and resealed execution waves', () => {
+  assert.throws(() => createDistributedGenerativeDiffusionPlan({channels: [{id: 'a'}, {id: 'a'}]}), /CHANNEL_DUPLICATE/);
+  assert.throws(() => createDistributedGenerativeDiffusionPlan({channels: [{id: 'a'}], max_iterations: 2.5}), /MAX_ITERATIONS_INVALID/);
+  assert.throws(() => createDistributedGenerativeDiffusionPlan({channels: [{id: 'a'}], convergence_epsilon: Infinity}), /EPSILON_INVALID/);
+  const {plan_root, ...plan} = diffusionPlan();
+  plan.execution_waves.reverse();
+  assert.throws(() => runDistributedGenerativeDiffusion({...plan, plan_root: canonicalRoot(plan)}), /PLAN_INVALID/);
+});
+
+test('diffusion cannot converge on the same iteration that a channel grows', () => {
+  const plan = createDistributedGenerativeDiffusionPlan({
+    channels: [{id: 'points', initial: [1], damping: 1}],
+    max_iterations: 2,
+    convergence_epsilon: 0
+  });
+  const result = runDistributedGenerativeDiffusion(plan, {points: () => [1, 2]});
+  assert.equal(result.status, 'CONVERGED');
+  assert.equal(result.iterations, 2);
+  assert.deepEqual(result.state.points, [1, 2]);
+});
