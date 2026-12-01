@@ -1,0 +1,119 @@
+#include <Jolt/Jolt.h>
+#include <Jolt/Core/Factory.h>
+#include <Jolt/Core/JobSystemSingleThreaded.h>
+#include <Jolt/Core/TempAllocator.h>
+#include <Jolt/Physics/Body/BodyCreationSettings.h>
+#include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayerInterfaceTable.h>
+#include <Jolt/Physics/Collision/BroadPhase/ObjectVsBroadPhaseLayerFilterTable.h>
+#include <Jolt/Physics/Collision/ObjectLayerPairFilterTable.h>
+#include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Constraints/HingeConstraint.h>
+#include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/RegisterTypes.h>
+
+#include <iomanip>
+#include <iostream>
+
+using namespace JPH;
+
+struct ProbeConfig {
+    int stepHz;
+    int ticks;
+    float gravity;
+    float fallY;
+    float restY;
+    float sphereRadius;
+    float hingeLimitDegrees;
+    float motorDegreesPerSecond;
+    int reverseMotorTick;
+    float penetrationSlop;
+    float motorTorqueLimit;
+};
+
+int runProbe(const ProbeConfig &config) {
+    constexpr ObjectLayer isolated = 0;
+    constexpr ObjectLayer solid = 1;
+    BroadPhaseLayerInterfaceTable broadphase(2, 1);
+    ObjectLayerPairFilterTable pairs(2);
+    pairs.EnableCollision(solid, solid);
+    ObjectVsBroadPhaseLayerFilterTable broadphaseFilter(broadphase, 1, pairs, 2);
+    PhysicsSystem world;
+    world.Init(32, 0, 64, 64, broadphase, broadphaseFilter, pairs);
+    world.SetGravity(Vec3(0, config.gravity, 0));
+    PhysicsSettings physicsSettings = world.GetPhysicsSettings();
+    physicsSettings.mPenetrationSlop = config.penetrationSlop;
+    world.SetPhysicsSettings(physicsSettings);
+    TempAllocatorImpl allocator(8 * 1024 * 1024);
+    JobSystemSingleThreaded jobs(cMaxPhysicsJobs);
+    BodyInterface &bodies = world.GetBodyInterface();
+
+    const auto addBody = [&](const Shape *shape, RVec3Arg position, EMotionType motion, ObjectLayer layer, float gravity = 1.0f) {
+        BodyCreationSettings settings(shape, position, Quat::sIdentity(), motion, layer);
+        settings.mLinearDamping = 0;
+        settings.mAngularDamping = 0;
+        settings.mRestitution = 0;
+        settings.mAllowSleeping = false;
+        settings.mGravityFactor = gravity;
+        settings.mOverrideMassProperties = EOverrideMassProperties::CalculateInertia;
+        settings.mMassPropertiesOverride.mMass = 1.0f;
+        Body *body = bodies.CreateBody(settings);
+        bodies.AddBody(body->GetID(), motion == EMotionType::Static ? EActivation::DontActivate : EActivation::Activate);
+        return body;
+    };
+    RefConst<Shape> sphere = new SphereShape(config.sphereRadius);
+    RefConst<Shape> jointSphere = new SphereShape(0.1f);
+    RefConst<Shape> floor = new BoxShape(Vec3(5, 0.5f, 5));
+    const BodyID fall = addBody(sphere, RVec3(0, config.fallY, 0), EMotionType::Dynamic, isolated)->GetID();
+    const BodyID rest = addBody(sphere, RVec3(20, config.restY, 0), EMotionType::Dynamic, solid)->GetID();
+    addBody(floor, RVec3(20, -0.5f, 0), EMotionType::Static, solid);
+    Body *base = addBody(jointSphere, RVec3(-20, 3, 0), EMotionType::Static, isolated);
+    Body *arm = addBody(jointSphere, RVec3(-20, 3, 0), EMotionType::Dynamic, isolated, 0);
+    HingeConstraintSettings settings;
+    settings.mPoint1 = settings.mPoint2 = RVec3(-20, 3, 0);
+    settings.mLimitsMin = DegreesToRadians(-config.hingeLimitDegrees);
+    settings.mLimitsMax = DegreesToRadians(config.hingeLimitDegrees);
+    settings.mMotorSettings.SetTorqueLimit(config.motorTorqueLimit);
+    Ref<HingeConstraint> hinge = static_cast<HingeConstraint *>(settings.Create(*base, *arm));
+    hinge->SetTargetAngularVelocity(DegreesToRadians(config.motorDegreesPerSecond));
+    hinge->SetMotorState(EMotorState::Velocity);
+    world.AddConstraint(hinge);
+
+    std::cout << "{\"version\":\"" << JPH_VERSION_MAJOR << '.' << JPH_VERSION_MINOR << '.' << JPH_VERSION_PATCH
+              << "\",\"commit\":\"" << RNCS_JOLT_COMMIT << "\",\"samples\":[";
+    std::cout << std::fixed << std::setprecision(7);
+    for (int tick = 1; tick <= config.ticks; ++tick) {
+        if (tick == config.reverseMotorTick) hinge->SetTargetAngularVelocity(DegreesToRadians(-config.motorDegreesPerSecond));
+        if (world.Update(1.0f / config.stepHz, 1, &allocator, &jobs) != EPhysicsUpdateError::None) return 1;
+        if (tick != 1) std::cout << ',';
+        std::cout << "{\"tick\":" << tick
+                  << ",\"fallYMetres\":" << bodies.GetPosition(fall).GetY()
+                  << ",\"fallVyMetresPerSecond\":" << bodies.GetLinearVelocity(fall).GetY()
+                  << ",\"restYMetres\":" << bodies.GetPosition(rest).GetY()
+                  << ",\"restVyMetresPerSecond\":" << bodies.GetLinearVelocity(rest).GetY()
+                  << ",\"hingeAngleDegrees\":" << RadiansToDegrees(hinge->GetCurrentAngle())
+                  << ",\"hingeVelocityDegreesPerSecond\":" << RadiansToDegrees(bodies.GetAngularVelocity(arm->GetID()).GetY()) << '}';
+    }
+    std::cout << "]}\n";
+    world.RemoveConstraint(hinge);
+    return 0;
+}
+
+int main() {
+    ProbeConfig config{};
+    if (!(std::cin >> config.stepHz >> config.ticks >> config.gravity >> config.fallY >> config.restY
+          >> config.sphereRadius >> config.hingeLimitDegrees >> config.motorDegreesPerSecond
+          >> config.reverseMotorTick >> config.penetrationSlop >> config.motorTorqueLimit)
+        || config.stepHz <= 0 || config.ticks <= 0 || config.sphereRadius <= 0) {
+        std::cerr << "Invalid differential fixture input\n";
+        return 2;
+    }
+    RegisterDefaultAllocator();
+    Factory::sInstance = new Factory();
+    RegisterTypes();
+    const int result = runProbe(config);
+    UnregisterTypes();
+    delete Factory::sInstance;
+    Factory::sInstance = nullptr;
+    return result;
+}
