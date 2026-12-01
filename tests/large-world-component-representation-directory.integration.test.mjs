@@ -32,7 +32,7 @@ import {
 } from '@taowind/visual-state-runtime/spatial-reality-3d';
 import {decodeGltfImageToSpatialTexture, importGlbToSpatialScene, verifyGltfImportReceipt} from '@taowind/visual-state-runtime/gltf-asset';
 import {decodePng} from '@taowind/visual-state-runtime/backend-canvas';
-import {createUrrfVsrArtAssetImportBinding, createUrrfVsrArtAssetSpatialImportBinding} from '../packages/integration/urrf-vsr-art-asset-bridge/src/index.mjs';
+import {createUrrfVsrArtAssetImportBinding, createUrrfVsrArtAssetSpatialImportBinding, projectUrrfVsrVfxEventFrame} from '../packages/integration/urrf-vsr-art-asset-bridge/src/index.mjs';
 
 const root = letter => letter.repeat(64);
 
@@ -778,6 +778,26 @@ test('component representation directory projects actual VFX volume densities wi
   assert.deepEqual(await handler.compile(legacyContext), {status: 'BLOCKED', reason: 'VOLUME_DENSITY_SAMPLES_MISSING'});
   await assert.rejects(handler.compile(withSource({...source, samples: [samples[0], samples[0], ...samples.slice(2)]})), /sample index/);
   assert.equal(await handler.verify({...context, result: {...result, output_root: '0'.repeat(64)}}), false);
+});
+
+test('a committed large-world event can project VFX without changing the replication snapshot', async () => {
+  const genome = createUniversalArtAssetGenome({asset_profile: 'vfx', asset_kind: 'vfx-3d', description: '由世界事件触发的命中特效。', seed: 'large-world-vfx-event'}).ragf_genome;
+  const assetId = genome.identity.asset_id;
+  const execution = createVfxReferenceProvider().generate({genome, asset_id: assetId, seed: genome.seed});
+  assert.equal(execution.status, 'COMPLETED');
+  const runtime = createLargeWorldRuntime({worldId: 'world:vfx-event-integration', seed: 'large-world-vfx-event'});
+  const spawn = runtime.recordWorldEvent({objects: [assetId], authorityReceipt: {receipt_root: root('a')}});
+  const worldTick = runtime.recordWorldEvent({authorityReceipt: {receipt_root: root('b')}});
+  const before = runtime.exportReplicationSnapshot();
+  const providerResult = execution.result;
+  const first = await projectUrrfVsrVfxEventFrame({providerResult, event: spawn.event, worldTime: spawn.world_time});
+  const elapsed = await projectUrrfVsrVfxEventFrame({providerResult, event: spawn.event, worldTime: worldTick.world_time});
+  assert.equal(elapsed.receipt.step_index, 60);
+  assert.equal(first.receipt.projections.find(entry => entry.kind === 'flipbook').renderables, 1);
+  assert.equal(elapsed.receipt.projections.find(entry => entry.kind === 'flipbook').renderables, 0);
+  assert.equal(elapsed.receipt.event_root, spawn.event.event_root);
+  assert.equal(elapsed.receipt.world_time_root, worldTick.world_time.time_root);
+  assert.deepEqual(runtime.exportReplicationSnapshot(), before);
 });
 
 test('component representation directory imports a generated RAGF PBR material pack', async () => {
