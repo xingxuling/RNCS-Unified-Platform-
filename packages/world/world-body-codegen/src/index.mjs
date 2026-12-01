@@ -6,6 +6,7 @@ import {
   createWorldBodyIR,
   quaternionFromEulerMilliDegrees,
   quaternionToEulerMilliDegrees,
+  rsrBodySettings,
   semanticHash,
   verifyWorldBodyIR,
 } from '@taowind/world-body-ir';
@@ -58,6 +59,7 @@ function physicalBody(entity) {
     ...(entity.physical.angularVelocityMilliDegPerSecond === undefined ? {} : { angularVelocityMilliDegPerSecond: entity.physical.angularVelocityMilliDegPerSecond }),
     massGrams: entity.physical.massGrams ?? massGrams,
     ...(massQ === undefined ? {} : {massQ}),
+    ...rsrBodySettings(entity.physical),
     ...(entity.physical.fixedRotation === undefined ? {} : { fixedRotation: entity.physical.fixedRotation }),
     fixtures: (entity.physical.fixtures ?? []).map(fixtureFromDeclaration),
     ...(entity.physical.tags === undefined ? {} : { tags: entity.physical.tags }),
@@ -225,6 +227,7 @@ export function compileRsrWorldConfig(compilation, declaration) {
       ...(body.linearVelocityMmPerSecond === undefined ? {} : { velocity: body.linearVelocityMmPerSecond }),
       ...(body.angularVelocityMilliDegPerSecond === undefined ? {} : { angularVelocityDeg: body.angularVelocityMilliDegPerSecond }),
       ...(body.kind !== 'dynamic' && body.massQ === undefined ? {} : {massQ: body.massQ ?? body.massGrams * 1000}),
+      ...rsrBodySettings(body),
       ...(body.fixedRotation === undefined ? {} : { fixedRotation: body.fixedRotation }),
       fixtures: body.fixtures.map(compileRsrFixture),
       ...(body.tags === undefined ? {} : { tags: body.tags }),

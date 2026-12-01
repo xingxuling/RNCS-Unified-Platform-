@@ -171,7 +171,11 @@ test('Aether projection lowers verified Studio assets, joint constraints and net
   const generatedRsr = compileRsrWorldConfig(bundle.worldBody.compilation, bundle.declaration);
   assert.deepEqual(generatedRsr.joints, bundle.worldBody.ir.physicalBodyState.joints);
   assert.deepEqual(generatedRsr.joints.map(item => item.type), ['ball', 'distance', 'hinge']);
-  assert.equal(generatedRsr.bodies.find(item => item.id === 'studio-player-blue').massQ, 1_234_567);
+  const generatedBlue = generatedRsr.bodies.find(item => item.id === 'studio-player-blue');
+  assert.equal(generatedBlue.massQ, 1_234_567);
+  assert.equal(generatedBlue.frictionQ, 410_000);
+  assert.equal(generatedBlue.gravityScaleQ, 800_000);
+  assert.equal(generatedBlue.allowSleep, false);
   const asset = assetRuntime(project, 'asset:studio-network-player');
   const bodyIds = bundle.worldBody.ir.physicalBodyState.bodies.map(body => body.entityId);
   const result = await projectStudioWorldBodyCandidateToRealityCell(bundle, {

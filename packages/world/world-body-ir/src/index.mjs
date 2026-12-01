@@ -55,6 +55,8 @@ const JOINT_FIELDS = new Map([
   ['hinge', ['localAnchorA', 'localAnchorB', 'axis', 'motorSpeedDeg', 'maxMotorTorque', 'lowerAngleDeg', 'upperAngleDeg']],
 ]);
 const JOINT_VECTOR_FIELDS = new Set(['localAnchorA', 'localAnchorB', 'axis']);
+const RSR_BODY_INTEGER_FIELDS = ['inverseMassQ', 'gravityScaleQ', 'linearDampingQ', 'angularDampingQ', 'frictionQ', 'restitutionQ', 'sleepSpeedThreshold', 'sleepTicks'];
+const RSR_BODY_BOOLEAN_FIELDS = ['enabled', 'allowSleep', 'bullet'];
 const TEMPORAL_MODES = new Set(['hold', 'interpolate', 'extrapolate', 'snap']);
 const RESIDENCY = new Set(['unloaded', 'requested', 'resident', 'evicted']);
 const ASSET_KINDS = new Set(['mesh', 'material', 'texture', 'animation', 'shader', 'audio']);
@@ -64,6 +66,11 @@ const EVENT_CONSUMERS = new Set(['visual', 'animation', 'audio', 'haptic', 'netw
 
 function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+export function rsrBodySettings(body) {
+  return Object.fromEntries([...RSR_BODY_INTEGER_FIELDS, ...RSR_BODY_BOOLEAN_FIELDS]
+    .filter(field => body[field] !== undefined).map(field => [field, body[field]]));
 }
 
 function push(errors, condition, code, path, message, details = undefined) {
@@ -324,6 +331,12 @@ function validatePhysical(ir, errors) {
     if (body.linearVelocityMmPerSecond !== undefined) validateVector3(body.linearVelocityMmPerSecond, `/physicalBodyState/bodies/${id}/linearVelocityMmPerSecond`, errors);
     if (body.angularVelocityMilliDegPerSecond !== undefined) validateVector3(body.angularVelocityMilliDegPerSecond, `/physicalBodyState/bodies/${id}/angularVelocityMilliDegPerSecond`, errors);
     if (body.fixedRotation !== undefined) push(errors, typeof body.fixedRotation === 'boolean', 'WBIR_FIXED_ROTATION_INVALID', `/physicalBodyState/bodies/${id}/fixedRotation`, 'fixedRotation must be a boolean');
+    for (const field of RSR_BODY_INTEGER_FIELDS) {
+      if (body[field] !== undefined) push(errors, Number.isSafeInteger(body[field]), 'WBIR_BODY_SETTING_INTEGER_REQUIRED', `/physicalBodyState/bodies/${id}/${field}`, 'expected a safe integer');
+    }
+    for (const field of RSR_BODY_BOOLEAN_FIELDS) {
+      if (body[field] !== undefined) push(errors, typeof body[field] === 'boolean', 'WBIR_BODY_SETTING_BOOLEAN_REQUIRED', `/physicalBodyState/bodies/${id}/${field}`, 'expected a boolean');
+    }
     if (body.kind === 'dynamic') {
       const safeGramFallback = Number.isSafeInteger(body.massGrams) && body.massGrams > 0
         && (body.massQ !== undefined || body.massGrams <= Math.floor(Number.MAX_SAFE_INTEGER / 1000));

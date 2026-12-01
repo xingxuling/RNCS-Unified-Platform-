@@ -37,6 +37,11 @@ export function worldBodyToRsrReferenceState(ir) {
   if (ir.physicalBodyState.joints?.length) {
     throw Object.assign(new Error('RSR_FORMAL_JOINT_SOLVER_UNSUPPORTED'), {code: 'RSR_FORMAL_JOINT_SOLVER_UNSUPPORTED'});
   }
+  const explicitDynamics = ['inverseMassQ', 'gravityScaleQ', 'linearDampingQ', 'angularDampingQ', 'sleepSpeedThreshold', 'sleepTicks'];
+  if (ir.physicalBodyState.bodies.some(body => body.enabled === false || body.allowSleep === true || body.bullet === true
+    || explicitDynamics.some(field => body[field] !== undefined))) {
+    throw Object.assign(new Error('RSR_FORMAL_BODY_SETTINGS_UNSUPPORTED'), {code: 'RSR_FORMAL_BODY_SETTINGS_UNSUPPORTED'});
+  }
   return sealState({
     format: RSR_REFERENCE_STATE_FORMAT,
     theoryVersion: RSR_FORMAL_THEORY_VERSION,

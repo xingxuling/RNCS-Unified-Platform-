@@ -111,6 +111,28 @@ test('generated RSR carries exact dynamic mass values below and between whole gr
   }
 });
 
+test('generated body settings reach the RSR dynamics and snapshot', () => {
+  const input = structuredClone(declaration);
+  input.world.gravityMmPerSecondSquared = {x: 0, y: -9810, z: 0};
+  const hero = input.entities.find(entity => entity.physical?.bodyId === 'body:hero');
+  Object.assign(hero.physical, {gravityScaleQ: 0, linearDampingQ: 500_000, frictionQ: 410_000, allowSleep: false, bullet: true});
+  const compilation = compileWorldDeclaration(input);
+  const config = compileRsrWorldConfig(compilation, input);
+  const bodyId = hero.physical.bodyId;
+  const body = new SpatialEmbodimentWorld(config).step().snapshot.bodies.find(item => item.id === bodyId);
+  const baselineInput = {...input, entities: declaration.entities};
+  const baseline = new SpatialEmbodimentWorld(compileRsrWorldConfig(compileWorldDeclaration(baselineInput), baselineInput))
+    .step().snapshot.bodies.find(item => item.id === bodyId);
+  assert.equal(body.gravityScaleQ, 0);
+  assert.equal(body.linearDampingQ, 500_000);
+  assert.equal(body.frictionQ, 410_000);
+  assert.equal(body.allowSleep, false);
+  assert.equal(body.bullet, true);
+  assert.equal(body.velocity.y, 0);
+  assert.ok(body.velocity.x < baseline.velocity.x);
+  assert.ok(baseline.velocity.y < 0);
+});
+
 test('generated RCL artifact compiles with the repository real RCL compiler', () => {
   const bundle = generateWorldBodyArtifacts(declaration);
   const source = bundle.artifacts.find(item => item.path.endsWith('.rcl')).content;

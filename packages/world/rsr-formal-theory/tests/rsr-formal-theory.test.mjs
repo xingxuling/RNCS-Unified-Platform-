@@ -44,6 +44,12 @@ test('the RSR reference excludes worlds that require a physical joint solver', (
   assert.throws(() => worldBodyToRsrReferenceState(ir), {code: 'RSR_FORMAL_JOINT_SOLVER_UNSUPPORTED'});
 });
 
+test('the RSR reference excludes explicit dynamics outside its free-motion step', () => {
+  const input = structuredClone(minimalWorldBodyInput);
+  input.physicalBodyState.bodies.find(body => body.id === 'body:hero').linearDampingQ = 500_000;
+  assert.throws(() => worldBodyToRsrReferenceState(createWorldBodyIR(input)), {code: 'RSR_FORMAL_BODY_SETTINGS_UNSUPPORTED'});
+});
+
 test('reference impulse uses exact RSR mass and rounds signed half steps consistently', () => {
   const input = structuredClone(minimalWorldBodyInput);
   const hero = input.physicalBodyState.bodies.find(body => body.id === 'body:hero');

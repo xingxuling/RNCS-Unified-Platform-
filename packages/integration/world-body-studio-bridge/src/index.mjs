@@ -5,6 +5,7 @@ import {
   composeBodyMapTransform,
   isSha256,
   quaternionToEulerMilliDegrees,
+  rsrBodySettings,
   semanticHash,
 } from '@taowind/world-body-ir';
 import { createWorldBodyEventDeliveryPlan } from '@taowind/world-body-ir/event-runtime';
@@ -355,6 +356,7 @@ function createDeclaration(project, options = {}) {
         ...(body.angularVelocityDeg === undefined ? {} : { angularVelocityMilliDegPerSecond: mapVector3(body.angularVelocityDeg, 'STUDIO_WB_ANGULAR_VELOCITY_INVALID', `Studio body ${body.id} has invalid angular velocity`) }),
         massGrams,
         ...(massQ % 1000 === 0 ? {} : {massQ}),
+        ...rsrBodySettings(body),
         ...(body.fixedRotation === undefined ? {} : { fixedRotation: body.fixedRotation }),
         fixtures,
         ...(body.tags === undefined ? {} : { tags: clone(body.tags) }),
@@ -934,7 +936,7 @@ function createAetherEntityStateProjection(bundle, options = {}) {
     const character = characterByBodyId.get(body.id);
     const joints = jointBindings.byOwner.get(body.entityId);
     const source = sourcesByBodyId.get(body.id);
-    const facets = source?.source_body_facets ?? {};
+    const facets = {...source?.source_body_facets, ...body};
     const fixtureFacets = new Map((source?.source_fixture_facets ?? []).map(fixture => [fixture.id, fixture]));
     const {mass_q: sourceMassQ, ...bodySettings} = Object.fromEntries(Object.entries(BODY_RUNTIME_FIELDS)
       .filter(([key]) => facets[key] !== undefined && facets[key] !== null && (key !== 'massQ' || facets[key] > 0))
