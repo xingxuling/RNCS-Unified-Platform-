@@ -509,10 +509,13 @@ export class SpatialRealityEngineSession {
   } = {}) {
     requireCondition(this.status === 'proposed', 'SPATIAL_SIMULATION_PHASE_INVALID');
     const before = this.beforeSpatialSnapshot;
+    const sealedPlan = this.engine.envelope.extensions.spatial;
     const plan = normalizePlan(before, {
-      commands: commands ?? this.spatialProposal?.plan.commands ?? this.defaultSpatialPlan.commands,
-      ticks: ticks ?? this.spatialProposal?.plan.ticks ?? this.defaultSpatialPlan.ticks,
+      commands: commands ?? sealedPlan.commands,
+      ticks: ticks ?? sealedPlan.ticks,
     });
+    requireCondition(plan.commandRoot === sealedPlan.command_root, 'SPATIAL_SIMULATION_COMMAND_ROOT_MISMATCH');
+    requireCondition(plan.ticks === sealedPlan.ticks, 'SPATIAL_SIMULATION_TICKS_MISMATCH');
     const resourceInput = { worldId: before.worldId, beforeStateRoot: before.stateRoot, commandRoot: plan.commandRoot, ticks: plan.ticks };
     const simulationRun = recordResourceOperation(this.resourceRuntime, 'spatial.simulation', resourceInput, () => {
       const candidateWorld = SpatialEmbodimentWorld.fromSnapshot(before);
@@ -731,11 +734,28 @@ export function verifySpatialEngineSessionSnapshot(snapshot) {
   if (!base.valid) errors.push(...base.errors);
   const spatial = snapshot?.spatial;
   if (!spatial || spatial.format !== SPATIAL_ENGINE_SESSION_FORMAT) errors.push('SPATIAL_SESSION_FORMAT_INVALID');
+  const sealedPlan = snapshot?.envelope?.extensions?.spatial;
+  const checkPlan = (plan, phase) => {
+    if (!sealedPlan || !Array.isArray(plan?.commands) || plan.commandRoot !== sealedPlan.command_root || commandRoot(plan.commands) !== sealedPlan.command_root) {
+      errors.push(`SPATIAL_${phase}_COMMAND_ROOT_MISMATCH`);
+    }
+    if (plan?.ticks !== sealedPlan?.ticks) errors.push(`SPATIAL_${phase}_TICKS_MISMATCH`);
+  };
+  if (sealedPlan || spatial?.proposal) {
+    checkPlan(spatial?.proposal?.plan, 'PROPOSAL');
+    if (sealedPlan && (!Array.isArray(sealedPlan.commands) || commandRoot(sealedPlan.commands) !== sealedPlan.command_root)) {
+      errors.push('SPATIAL_ENVELOPE_COMMAND_ROOT_MISMATCH');
+    }
+  }
   const checkSnapshot = candidate => {
     if (!candidate || !verifySpatialEmbodimentSnapshot(candidate)) errors.push('SPATIAL_SNAPSHOT_INVALID');
   };
   checkSnapshot(spatial?.authoritative_snapshot);
   if (spatial?.simulation) {
+    checkPlan(spatial.simulation.plan, 'SIMULATION');
+    if (spatial.simulation.beforeTick !== sealedPlan?.before_tick || spatial.simulation.afterTick !== sealedPlan?.before_tick + sealedPlan?.ticks || spatial.simulation.snapshot?.tick !== spatial.simulation.afterTick) {
+      errors.push('SPATIAL_SIMULATION_TICK_RANGE_MISMATCH');
+    }
     checkSnapshot(spatial.simulation.snapshot);
     const frameVerification = spatial.simulation.framePlan
       ? verifySpatialFrame(spatial.simulation.framePlan)

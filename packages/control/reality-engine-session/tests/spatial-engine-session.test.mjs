@@ -165,6 +165,25 @@ test('spatial command counterfactuals change proposal, state, and frame roots', 
   assert.notEqual(leftSimulation.spatial.frameRoot, rightSimulation.spatial.frameRoot);
 });
 
+test('spatial simulation executes only the command payload and horizon sealed by its proposal', () => {
+  const command = { id: 'command:bound', tick: 1, type: 'set-velocity', bodyId: 'avatar', velocity: { x: 450, y: 0, z: 0 } };
+  const { session, resourceLog } = createFixture(command);
+  const proposal = session.propose(proposalInput());
+  const replacement = { ...command, velocity: { x: 0, y: 0, z: 450 } };
+
+  assert.throws(() => session.simulate({ commands: [replacement] }), { code: 'SPATIAL_SIMULATION_COMMAND_ROOT_MISMATCH' });
+  assert.throws(() => session.simulate({ ticks: 2 }), { code: 'SPATIAL_SIMULATION_TICKS_MISMATCH' });
+  assert.equal(session.status, 'proposed');
+  assert.equal(resourceLog.length, 0);
+
+  const simulation = session.simulate({ commands: [command], ticks: 1 });
+  assert.equal(simulation.spatial.plan.commandRoot, proposal.extensions.spatial.command_root);
+  const snapshot = session.snapshot();
+  assert.equal(verifySpatialEngineSessionSnapshot(snapshot).valid, true);
+  snapshot.spatial.simulation.plan.commands[0] = replacement;
+  assert.ok(verifySpatialEngineSessionSnapshot(snapshot).errors.includes('SPATIAL_SIMULATION_COMMAND_ROOT_MISMATCH'));
+});
+
 test('runtime authority-presentation binding rejects a forged temporal authority root', () => {
   const { session } = createFixture({
     id: 'command:binding-check',
