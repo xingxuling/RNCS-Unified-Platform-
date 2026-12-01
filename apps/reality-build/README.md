@@ -229,6 +229,19 @@ const candidate = createSpatialPresentationCandidate({
 
 镜头、动画和音频可以一起使用。三者共享 Studio 序列和 RSR 时钟，音频收据记录 cue、原始 Studio 帧哈希和触发 tick。
 
+### 从命令行打包 Studio 序列
+
+`compile-sequence` 读取项目内已保存的 `sequencer`，并使用项目当前 RSR 世界的步频。用 `--camera`、`--animation-bindings` 和 `--audio` 选择要打包的轨道。动画绑定文件包含由 `track_id`、`sequence_clip_id` 和 VSR `clip_id` 组成的 JSON 数组。
+
+```bash
+node src/cli.mjs compile-sequence \
+  --project studio.json --scene vsr-scene.json \
+  --camera --animation-bindings animation-bindings.json --audio > sequence-candidate.json
+node src/cli.mjs build \
+  --project studio.json --presentation-candidate sequence-candidate.json \
+  --out output/sequence --targets web-release
+```
+
 ## Audio target lowering archaeology（negative candidate）
 
 本轮没有新增音频系统，而是沿着真实源资产做了一次可证伪审计。`asset:3a82d1753e140d24552b89d1` 的 `sfx-wav` 文件在 web-release 中确实被烘焙为 `assets/ba8ebd46...e.wav`（19888 bytes，SHA-256 保持一致），但 `assetRuntimeMap()` 当前只暴露 `primary_visual`；Behavior 的 `experience.audio.emit` cue（如 `footstep-ice`）没有 `asset_id`/file-role 绑定。RSR 的 `spatial-audio` 事件也能在同一 Build 页面生成 `impact.generic`，但 Build host 只收集事件，没有音频 consumer。

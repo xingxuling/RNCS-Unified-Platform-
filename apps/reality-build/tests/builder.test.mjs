@@ -1,4 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';import path from 'node:path';import fs from 'node:fs';import os from 'node:os';import {fileURLToPath} from 'node:url';
+import {execFileSync} from 'node:child_process';
+import {ensureSpatialWorkspace, normalizeSequence, UnifiedManufacturingSession} from '@taowind/reality-studio-native';
+import {createSpatialShowcaseScene} from '@taowind/visual-state-runtime/spatial-reality-3d';
 import {normalizeBuildRequest,buildProject,verifyBuild,verifyTarget,createBuildGraph,readJson,createBuildIdentity,verifySeal} from '../src/index.mjs';
 import {seal, sha256File, writeJson} from '../src/canonical.mjs';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..'),projectFile=path.join(root,'examples','冰境试炼.unified-project.json'),project=readJson(projectFile);
@@ -20,6 +23,52 @@ test('临时烘焙目录会清理',()=>{const out=dir();buildProject(req(out));a
 test('篡改目标文件会被发现',()=>{const out=dir();buildProject(req(out));const f=fs.readdirSync(path.join(out,'web-single')).find(x=>x.endsWith('.html'));fs.appendFileSync(path.join(out,'web-single',f),'tamper');assert.equal(verifyBuild(out).valid,false)});
 test('篡改核心文件会被发现',()=>{const out=dir();buildProject(req(out));fs.appendFileSync(path.join(out,'asset-manifest.json'),'x');assert.ok(verifyBuild(out).errors.some(x=>x.code==='CORE_FILE_HASH_MISMATCH'))});
 test('缺失收据会失败',()=>assert.equal(verifyBuild(dir()).valid,false));
+test('the CLI compiles and builds a saved Studio sequence on its active RSR clock', t => {
+  const directory = dir();
+  t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
+  const source = ensureSpatialWorkspace(project);
+  source.spatial3d.worlds[source.spatial3d.active_world_id].stepHz = 30;
+  source.sequencer = normalizeSequence({sequence_id: 'sequence:cli', duration: .2, tracks: [
+    {track_id: 'camera', type: 'camera', clips: [{clip_id: 'shot', start: .1, duration: .1, payload: {camera_id: 'camera:cli'}}]},
+    {track_id: 'actor', type: 'animation', clips: [{clip_id: 'move', start: .1, duration: .1}]},
+    {track_id: 'audio', type: 'audio', clips: [{clip_id: 'sound', start: .1, duration: 0, payload: {cue_id: 'sequence.cli'}}]},
+  ]});
+  const studio = new UnifiedManufacturingSession(source);
+  const asset = Object.values(studio.project.assets.registry).find(record => record.files?.some(file => file.mime === 'audio/wav'));
+  studio.setAudioCueBinding({cueId: 'sequence.cli', assetId: asset.asset_id});
+  const scene = createSpatialShowcaseScene();
+  scene.cameras.push({...scene.cameras[0], id: 'camera:cli'});
+  const actor = scene.nodes.find(node => node.id === 'cube-a');
+  scene.animations = [{id: 'vsr:move', duration: 1, channels: [
+    {nodeId: actor.id, path: 'translation', times: [0, 1], values: [[0, 0, 0], [0, 1, 0]]},
+  ]}];
+  fs.cpSync(path.join(path.dirname(projectFile), 'assets'), path.join(directory, 'assets'), {recursive: true});
+  const authoredProjectFile = path.join(directory, 'studio.json');
+  const sceneFile = path.join(directory, 'scene.json');
+  const bindingsFile = path.join(directory, 'animation-bindings.json');
+  const candidateFile = path.join(directory, 'candidate.json');
+  writeJson(authoredProjectFile, studio.project);
+  writeJson(sceneFile, scene);
+  writeJson(bindingsFile, [{track_id: 'actor', sequence_clip_id: 'move', clip_id: 'vsr:move'}]);
+  const cli = (...args) => execFileSync(process.execPath, [path.join(root, 'src', 'cli.mjs'), ...args], {encoding: 'utf8'});
+  const result = cli('compile-sequence', '--project', authoredProjectFile, '--scene', sceneFile,
+    '--camera', '--audio', '--animation-bindings', bindingsFile);
+  fs.writeFileSync(candidateFile, result);
+  const {presentation} = JSON.parse(result);
+  assert.equal(presentation.sequence_camera_playback.step_hz, 30);
+  assert.equal(presentation.sequence_animation_playback.step_hz, 30);
+  assert.equal(presentation.sequence_audio_playback.step_hz, 30);
+  assert.equal(presentation.sequence_audio_playback.events[0].tick, 3);
+  const output = path.join(directory, 'output');
+  const build = JSON.parse(cli('build', '--project', authoredProjectFile, '--presentation-candidate', candidateFile,
+    '--out', output, '--targets', 'web-release', '--title', 'Studio Sequence CLI'));
+  assert.equal(build.verification.valid, true);
+  assert.equal(verifyBuild(output).valid, true);
+  assert.equal(readJson(path.join(output, 'spatial-initial-snapshot.json')).stepHz, 30);
+  const evidence = readJson(path.join(output, 'runtime-evidence.json'));
+  assert.equal(evidence.presentation_sequence_audio_playback_root, presentation.sequence_audio_playback.playback_root);
+});
+
 test('a verified export owns its files even when temporary external copies have matching bytes', t => {
   const directory = dir();
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
