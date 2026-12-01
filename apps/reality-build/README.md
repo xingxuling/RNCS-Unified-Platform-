@@ -363,6 +363,8 @@ Unified Project.project.network
 
 无头服务的 `/network/authority/observer/` 会读取并验证权威快照。观察页通过 `/network/authority/observer/events` 接收版本变更通知，再独立读取并验证快照。事件连接不可用时会定时读取。快照接口支持 `ETag` 和 `If-None-Match`。状态和权威 tick 回执沿用同一版本时，接口返回 `304`，观察页继续显示已验证的画面。
 
+连续 tick 的事件通知可触发增量读取。观察页从当前已验证状态重建下一帧。遇到跳过的 tick、无法验证的增量或失效的基线时，观察页会读取完整快照。
+
 浏览器支持 Web Worker 时，观察页在后台验证快照和渲染画面。Worker 无法启动时，页面在主线程使用同一渲染器。
 
 观察页从构建包读取绑定的 GLB 和内嵌纹理。材质所需的纹理缺失时，页面显示对应刚体的碰撞几何。

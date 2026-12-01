@@ -1,18 +1,33 @@
-import {verifyPacketSnapshot} from '@taowind/reality-network-runtime/authority-snapshot';
+import {snapshotMatchesPacket, verifyPacketSnapshot} from '@taowind/reality-network-runtime/authority-snapshot';
+import {applyAuthoritativeStateDelta, RSR_AUTHORITY_DELTA_FORMAT, RSR_AUTHORITY_PROTOCOL} from '@taowind/reality-simulation-runtime/network-reconciliation';
 import {loadAuthorityObserverAssets} from './assets.mjs';
 import {createAuthorityObserverView, renderAuthorityObserver} from './projection.mjs';
 
+function snapshotFromDelta(packet, base) {
+  const delta = packet.rsrDelta;
+  if (!base || packet.fullSnapshot !== false || packet.previousRoot !== base.stateRoot
+    || delta?.format !== RSR_AUTHORITY_DELTA_FORMAT || delta.protocol !== RSR_AUTHORITY_PROTOCOL) return null;
+  try {
+    const snapshot = applyAuthoritativeStateDelta(base, delta);
+    return snapshotMatchesPacket(packet, snapshot) ? snapshot : null;
+  } catch {
+    return null;
+  }
+}
+
 function createFrameProcessor({assetConfig, width, height}) {
   const assetsReady = loadAuthorityObserverAssets(assetConfig);
-  return async ({packet, view, draw}) => {
-    const snapshot = packet.rsrSnapshot;
-    if (packet.stepHz !== snapshot?.stepHz || !verifyPacketSnapshot(packet, snapshot)) return {rejected: true};
+  let confirmedSnapshot = null;
+  return async ({packet, view, draw, incremental = false}) => {
+    const snapshot = incremental ? snapshotFromDelta(packet, confirmedSnapshot) : packet.rsrSnapshot;
+    if (!snapshot || packet.stepHz !== snapshot.stepHz || (!incremental && !verifyPacketSnapshot(packet, snapshot))) return {rejected: true};
     const assets = await assetsReady;
     if (!draw) return {assetsUnavailable: assets.unavailable};
     try {
       const nextView = view ?? createAuthorityObserverView(snapshot);
       const frame = renderAuthorityObserver(snapshot, nextView, {width, height, output: 'pixels'}, assets.placements);
       if (!frame.frameVerified || frame.sourceStateRoot !== packet.stateRoot) throw new Error();
+      confirmedSnapshot = snapshot;
       return {
         assetsUnavailable: assets.unavailable,
         frame: {
