@@ -68,7 +68,7 @@ node src/cli.mjs build --config examples/reality-build.json
 
 启用后，构建输出会生成 `asset-database.json`、变更计划、同步收据和缓存索引；`web-release`、Windows 便携包、Android 工程、无头服务和回放包会携带这些证据，单文件 Web 则将资源数据库根和缓存制品摘要内嵌到 HTML。
 
-Reality Build 在输出目录旁生成候选产物，通过自校验后才替换原输出。编译或资产烘焙失败时，可以继续使用上一份已验证的构建。项目源文件应位于输出目录之外。
+Reality Build 在输出目录旁生成候选产物，通过自校验后才替换原输出。编译或资产烘焙失败时，可以继续使用上一份已验证的构建。缓存中的 JSON 文件损坏时，验证结果会报告文件路径，构建会重新生成目标。项目源文件应位于输出目录之外。
 
 ## 空间运行时证据
 

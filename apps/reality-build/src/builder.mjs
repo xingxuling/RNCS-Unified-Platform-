@@ -31,9 +31,36 @@ export function createBuildGraph(request,project,identity){
   return seal({format:'reality-build.graph.v0.2',version:'0.2.0-alpha.1',build_id:identity.build_id,project_root:identity.project_root,request_root:request.request_root,nodes},'graph_root');
 }
 
-export function verifyTarget(dir){
+function readVerificationArtifact(file) {
+  let artifact;
+  try {
+    artifact = readJson(file);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    throw new BuildError('BUILD_ARTIFACT_JSON_INVALID', '', {path: file});
+  }
+  if (!artifact || typeof artifact !== 'object' || Array.isArray(artifact)) {
+    throw new BuildError('BUILD_ARTIFACT_JSON_INVALID', '', {path: file});
+  }
+  return artifact;
+}
+
+function verifyArtifactSet(inspect) {
+  try {
+    return inspect();
+  } catch (error) {
+    if (error.code !== 'BUILD_ARTIFACT_JSON_INVALID') throw error;
+    return {valid: false, errors: [{code: error.code, ...error.details}]};
+  }
+}
+
+export function verifyTarget(dir) {
+  return verifyArtifactSet(() => inspectTarget(dir));
+}
+
+function inspectTarget(dir){
   const receiptFile=path.join(dir,'target-receipt.json');if(!fs.existsSync(receiptFile))return{valid:false,errors:[{code:'TARGET_RECEIPT_MISSING',path:receiptFile}]};
-  const receipt=readJson(receiptFile),errors=[];if(!verifySeal(receipt,'target_root'))errors.push({code:'TARGET_ROOT_MISMATCH'});
+  const receipt=readVerificationArtifact(receiptFile),errors=[];if(!verifySeal(receipt,'target_root'))errors.push({code:'TARGET_ROOT_MISMATCH'});
   for(const f of receipt.files??[]){const p=path.join(dir,f.path);if(!fs.existsSync(p)){errors.push({code:'FILE_MISSING',path:f.path});continue;}const actual=sha256File(p);if(actual!==f.sha256)errors.push({code:'FILE_HASH_MISMATCH',path:f.path,expected:f.sha256,actual});if(fs.statSync(p).size!==f.size)errors.push({code:'FILE_SIZE_MISMATCH',path:f.path});}
   return{valid:errors.length===0,errors,target:receipt.target,target_root:receipt.target_root,files:receipt.files?.length??0};
 }
@@ -45,13 +72,13 @@ function verifySpatialReplayEvidence(outRoot,receipt,runtimeEvidence,errors){
     return;
   }
   if(!fs.existsSync(bundleFile)){errors.push({code:'SPATIAL_REPLAY_BUNDLE_MISSING'});return;}
-  const bundle=readJson(bundleFile),verification=verifySpatialReplayBundle(bundle);
+  const bundle=readVerificationArtifact(bundleFile),verification=verifySpatialReplayBundle(bundle);
   if(!verification.valid)errors.push({code:'SPATIAL_REPLAY_BUNDLE_INVALID',details:verification.errors});
   if(bundle.bundle_root!==expectedBundleRoot)errors.push({code:'SPATIAL_REPLAY_BUNDLE_ROOT_MISMATCH'});
   if(receipt.spatial_replay_bundle_root&&bundle.bundle_root!==receipt.spatial_replay_bundle_root)errors.push({code:'SPATIAL_REPLAY_BUNDLE_RECEIPT_MISMATCH'});
   const expectedResultRoot=runtimeEvidence?.spatial_replay_result_root??receipt.spatial_replay_result_root??null;
   if(!fs.existsSync(resultFile)){errors.push({code:'SPATIAL_REPLAY_RESULT_MISSING'});return;}
-  const result=readJson(resultFile);
+  const result=readVerificationArtifact(resultFile);
   if(expectedResultRoot&&result.replay_root!==expectedResultRoot)errors.push({code:'SPATIAL_REPLAY_RESULT_ROOT_MISMATCH'});
   if(verification.valid){
     const replay=replaySpatialReplayBundle(bundle);
@@ -60,18 +87,22 @@ function verifySpatialReplayEvidence(outRoot,receipt,runtimeEvidence,errors){
   }
 }
 
-export function verifyBuild(outRoot){
+export function verifyBuild(outRoot) {
+  return verifyArtifactSet(() => inspectBuildArtifacts(outRoot));
+}
+
+function inspectBuildArtifacts(outRoot){
   const receiptFile=path.join(outRoot,'build-receipt.json');if(!fs.existsSync(receiptFile))return{valid:false,errors:[{code:'BUILD_RECEIPT_MISSING'}]};
-  const receipt=readJson(receiptFile),errors=[];if(!verifySeal(receipt,'receipt_root'))errors.push({code:'BUILD_RECEIPT_ROOT_MISMATCH'});
-  const runtimeEvidenceFile=path.join(outRoot,'runtime-evidence.json');let runtimeEvidence=null;if(!fs.existsSync(runtimeEvidenceFile))errors.push({code:'RUNTIME_EVIDENCE_MISSING'});else{runtimeEvidence=readJson(runtimeEvidenceFile);if(!verifySeal(runtimeEvidence,'evidence_root'))errors.push({code:'RUNTIME_EVIDENCE_ROOT_MISMATCH'});if(runtimeEvidence.deterministic!==true)errors.push({code:'RUNTIME_EVIDENCE_NONDETERMINISTIC'});if(runtimeEvidence.spatial_deterministic!==true)errors.push({code:'SPATIAL_EVIDENCE_NONDETERMINISTIC'});}
+  const receipt=readVerificationArtifact(receiptFile),errors=[];if(!verifySeal(receipt,'receipt_root'))errors.push({code:'BUILD_RECEIPT_ROOT_MISMATCH'});
+  const runtimeEvidenceFile=path.join(outRoot,'runtime-evidence.json');let runtimeEvidence=null;if(!fs.existsSync(runtimeEvidenceFile))errors.push({code:'RUNTIME_EVIDENCE_MISSING'});else{runtimeEvidence=readVerificationArtifact(runtimeEvidenceFile);if(!verifySeal(runtimeEvidence,'evidence_root'))errors.push({code:'RUNTIME_EVIDENCE_ROOT_MISMATCH'});if(runtimeEvidence.deterministic!==true)errors.push({code:'RUNTIME_EVIDENCE_NONDETERMINISTIC'});if(runtimeEvidence.spatial_deterministic!==true)errors.push({code:'SPATIAL_EVIDENCE_NONDETERMINISTIC'});}
   verifySpatialReplayEvidence(outRoot,receipt,runtimeEvidence,errors);
-  const spatialManifestFile=path.join(outRoot,'spatial-runtime.manifest.json');if(!fs.existsSync(spatialManifestFile))errors.push({code:'SPATIAL_RUNTIME_MANIFEST_MISSING'});else{const manifest=readJson(spatialManifestFile);if(!verifySeal(manifest,'manifest_root'))errors.push({code:'SPATIAL_RUNTIME_MANIFEST_ROOT_MISMATCH'});if(receipt.spatial_runtime_manifest_root&&manifest.manifest_root!==receipt.spatial_runtime_manifest_root)errors.push({code:'SPATIAL_RUNTIME_MANIFEST_RECEIPT_MISMATCH'});}
+  const spatialManifestFile=path.join(outRoot,'spatial-runtime.manifest.json');if(!fs.existsSync(spatialManifestFile))errors.push({code:'SPATIAL_RUNTIME_MANIFEST_MISSING'});else{const manifest=readVerificationArtifact(spatialManifestFile);if(!verifySeal(manifest,'manifest_root'))errors.push({code:'SPATIAL_RUNTIME_MANIFEST_ROOT_MISMATCH'});if(receipt.spatial_runtime_manifest_root&&manifest.manifest_root!==receipt.spatial_runtime_manifest_root)errors.push({code:'SPATIAL_RUNTIME_MANIFEST_RECEIPT_MISMATCH'});}
   const spatial3dFiles=[['spatial-initial-snapshot.json','SPATIAL_INITIAL_SNAPSHOT_MISSING'],['spatial-world.json','SPATIAL_WORLD_MISSING'],['spatial-scene.json','SPATIAL_SCENE_MISSING'],['spatial-frame-plan.json','SPATIAL_FRAME_PLAN_MISSING']];for(const [file,code] of spatial3dFiles)if(!fs.existsSync(path.join(outRoot,file)))errors.push({code});
-  const spatialFrameFile=path.join(outRoot,'spatial-frame-plan.json');if(fs.existsSync(spatialFrameFile)){const frame=readJson(spatialFrameFile);if(receipt.spatial_frame_plan_root&&frame.frameRoot!==receipt.spatial_frame_plan_root)errors.push({code:'SPATIAL_FRAME_PLAN_RECEIPT_MISMATCH'});if(!frame.frameRoot||!frame.drawPackets)errors.push({code:'SPATIAL_FRAME_PLAN_INVALID'});}
-  const gpuPlanFile=path.join(outRoot,'gpu-frame-plan.json'),gpuSummaryFile=path.join(outRoot,'gpu-frame-summary.json'),gpuManifestFile=path.join(outRoot,'gpu-viewport.manifest.json');if(!fs.existsSync(gpuPlanFile))errors.push({code:'GPU_FRAME_PLAN_MISSING'});if(!fs.existsSync(gpuSummaryFile))errors.push({code:'GPU_FRAME_SUMMARY_MISSING'});if(!fs.existsSync(gpuManifestFile))errors.push({code:'GPU_VIEWPORT_MANIFEST_MISSING'});if(fs.existsSync(gpuPlanFile)&&fs.existsSync(gpuSummaryFile)){const plan=readJson(gpuPlanFile),summary=readJson(gpuSummaryFile);if(plan.framePlanRoot!==summary.frame_plan_root)errors.push({code:'GPU_FRAME_PLAN_ROOT_MISMATCH'});if(receipt.gpu_frame_plan_root&&plan.framePlanRoot!==receipt.gpu_frame_plan_root)errors.push({code:'GPU_FRAME_PLAN_RECEIPT_MISMATCH'});if(receipt.gpu_frame_summary_root&&summary.summary_root!==receipt.gpu_frame_summary_root)errors.push({code:'GPU_FRAME_SUMMARY_RECEIPT_MISMATCH'});if(!verifySeal(summary,'summary_root'))errors.push({code:'GPU_FRAME_SUMMARY_ROOT_MISMATCH'});}if(fs.existsSync(gpuManifestFile)){const manifest=readJson(gpuManifestFile);if(!verifySeal(manifest,'manifest_root'))errors.push({code:'GPU_VIEWPORT_MANIFEST_ROOT_MISMATCH'});if(receipt.gpu_viewport_manifest_root&&manifest.manifest_root!==receipt.gpu_viewport_manifest_root)errors.push({code:'GPU_VIEWPORT_MANIFEST_RECEIPT_MISMATCH'});}
-  if(receipt.navigation_manifest_root){const navigationFile=path.join(outRoot,'tilemap-navigation.manifest.json');if(!fs.existsSync(navigationFile))errors.push({code:'NAVIGATION_MANIFEST_MISSING'});else{const navigation=readJson(navigationFile);if(!verifySeal(navigation,'manifest_root'))errors.push({code:'NAVIGATION_MANIFEST_ROOT_MISMATCH'});if(navigation.manifest_root!==receipt.navigation_manifest_root)errors.push({code:'NAVIGATION_MANIFEST_RECEIPT_MISMATCH'});}}
-  if(receipt.asset_database_root){const databaseFile=path.join(outRoot,'asset-database.json');if(!fs.existsSync(databaseFile))errors.push({code:'ASSET_DATABASE_EVIDENCE_MISSING'});else{const database=readJson(databaseFile);if(!verifySeal(database,'database_root'))errors.push({code:'ASSET_DATABASE_ROOT_MISMATCH'});if(database.database_root!==receipt.asset_database_root)errors.push({code:'ASSET_DATABASE_RECEIPT_MISMATCH'});}}
-  if(receipt.network_compilation_root){const networkFile=path.join(outRoot,'network-world-compilation.json');if(!fs.existsSync(networkFile))errors.push({code:'NETWORK_COMPILATION_MISSING'});else{const compilation=readJson(networkFile),verification=verifyNetworkBuild(compilation);if(!verification.valid)errors.push({code:'NETWORK_COMPILATION_INVALID',details:verification.errors});if(compilation.compilation_root!==receipt.network_compilation_root)errors.push({code:'NETWORK_COMPILATION_RECEIPT_MISMATCH'});if(compilation.project_root!==receipt.project_root)errors.push({code:'NETWORK_COMPILATION_PROJECT_ROOT_MISMATCH'});}}else if(fs.existsSync(path.join(outRoot,'network-world-compilation.json')))errors.push({code:'NETWORK_COMPILATION_UNEXPECTED_ARTIFACT'});
+  const spatialFrameFile=path.join(outRoot,'spatial-frame-plan.json');if(fs.existsSync(spatialFrameFile)){const frame=readVerificationArtifact(spatialFrameFile);if(receipt.spatial_frame_plan_root&&frame.frameRoot!==receipt.spatial_frame_plan_root)errors.push({code:'SPATIAL_FRAME_PLAN_RECEIPT_MISMATCH'});if(!frame.frameRoot||!frame.drawPackets)errors.push({code:'SPATIAL_FRAME_PLAN_INVALID'});}
+  const gpuPlanFile=path.join(outRoot,'gpu-frame-plan.json'),gpuSummaryFile=path.join(outRoot,'gpu-frame-summary.json'),gpuManifestFile=path.join(outRoot,'gpu-viewport.manifest.json');if(!fs.existsSync(gpuPlanFile))errors.push({code:'GPU_FRAME_PLAN_MISSING'});if(!fs.existsSync(gpuSummaryFile))errors.push({code:'GPU_FRAME_SUMMARY_MISSING'});if(!fs.existsSync(gpuManifestFile))errors.push({code:'GPU_VIEWPORT_MANIFEST_MISSING'});if(fs.existsSync(gpuPlanFile)&&fs.existsSync(gpuSummaryFile)){const plan=readVerificationArtifact(gpuPlanFile),summary=readVerificationArtifact(gpuSummaryFile);if(plan.framePlanRoot!==summary.frame_plan_root)errors.push({code:'GPU_FRAME_PLAN_ROOT_MISMATCH'});if(receipt.gpu_frame_plan_root&&plan.framePlanRoot!==receipt.gpu_frame_plan_root)errors.push({code:'GPU_FRAME_PLAN_RECEIPT_MISMATCH'});if(receipt.gpu_frame_summary_root&&summary.summary_root!==receipt.gpu_frame_summary_root)errors.push({code:'GPU_FRAME_SUMMARY_RECEIPT_MISMATCH'});if(!verifySeal(summary,'summary_root'))errors.push({code:'GPU_FRAME_SUMMARY_ROOT_MISMATCH'});}if(fs.existsSync(gpuManifestFile)){const manifest=readVerificationArtifact(gpuManifestFile);if(!verifySeal(manifest,'manifest_root'))errors.push({code:'GPU_VIEWPORT_MANIFEST_ROOT_MISMATCH'});if(receipt.gpu_viewport_manifest_root&&manifest.manifest_root!==receipt.gpu_viewport_manifest_root)errors.push({code:'GPU_VIEWPORT_MANIFEST_RECEIPT_MISMATCH'});}
+  if(receipt.navigation_manifest_root){const navigationFile=path.join(outRoot,'tilemap-navigation.manifest.json');if(!fs.existsSync(navigationFile))errors.push({code:'NAVIGATION_MANIFEST_MISSING'});else{const navigation=readVerificationArtifact(navigationFile);if(!verifySeal(navigation,'manifest_root'))errors.push({code:'NAVIGATION_MANIFEST_ROOT_MISMATCH'});if(navigation.manifest_root!==receipt.navigation_manifest_root)errors.push({code:'NAVIGATION_MANIFEST_RECEIPT_MISMATCH'});}}
+  if(receipt.asset_database_root){const databaseFile=path.join(outRoot,'asset-database.json');if(!fs.existsSync(databaseFile))errors.push({code:'ASSET_DATABASE_EVIDENCE_MISSING'});else{const database=readVerificationArtifact(databaseFile);if(!verifySeal(database,'database_root'))errors.push({code:'ASSET_DATABASE_ROOT_MISMATCH'});if(database.database_root!==receipt.asset_database_root)errors.push({code:'ASSET_DATABASE_RECEIPT_MISMATCH'});}}
+  if(receipt.network_compilation_root){const networkFile=path.join(outRoot,'network-world-compilation.json');if(!fs.existsSync(networkFile))errors.push({code:'NETWORK_COMPILATION_MISSING'});else{const compilation=readVerificationArtifact(networkFile),verification=verifyNetworkBuild(compilation);if(!verification.valid)errors.push({code:'NETWORK_COMPILATION_INVALID',details:verification.errors});if(compilation.compilation_root!==receipt.network_compilation_root)errors.push({code:'NETWORK_COMPILATION_RECEIPT_MISMATCH'});if(compilation.project_root!==receipt.project_root)errors.push({code:'NETWORK_COMPILATION_PROJECT_ROOT_MISMATCH'});}}else if(fs.existsSync(path.join(outRoot,'network-world-compilation.json')))errors.push({code:'NETWORK_COMPILATION_UNEXPECTED_ARTIFACT'});
   for(const f of receipt.core_files??[]){const p=path.join(outRoot,f.path);if(!fs.existsSync(p)){errors.push({code:'CORE_FILE_MISSING',path:f.path});continue;}const actual=sha256File(p);if(actual!==f.sha256)errors.push({code:'CORE_FILE_HASH_MISMATCH',path:f.path,expected:f.sha256,actual});}
   const targetResults={};for(const t of receipt.targets??[]){const r=verifyTarget(path.join(outRoot,t.target));targetResults[t.target]=r;if(!r.valid)errors.push(...r.errors.map(e=>({...e,target:t.target})));if(r.target_root!==t.target_root)errors.push({code:'TARGET_ROOT_REFERENCE_MISMATCH',target:t.target});}
   return{valid:errors.length===0,errors,receipt,target_results:targetResults};

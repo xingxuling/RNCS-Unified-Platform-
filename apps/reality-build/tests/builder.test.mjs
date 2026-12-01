@@ -78,3 +78,25 @@ test('the project file cannot be inside the replacement output', t => {
   assert.throws(() => buildProject(request), {code: 'BUILD_OUTPUT_CONTAINS_SOURCE'});
   assert.deepEqual(fs.readFileSync(source), original);
 });
+
+test('a malformed build document is reported and rebuilt as a cache miss', t => {
+  const directory = dir();
+  t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
+  const request = req(directory);
+  const original = buildProject(request);
+  for (const [name, contents] of [
+    ['build-receipt.json', '{"build_id":'],
+    ['runtime-evidence.json', 'null'],
+    [path.join('web-single', 'target-receipt.json'), '[]'],
+  ]) {
+    const file = path.join(directory, name);
+    fs.writeFileSync(file, contents);
+    const report = verifyBuild(directory);
+    assert.equal(report.valid, false);
+    assert.ok(report.errors.some(error => error.code === 'BUILD_ARTIFACT_JSON_INVALID' && error.path === file));
+    const rebuilt = buildProject(request);
+    assert.equal(rebuilt.cache_hit, false);
+    assert.equal(rebuilt.receipt_root, original.receipt_root);
+    assert.equal(verifyBuild(directory).valid, true);
+  }
+});
