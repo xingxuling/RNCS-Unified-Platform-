@@ -232,6 +232,20 @@ test('snapshot restores the capped contact cache after a hard impact', () => {
   }
 });
 
+test('warm-started support leaves a resting sphere stationary on a box', () => {
+  const body = { ...sphere('resting', 0, 2000, 0), linearDampingQ: 0, allowSleep: false };
+  const ground = box('ground', 0, -500, 0, 'static', 5000, 500, 5000);
+  const world = new SpatialEmbodimentWorld(config([body, ground], { floorY: -100_000 }));
+  world.run(60);
+  for (let tick = 61; tick <= 120; tick++) {
+    const { snapshot } = world.step();
+    const resting = snapshot.bodies.find(candidate => candidate.id === body.id)!;
+    assert.equal(resting.grounded, true);
+    assert.equal(resting.velocity.y, 0, `unexpected support velocity at tick ${tick}`);
+    assert.ok(Math.abs(resting.position.y - 500) <= 1);
+  }
+});
+
 test('persistent contact cache warm-starts resting contacts', () => { const w = new SpatialEmbodimentWorld(config([sphere('warm', 0, 500, 0)])); w.step(); const second = w.step().snapshot; assert.ok(second.contacts.some(contact => contact.warmStarted)); assert.ok(second.diagnostics.warmStartedContacts > 0); assert.ok(second.diagnostics.persistentManifolds > 0); });
 // 48
 test('deterministic spatial partition avoids all-pairs broad phase', () => { const bodies: SpatialBodySpec[] = []; for (let i = 0; i < 24; i++) bodies.push(sphere(`far:${i}`, i * 20_000, 1000, 0, i === 0 ? 'dynamic' : 'static')); const snapshot = new SpatialEmbodimentWorld(config(bodies, { gravity: { x: 0, y: 0, z: 0 }, floorY: -100_000, broadPhaseCellSize: 2000 })).step().snapshot; assert.ok(snapshot.diagnostics.broadPhaseCells >= 24); assert.ok(snapshot.diagnostics.broadPhasePairs < 10); });

@@ -1310,10 +1310,32 @@ export class SpatialEmbodimentWorld {
   }
 
   private applyCachedImpulse(contact: SpatialContactPoint): void {
-    if (contact.sensor || (contact.normalImpulse <= 0&&contact.tangentImpulse<=0)) return;
-    const a=this.bodyForContact(contact.bodyA), b=this.bodyForContact(contact.bodyB), invA=a?.inverseMassQ??0, invB=b?.inverseMassQ??0;
-    if(contact.normalImpulse>0){const impulseVec=mul(contact.normal,contact.normalImpulse/Q);if(a?.kind==='dynamic')a.velocity=sub(a.velocity,mul(impulseVec,invA/Q));if(b?.kind==='dynamic')b.velocity=add(b.velocity,mul(impulseVec,invB/Q));this.diagnosticsValue.warmStartedContacts++;}
-    if(contact.tangentImpulse>0&&length(contact.tangent)>0){const frictionVec=mul(contact.tangent,contact.tangentImpulse/Q);if(a?.kind==='dynamic')a.velocity=add(a.velocity,mul(frictionVec,invA/Q));if(b?.kind==='dynamic')b.velocity=sub(b.velocity,mul(frictionVec,invB/Q));this.diagnosticsValue.warmStartedFrictionContacts++;}
+    if (contact.sensor || (contact.normalImpulse <= 0 && contact.tangentImpulse <= 0)) return;
+    const a = this.bodyForContact(contact.bodyA), b = this.bodyForContact(contact.bodyB);
+    const invA = a?.inverseMassQ ?? 0, invB = b?.inverseMassQ ?? 0, invTotal = invA + invB;
+    if (invTotal <= 0) return;
+    const relative = sub(b ? pointVelocity(b) : v3(), a ? pointVelocity(a) : v3());
+    // A cached impulse can oppose current motion only up to the point where it stops that motion.
+    const stoppingImpulse = Math.max(0, Math.floor(-dot(relative, contact.normal) / invTotal));
+    contact.normalImpulse = Math.min(contact.normalImpulse, stoppingImpulse);
+    contact.impulse = contact.normalImpulse;
+    if (contact.normalImpulse > 0) {
+      const impulse = mul(contact.normal, contact.normalImpulse / Q);
+      if (a?.kind === 'dynamic') a.velocity = sub(a.velocity, mul(impulse, invA / Q));
+      if (b?.kind === 'dynamic') b.velocity = add(b.velocity, mul(impulse, invB / Q));
+      this.diagnosticsValue.warmStartedContacts++;
+    }
+    if (contact.tangentImpulse > 0) {
+      const frictionQ = Math.round(((a?.frictionQ ?? 500_000) + (b?.frictionQ ?? 500_000)) / 2);
+      const stoppingFriction = Math.max(0, Math.floor(dot(relative, contact.tangent) / invTotal));
+      contact.tangentImpulse = Math.min(contact.tangentImpulse, stoppingFriction, qmul(contact.normalImpulse, frictionQ));
+    }
+    if (contact.tangentImpulse > 0) {
+      const impulse = mul(contact.tangent, contact.tangentImpulse / Q);
+      if (a?.kind === 'dynamic') a.velocity = add(a.velocity, mul(impulse, invA / Q));
+      if (b?.kind === 'dynamic') b.velocity = sub(b.velocity, mul(impulse, invB / Q));
+      this.diagnosticsValue.warmStartedFrictionContacts++;
+    }
   }
 
   private markGroundSupport(contact: SpatialContactPoint): void {
