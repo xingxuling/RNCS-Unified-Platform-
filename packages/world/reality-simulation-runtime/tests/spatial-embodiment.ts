@@ -220,6 +220,18 @@ test('rotated sphere-capsule contact uses generalized convex support', () => { c
 test('rotated capsule broad phase covers the oriented segment', () => { const spear = capsule('spear', -550, 1000, 0, 'static', 150, 600); spear.rotationDeg = { x: 0, y: 0, z: degrees(90) }; const avatar = capsule('avatar', 0, 1000, 0, 'dynamic', 150, 400); const snapshot = new SpatialEmbodimentWorld(config([spear, avatar], { gravity: { x: 0, y: 0, z: 0 }, floorY: -100_000 })).step().snapshot; assert.equal(snapshot.contacts.length, 1); assert.equal(snapshot.diagnostics.broadPhasePairs, 1); assert.equal(snapshot.diagnostics.gjkCalls, 1); assert.equal(snapshot.diagnostics.convexContacts, 1); assert.equal(snapshot.diagnostics.convexFallbacks, 0); });
 
 // 47
+test('snapshot restores the capped contact cache after a hard impact', () => {
+  const body = { ...sphere('falling', 0, 520, 0), velocity: { x: 0, y: -5000, z: 0 }, linearDampingQ: 0, allowSleep: false };
+  const live = new SpatialEmbodimentWorld(config([body]));
+  const checkpoint = live.step().snapshot;
+  assert.ok(checkpoint.contacts[0]!.normalImpulse > 5000);
+  const restored = SpatialEmbodimentWorld.fromSnapshot(JSON.parse(JSON.stringify(checkpoint)));
+  assert.equal(restored.snapshot().stateRoot, checkpoint.stateRoot);
+  for (let step = 0; step < 30; step++) {
+    assert.equal(restored.step().snapshot.stateRoot, live.step().snapshot.stateRoot, `diverged on restored tick ${step + 2}`);
+  }
+});
+
 test('persistent contact cache warm-starts resting contacts', () => { const w = new SpatialEmbodimentWorld(config([sphere('warm', 0, 500, 0)])); w.step(); const second = w.step().snapshot; assert.ok(second.contacts.some(contact => contact.warmStarted)); assert.ok(second.diagnostics.warmStartedContacts > 0); assert.ok(second.diagnostics.persistentManifolds > 0); });
 // 48
 test('deterministic spatial partition avoids all-pairs broad phase', () => { const bodies: SpatialBodySpec[] = []; for (let i = 0; i < 24; i++) bodies.push(sphere(`far:${i}`, i * 20_000, 1000, 0, i === 0 ? 'dynamic' : 'static')); const snapshot = new SpatialEmbodimentWorld(config(bodies, { gravity: { x: 0, y: 0, z: 0 }, floorY: -100_000, broadPhaseCellSize: 2000 })).step().snapshot; assert.ok(snapshot.diagnostics.broadPhaseCells >= 24); assert.ok(snapshot.diagnostics.broadPhasePairs < 10); });

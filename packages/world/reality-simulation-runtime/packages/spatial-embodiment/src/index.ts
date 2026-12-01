@@ -1359,8 +1359,9 @@ export class SpatialEmbodimentWorld {
       if(contact.sensor)continue;
       const a=this.bodyForContact(contact.bodyA),b=this.bodyForContact(contact.bodyB);const dynamic=[a,b].filter((body): body is RuntimeSpatialBody=>Boolean(body&&body.kind==='dynamic'));
       const minInverse=dynamic.length?Math.min(...dynamic.map(body=>Math.max(1,body.inverseMassQ))):Q;const supportImpulse=Math.round(length(this.gravity)/this.config.stepHz*Q/minInverse);
-      const persistent=Math.abs(contact.normal.y)>=Q*.5?Math.min(contact.normalImpulse,supportImpulse):Math.min(contact.normalImpulse,100),frictionQ=Math.round(((a?.frictionQ??500_000)+(b?.frictionQ??500_000))/2),maximumTangent=qmul(persistent,frictionQ);
-      if(persistent>0)this.contactImpulseCache.set(contact.id,{normalImpulse:persistent,tangentImpulse:Math.min(contact.tangentImpulse,maximumTangent),tangent:cloneVec(contact.tangent)});
+      const normalImpulse = contact.normalImpulse ?? contact.impulse;
+      const persistent=Math.abs(contact.normal.y)>=Q*.5?Math.min(normalImpulse,supportImpulse):Math.min(normalImpulse,100),frictionQ=Math.round(((a?.frictionQ??500_000)+(b?.frictionQ??500_000))/2),maximumTangent=qmul(persistent,frictionQ);
+      if(persistent>0)this.contactImpulseCache.set(contact.id,{normalImpulse:persistent,tangentImpulse:Math.min(contact.tangentImpulse ?? 0,maximumTangent),tangent:cloneVec(contact.tangent)});
     }
     this.diagnosticsValue.persistentManifolds=this.contactImpulseCache.size;
   }
@@ -1503,7 +1504,22 @@ export class SpatialEmbodimentWorld {
   static fromSnapshot(snapshot: SpatialEmbodimentSnapshot): SpatialEmbodimentWorld {
     if (!verifySpatialEmbodimentSnapshot(snapshot)) throw new Error('SPATIAL_SNAPSHOT_INTEGRITY_MISMATCH');
     const config: SpatialEmbodimentWorldConfig = { format: SPATIAL_EMBODIMENT_FORMAT, worldId: snapshot.worldId, stepHz: snapshot.stepHz, floorY: snapshot.floorY, gravity: cloneVec(snapshot.gravity), velocityIterations: snapshot.velocityIterations, positionIterations: snapshot.positionIterations, maxSubsteps: snapshot.maxSubsteps, broadPhaseCellSize: snapshot.broadPhaseCellSize, contactPersistenceDistance: snapshot.contactPersistenceDistance, materials: snapshot.materials.map(x => deepClone(x)), bodies: snapshot.bodies.map(body => ({ ...deepClone(body), fixtures: body.fixtures.map(f => deepClone(f)) })), characters: snapshot.characters.map(x => deepClone(x)), joints: snapshot.joints.map(x => deepClone(x)), listeners: snapshot.listeners.map(x => deepClone(x)), reality: deepClone(snapshot.reality) };
-    const world = new SpatialEmbodimentWorld(config); world.tickValue = snapshot.tick; world.bodyMap.clear(); for (const body of snapshot.bodies) world.bodyMap.set(body.id, canonicalBody(body)); world.characterMap.clear(); for (const character of snapshot.characters) world.characterMap.set(character.id, deepClone(character)); world.jointMap.clear(); for (const joint of snapshot.joints) world.jointMap.set(joint.id, deepClone(joint)); world.listenerMap.clear(); for (const listener of snapshot.listeners) world.listenerMap.set(listener.id, deepClone(listener)); world.currentContacts = deepClone(snapshot.contacts); world.currentEvents = deepClone(snapshot.events); world.previousContactIds = new Set(snapshot.contacts.map(c => c.id)); for (const contact of snapshot.contacts) if (!contact.sensor) world.contactImpulseCache.set(contact.id, { normalImpulse: contact.normalImpulse ?? contact.impulse, tangentImpulse: contact.tangentImpulse ?? 0, tangent: cloneVec(contact.tangent) }); world.diagnosticsValue = deepClone(snapshot.diagnostics); return world;
+    const world = new SpatialEmbodimentWorld(config);
+    world.tickValue = snapshot.tick;
+    world.bodyMap.clear();
+    for (const body of snapshot.bodies) world.bodyMap.set(body.id, canonicalBody(body));
+    world.characterMap.clear();
+    for (const character of snapshot.characters) world.characterMap.set(character.id, deepClone(character));
+    world.jointMap.clear();
+    for (const joint of snapshot.joints) world.jointMap.set(joint.id, deepClone(joint));
+    world.listenerMap.clear();
+    for (const listener of snapshot.listeners) world.listenerMap.set(listener.id, deepClone(listener));
+    world.currentContacts = deepClone(snapshot.contacts);
+    world.currentEvents = deepClone(snapshot.events);
+    world.previousContactIds = new Set(snapshot.contacts.map(contact => contact.id));
+    world.updateContactCache(world.currentContacts);
+    world.diagnosticsValue = deepClone(snapshot.diagnostics);
+    return world;
   }
 }
 
