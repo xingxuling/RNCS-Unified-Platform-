@@ -213,11 +213,16 @@ export function canonicalize(value: unknown): string {
 }
 
 export function fnv1a64(text: string): string {
-  let hash = 0xcbf29ce484222325n;
-  const prime = 0x100000001b3n;
+  let high = 0xcbf29ce4, low = 0x84222325;
   const bytes = new TextEncoder().encode(text);
-  for (const byte of bytes) { hash ^= BigInt(byte); hash = BigInt.asUintN(64, hash * prime); }
-  return hash.toString(16).padStart(16, '0');
+  for (const byte of bytes) {
+    low = (low ^ byte) >>> 0;
+    const product = low * 0x1b3;
+    // The FNV prime is 2^40 + 0x1b3. Keep the carry and the shifted low word in the high word.
+    high = (Math.imul(high, 0x1b3) + Math.floor(product / 0x1_0000_0000) + (low << 8)) >>> 0;
+    low = product >>> 0;
+  }
+  return high.toString(16).padStart(8, '0') + low.toString(16).padStart(8, '0');
 }
 
 export function semanticHash(value: unknown): string { return `fnv1a64:${fnv1a64(canonicalize(value))}`; }
