@@ -1,7 +1,6 @@
 import { deepClone, semanticHash } from '../../spec/src/index.js';
 import {
   SpatialEmbodimentWorld,
-  computeSpatialEmbodimentStateRoot,
   verifySpatialEmbodimentSnapshot,
   type IntVector3,
   type RuntimeSpatialBody,
@@ -231,8 +230,7 @@ export function applyAuthoritativeStateDelta(
     ...deepClone(delta.roots),
     stateRoot: delta.targetStateRoot,
   };
-  const computed = computeSpatialEmbodimentStateRoot(candidate);
-  if (computed !== delta.targetStateRoot) throw new Error('RSR_DELTA_TARGET_ROOT_MISMATCH');
+  if (!verifySpatialEmbodimentSnapshot(candidate)) throw new Error('RSR_DELTA_TARGET_ROOT_MISMATCH');
   return candidate;
 }
 

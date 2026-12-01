@@ -4,6 +4,7 @@ import { collideConvex, type ConvexProxy } from './convex-narrow-phase.js';
 export const SPATIAL_EMBODIMENT_VERSION = '0.9.0-alpha.1';
 export const SPATIAL_EMBODIMENT_FORMAT = 'rsr.spatial-embodiment-world.v0.6' as const;
 export const LEGACY_SPATIAL_EMBODIMENT_FORMAT = 'rsr.spatial-embodiment-world.v0.5' as const;
+const SPATIAL_EMBODIMENT_SNAPSHOT_FORMAT = 'rsr.spatial-embodiment-snapshot.v0.6';
 export const SPATIAL_BODY_RESIDENCY_TRANSITION_FORMAT = 'rsr.spatial-body-residency-transition.v0.1' as const;
 export const SPATIAL_BODY_RESIDENCY_TRANSITION_VERSION = '0.1.0' as const;
 export const SPATIAL_HEIGHTFIELD_MUTATION_FORMAT = 'rsr.spatial-heightfield-mutation.v0.1' as const;
@@ -307,7 +308,7 @@ export interface SpatialEmbodimentDiagnostics {
 }
 
 export interface SpatialEmbodimentSnapshot {
-  format: 'rsr.spatial-embodiment-snapshot.v0.6';
+  format: typeof SPATIAL_EMBODIMENT_SNAPSHOT_FORMAT;
   runtimeVersion: typeof SPATIAL_EMBODIMENT_VERSION;
   worldId: string;
   tick: number;
@@ -1518,8 +1519,8 @@ export class SpatialEmbodimentWorld {
 
   snapshot(): SpatialEmbodimentSnapshot {
     const bodies = [...this.bodyMap.values()].sort((a, b) => a.id.localeCompare(b.id)).map(canonicalBody), characters = [...this.characterMap.values()].sort((a, b) => a.id.localeCompare(b.id)).map(x => deepClone(x)), joints = [...this.jointMap.values()].sort((a, b) => a.id.localeCompare(b.id)).map(x => deepClone(x)), listeners = [...this.listenerMap.values()].sort((a, b) => a.id.localeCompare(b.id)).map(x => deepClone(x)), contacts = deepClone(this.currentContacts), events = deepClone(this.currentEvents), reality = deepClone(this.config.reality ?? {});
-    const bodyRoot = semanticHash(bodies), contactRoot = semanticHash(contacts), characterRoot = semanticHash(characters), sensoryRoot = semanticHash(events.filter(e => e.kind === 'spatial-audio' || e.kind === 'haptic' || e.kind === 'footstep')), jointRoot = semanticHash(joints);
-    const base = { format: 'rsr.spatial-embodiment-snapshot.v0.6' as const, runtimeVersion: SPATIAL_EMBODIMENT_VERSION as typeof SPATIAL_EMBODIMENT_VERSION, worldId: this.config.worldId, tick: this.tickValue, stepHz: this.config.stepHz, positionScale: POSITION_SCALE, floorY: this.floorY, gravity: cloneVec(this.gravity), velocityIterations: this.velocityIterations, positionIterations: this.positionIterations, maxSubsteps: this.maxSubsteps, broadPhaseCellSize: this.broadPhaseCellSize, contactPersistenceDistance: this.contactPersistenceDistance, materials: [...this.materialMap.values()].sort((a,b)=>a.id.localeCompare(b.id)).map(x=>deepClone(x)), reality, bodies, characters, joints, listeners, contacts, events, diagnostics: deepClone(this.diagnosticsValue), bodyRoot, contactRoot, characterRoot, sensoryRoot, jointRoot };
+    const roots = spatialSnapshotSectionRoots({ bodies, contacts, characters, events, joints });
+    const base = { format: SPATIAL_EMBODIMENT_SNAPSHOT_FORMAT, runtimeVersion: SPATIAL_EMBODIMENT_VERSION, worldId: this.config.worldId, tick: this.tickValue, stepHz: this.config.stepHz, positionScale: POSITION_SCALE, floorY: this.floorY, gravity: cloneVec(this.gravity), velocityIterations: this.velocityIterations, positionIterations: this.positionIterations, maxSubsteps: this.maxSubsteps, broadPhaseCellSize: this.broadPhaseCellSize, contactPersistenceDistance: this.contactPersistenceDistance, materials: [...this.materialMap.values()].sort((a,b)=>a.id.localeCompare(b.id)).map(x=>deepClone(x)), reality, bodies, characters, joints, listeners, contacts, events, diagnostics: deepClone(this.diagnosticsValue), ...roots } as const;
     return { ...base, stateRoot: semanticHash(base) };
   }
 
@@ -1582,8 +1583,25 @@ export function computeSpatialEmbodimentStateRoot(snapshot: SpatialEmbodimentSna
   return semanticHash(spatialEmbodimentSnapshotBase(snapshot));
 }
 
+function spatialSnapshotSectionRoots({ bodies, contacts, characters, events, joints }: Pick<SpatialEmbodimentSnapshot, 'bodies' | 'contacts' | 'characters' | 'events' | 'joints'>) {
+  return {
+    bodyRoot: semanticHash(bodies),
+    contactRoot: semanticHash(contacts),
+    characterRoot: semanticHash(characters),
+    sensoryRoot: semanticHash(events.filter(event => event.kind === 'spatial-audio' || event.kind === 'haptic' || event.kind === 'footstep')),
+    jointRoot: semanticHash(joints),
+  };
+}
+
 export function verifySpatialEmbodimentSnapshot(snapshot: SpatialEmbodimentSnapshot): boolean {
-  return computeSpatialEmbodimentStateRoot(snapshot) === snapshot.stateRoot;
+  try {
+    if (snapshot?.format !== SPATIAL_EMBODIMENT_SNAPSHOT_FORMAT || computeSpatialEmbodimentStateRoot(snapshot) !== snapshot.stateRoot) return false;
+    const { bodyRoot, contactRoot, characterRoot, sensoryRoot, jointRoot } = spatialSnapshotSectionRoots(snapshot);
+    return snapshot.bodyRoot === bodyRoot && snapshot.contactRoot === contactRoot && snapshot.characterRoot === characterRoot
+      && snapshot.sensoryRoot === sensoryRoot && snapshot.jointRoot === jointRoot;
+  } catch {
+    return false;
+  }
 }
 
 export function spatialHeightfieldMutationEventBase(event: SpatialHeightfieldMutationEvent): Omit<SpatialHeightfieldMutationEvent, 'mutationRoot'> {

@@ -106,6 +106,15 @@ test('snapshot integrity ignores transport-only metadata but rejects authoritati
   assert.equal(verifySpatialEmbodimentSnapshot(snapshot), false);
 });
 
+test('snapshot section roots must describe the recorded state', () => {
+  const snapshot = new SpatialEmbodimentWorld(config()).step().snapshot;
+  for (const sectionRoot of ['bodyRoot', 'contactRoot', 'characterRoot', 'sensoryRoot', 'jointRoot'] as const) {
+    const stale = { ...snapshot, [sectionRoot]: 'fnv1a64:0000000000000000' };
+    stale.stateRoot = computeSpatialEmbodimentStateRoot(stale);
+    assert.equal(verifySpatialEmbodimentSnapshot(stale), false, sectionRoot);
+  }
+});
+
 let passed = 0;
 for (const entry of tests) {
   try { entry.fn(); passed++; console.log(`PASS ${entry.name}`); }
