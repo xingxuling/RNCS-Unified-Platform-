@@ -12,6 +12,8 @@ import {compileNetworkBuild,verifyNetworkBuild} from './network-build.mjs';
 import {assertSequenceAudioTargetManifest} from './sequence-audio-playback.mjs';
 import {buildHeadlessRuntime,HEADLESS_RUNTIME_FILE} from './headless-runtime.mjs';
 import {AUTHORITY_OBSERVER_ASSETS,AUTHORITY_OBSERVER_ENDPOINT,buildAuthorityObserverSources} from './authority-observer.mjs';
+import {OBSERVER_ASSET_MANIFEST,verifyObserverAssetPlan} from './authority-observer-assets.mjs';
+import {OBSERVER_ASSET_PLAN_FILE} from './authority-observer/asset-contract.mjs';
 import {replaySpatialReplayBundle,verifySpatialReplayBundle} from '@taowind/reality-engine-session/spatial-replay';
 
 const BROWSER_TARGETS = new Set(['web-release', 'web-single', 'windows-portable', 'windows-native', 'android-project', 'android-apk']);
@@ -176,8 +178,8 @@ function verifyTargetEntrypoints(directory, receipt, errors) {
       }
       if (target === 'headless-server') {
         const host = path.join(directory, 'server.mjs');
-        const servesObserver = listed.has('server.mjs') && fs.existsSync(host) && fs.lstatSync(host).isFile()
-          && fs.readFileSync(host, 'utf8').includes('const authorityObserverAssets=');
+        const source = listed.has('server.mjs') && fs.existsSync(host) && fs.lstatSync(host).isFile() ? fs.readFileSync(host, 'utf8') : '';
+        const servesObserver = source.includes('const authorityObserverAssets=');
         if (manifest.authority_observer !== undefined || servesObserver) {
           const observer = manifest.authority_observer;
           const required = Object.keys(AUTHORITY_OBSERVER_ASSETS);
@@ -190,6 +192,24 @@ function verifyTargetEntrypoints(directory, receipt, errors) {
               && typeof binding.sha256 === 'string' && receipt.files.some(file => file?.path === entry && file.sha256 === binding.sha256)))
             || !verifySeal(manifest, 'manifest_root')) {
             errors.push({code: 'AUTHORITY_OBSERVER_BINDING_INVALID', path: nodeManifest});
+          }
+          const projection = observer?.asset_projection;
+          const servesProjection = source.includes(JSON.stringify(AUTHORITY_OBSERVER_ENDPOINT + OBSERVER_ASSET_PLAN_FILE));
+          if (projection !== undefined || servesProjection) {
+            const plan = path.join(directory, OBSERVER_ASSET_MANIFEST);
+            const world = path.join(directory, 'network-world-compilation.json');
+            if (!listed.has(OBSERVER_ASSET_MANIFEST)) missing(OBSERVER_ASSET_MANIFEST);
+            if (!servesProjection || projection?.entry !== OBSERVER_ASSET_MANIFEST || !receipt.files.some(file =>
+              file?.path === OBSERVER_ASSET_MANIFEST && file.sha256 === projection.sha256)
+              || !fs.existsSync(plan) || !fs.existsSync(world)) {
+              errors.push({code: 'AUTHORITY_OBSERVER_ASSET_PROJECTION_INVALID', path: OBSERVER_ASSET_MANIFEST});
+            } else {
+              const compilation = readVerificationArtifact(world);
+              if (compilation.compilation_root !== manifest.network_compilation_root
+                || !verifyObserverAssetPlan(readVerificationArtifact(plan), projection, compilation, receipt.files)) {
+                errors.push({code: 'AUTHORITY_OBSERVER_ASSET_PROJECTION_INVALID', path: OBSERVER_ASSET_MANIFEST});
+              }
+            }
           }
         }
       }

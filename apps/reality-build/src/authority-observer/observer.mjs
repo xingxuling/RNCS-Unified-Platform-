@@ -1,8 +1,10 @@
 import {authorityOrder, verifyPacketSnapshot} from '@taowind/reality-network-runtime/authority-snapshot';
+import {loadAuthorityObserverAssets} from './assets.mjs';
 import {createAuthorityObserverView, renderAuthorityObserver} from './projection.mjs';
 
 const observer = document.querySelector('main');
 const {sessionId, worldId} = observer.dataset;
+const assetsReady = loadAuthorityObserverAssets(observer.dataset);
 const canvas = document.querySelector('canvas');
 const context = canvas.getContext('2d', {alpha: false});
 const refreshButton = document.querySelector('button');
@@ -41,10 +43,11 @@ async function refresh() {
       problem = 'Older snapshot ignored';
       throw new Error();
     }
+    const assets = await assetsReady;
     if (order > 0) {
       problem = 'Viewport unavailable';
       const view = current?.view ?? createAuthorityObserverView(snapshot);
-      const frame = renderAuthorityObserver(snapshot, view, {width: canvas.width, height: canvas.height});
+      const frame = renderAuthorityObserver(snapshot, view, {width: canvas.width, height: canvas.height}, assets.placements);
       if (!frame.frameVerified || frame.sourceStateRoot !== packet.stateRoot) throw new Error();
       const bitmap = await createImageBitmap(new Blob([frame.png], {type: 'image/png'}));
       try {
@@ -55,11 +58,12 @@ async function refresh() {
       current = {tick: packet.tick, worldId: packet.worldId, stateRoot: packet.stateRoot, view};
       canvas.dataset.frameRoot = frame.framePlan.frameRoot;
       canvas.dataset.pixelRoot = frame.pixelRoot;
+      canvas.dataset.assetAttachments = String(frame.assetAttachments);
       world.textContent = current.worldId;
       tick.textContent = String(current.tick);
       stateRoot.textContent = current.stateRoot;
     }
-    showStatus('Live · Snapshot verified');
+    showStatus(assets.unavailable ? 'Live · Snapshot verified · Authored assets unavailable' : 'Live · Snapshot verified', assets.unavailable);
   } catch {
     showStatus(current ? `${problem} · Showing tick ${current.tick}` : problem, true);
   } finally {

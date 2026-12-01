@@ -13,6 +13,7 @@ import {compileAudioTargetPlan} from '@taowind/audio-target-runtime';
 import {selectBuildWorldBodyEventPlan} from './world-body-candidate.mjs';
 import {buildHeadlessRuntime, HEADLESS_RUNTIME_FILE} from './headless-runtime.mjs';
 import {AUTHORITY_OBSERVER_ENDPOINT,AUTHORITY_SESSION_PREFIX,authorityObserverRoutes,buildAuthorityObserverSources,materializeAuthorityObserver} from './authority-observer.mjs';
+import {materializeObserverAssets} from './authority-observer-assets.mjs';
 
 function writeText(file,text){ensureDir(path.dirname(file));fs.writeFileSync(file,text);fs.utimesSync(file,new Date(0),new Date(0));return file;}
 function buildDataSource(payload){return `window.__REALITY_BUILD__=${JSON.stringify(payload).replaceAll('<','\\u003c')};\n`;}
@@ -159,7 +160,7 @@ function acquireHeadlessCheckpointLease(filePath, host) {
   }
 }
 
-function headlessServerSource({networkEnabled=false}={}){
+function headlessServerSource({networkEnabled=false,observerProjection=null}={}){
   const networkImport=networkEnabled?`import{RealityNetworkRuntime,NetworkSessionCheckpointStore}from'./${HEADLESS_RUNTIME_FILE}';\nimport{hostname}from'node:os';\n`:'';
   const networkBootstrap=networkEnabled?`const networkCompilation=JSON.parse(fs.readFileSync(path.join(root,'network-world-compilation.json'),'utf8'));
 const networkRuntime=new RealityNetworkRuntime();
@@ -185,7 +186,7 @@ const networkAuthority=createHeadlessAuthorityLifecycle(
   },
 );
 const ensureNetworkAuthoritySession=()=>networkAuthority.ensure();
-${authorityObserverRoutes()}
+${authorityObserverRoutes(observerProjection)}
 `:'';
   const networkRoutes=networkEnabled?`if(serveAuthorityObserver(req,res,u))return;
 if(req.method==='GET'&&u.pathname==='/network/health'){await ensureNetworkSession();return send(res,200,networkRuntime.getSessionHealth({sessionId:networkSessionId}));}
@@ -303,7 +304,7 @@ export function buildWindowsNative({project,request,identity,outRoot,assetManife
   return{dir,receipt:manifestForTarget(dir,'windows-native',identity)};
 }
 
-export function buildHeadlessServer({project,request,identity,outRoot,runtimeEvidence,assetDatabase,publicAssetManifest,networkCompilation,
+export function buildHeadlessServer({project,request,identity,outRoot,runtimeEvidence,bakeDir,assetManifest,assetDatabase,publicAssetManifest,networkCompilation,
   headlessRuntime=buildHeadlessRuntime({networkEnabled:Boolean(networkCompilation)}),authorityObserverSources}){
   const dir=emptyDir(path.join(outRoot,'headless-server'));
   const networkEnabled=Boolean(networkCompilation);
@@ -311,12 +312,17 @@ export function buildHeadlessServer({project,request,identity,outRoot,runtimeEvi
   writeRuntimeEvidenceFiles(dir,runtimeEvidence);
   writeTargetAssetEvidence(dir,assetDatabase,publicAssetManifest);
   if(networkCompilation)writeJson(path.join(dir,'network-world-compilation.json'),networkCompilation);
+  const projection=networkEnabled?materializeObserverAssets(networkCompilation,assetManifest,bakeDir):null;
   const observer=networkEnabled?materializeAuthorityObserver(authorityObserverSources??buildAuthorityObserverSources(),{
-    buildId:identity.build_id,worldId:networkCompilation.world_id,
+    buildId:identity.build_id,compilation:networkCompilation,projection,
   }):null;
   for(const [entry,source] of Object.entries(observer?.files??{}))writeText(path.join(dir,entry),source);
+  if(projection){
+    writeText(path.join(dir,projection.manifest.entry),projection.source);
+    for(const {entry,source} of projection.payloads)copyFileDeterministic(source,path.join(dir,entry));
+  }
   writeText(path.join(dir,HEADLESS_RUNTIME_FILE),headlessRuntime.source);
-  writeText(path.join(dir,'server.mjs'),headlessServerSource({networkEnabled}));
+  writeText(path.join(dir,'server.mjs'),headlessServerSource({networkEnabled,observerProjection:projection?.manifest}));
   writeText(path.join(dir,'verify-replay.mjs'),replayVerifierSource());
   writeJson(path.join(dir,'package.json'),{name:`${safeName(request.app.title,'reality-app').toLowerCase().replace(/[^a-z0-9]+/g,'-')}-headless-server`,version:request.app.version_name,private:true,type:'module',engines:{node:'>=20'},scripts:{start:'node server.mjs',verify:'node verify-replay.mjs'}});
   const networkEndpoints=networkEnabled?['/network/health','/network/join','/network/input','/network/tick','/network/disconnect','/network/reconnect','/network/authority/health','/network/authority/join','/network/authority/input','/network/authority/tick','/network/authority/snapshot','/network/authority/delta','/network/authority/checkpoint','/network/authority/recover',AUTHORITY_OBSERVER_ENDPOINT]:[];

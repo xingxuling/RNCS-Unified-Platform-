@@ -39,25 +39,36 @@ export function buildAuthorityObserverSources() {
   };
 }
 
-export function materializeAuthorityObserver(sources, {buildId, worldId}) {
-  const attributes = {SESSION: AUTHORITY_SESSION_PREFIX + buildId, WORLD: worldId};
+export function materializeAuthorityObserver(sources, {buildId, compilation, projection}) {
+  const attributes = {
+    SESSION: AUTHORITY_SESSION_PREFIX + buildId,
+    WORLD: compilation.world_id,
+    COMPILATION: compilation.compilation_root,
+    ASSETS: projection?.manifest.sha256 ?? '',
+  };
   const escapeAttribute = value => value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
   const files = {...sources};
   files['authority-observer/index.html'] = files['authority-observer/index.html'].replace(
-    /__RNCS_AUTHORITY_(SESSION|WORLD)__/g, (_, key) => escapeAttribute(attributes[key]),
+    /__RNCS_AUTHORITY_(SESSION|WORLD|COMPILATION|ASSETS)__/g, (_, key) => escapeAttribute(attributes[key]),
   );
   return {
     files,
     manifest: {
       endpoint: AUTHORITY_OBSERVER_ENDPOINT,
       files: Object.entries(files).map(([entry, source]) => ({entry, sha256: sha256(source)})),
+      ...(projection ? {asset_projection: projection.manifest} : {}),
     },
   };
 }
 
-export function authorityObserverRoutes() {
-  const assets = Object.fromEntries(Object.entries(AUTHORITY_OBSERVER_ASSETS).map(([file, type]) => {
-    const name = file.split('/').at(-1);
+export function authorityObserverRoutes(projection) {
+  const files = Object.entries(AUTHORITY_OBSERVER_ASSETS);
+  if (projection) {
+    files.push([projection.entry, 'application/json; charset=utf-8']);
+    for (const {entry} of projection.files) files.push([entry, 'model/gltf-binary']);
+  }
+  const assets = Object.fromEntries(files.map(([file, type]) => {
+    const name = file.slice('authority-observer/'.length);
     const url = AUTHORITY_OBSERVER_ENDPOINT + (name === 'index.html' ? '' : name);
     return [url, {file, type}];
   }));

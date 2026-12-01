@@ -1,5 +1,6 @@
 import {POSITION_SCALE} from '@taowind/reality-simulation-runtime/spatial-embodiment';
 import {projectSpatialEmbodiment, spatialEmbodimentSnapshotToVSRScene} from '@taowind/reality-simulation-runtime/spatial-embodiment-vsr';
+import {composeImportedSpatialScene} from '@taowind/visual-state-runtime/gltf-asset';
 
 export function createAuthorityObserverView(snapshot) {
   const floor = snapshot.floorY / POSITION_SCALE;
@@ -26,9 +27,9 @@ export function createAuthorityObserverView(snapshot) {
   };
 }
 
-export function renderAuthorityObserver(snapshot, view, {width, height}) {
+export function renderAuthorityObserver(snapshot, view, {width, height}, placements = []) {
   const {x, y, z, scale} = view;
-  const scene = spatialEmbodimentSnapshotToVSRScene(snapshot, {
+  let scene = spatialEmbodimentSnapshotToVSRScene(snapshot, {
     cameraPosition: [x + 7 * scale, y + 8 * scale, z + 9 * scale],
     cameraRotationDeg: [-34, 38, 0],
   });
@@ -40,5 +41,19 @@ export function renderAuthorityObserver(snapshot, view, {width, height}) {
   ground.transform.translation = [x, ground.transform.translation[1], z];
   ground.transform.scale = [0.37 * scale, 1, 0.27 * scale];
   scene.materials.find(material => material.id === 'material:ground').baseColor = '#0d1016';
-  return projectSpatialEmbodiment(snapshot, {sceneOverride: scene, width, height, qualityTier: 'economy'});
+  let assetAttachments = 0;
+  for (const {binding, imported} of placements) {
+    const parentNodeId = `body:${binding.body_id}`;
+    if (!scene.nodes.some(node => node.id === parentNodeId)) continue;
+    const size = binding.scale_milli / 1000;
+    scene = composeImportedSpatialScene(scene, imported, {
+      assetId: binding.asset_id, instanceId: binding.binding_id, parentNodeId,
+      placement: {scale: [size, size, size]},
+    }).scene;
+    for (const node of scene.nodes) {
+      if (node.parentId === parentNodeId && node.tags?.includes('rsr-body-fixture')) node.visible = false;
+    }
+    assetAttachments++;
+  }
+  return {...projectSpatialEmbodiment(snapshot, {sceneOverride: scene, width, height, qualityTier: 'economy'}), assetAttachments};
 }

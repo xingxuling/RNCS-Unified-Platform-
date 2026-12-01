@@ -156,12 +156,21 @@ test('Reality Build boots a bundled headless target outside the workspace and re
     assert.ok(verifyTarget(targetRoot).errors.some(error=>error.code==='TARGET_ENTRYPOINT_NOT_LISTED'&&error.path===HEADLESS_RUNTIME_FILE));
     writeJson(targetReceiptPath, targetReceipt);
     const observerScript = 'authority-observer/observer.mjs';
-    assert.deepEqual(targetManifest.authority_observer, {
-      endpoint: AUTHORITY_OBSERVER_ENDPOINT,
-      files: Object.keys(AUTHORITY_OBSERVER_ASSETS).map(entry => ({entry, sha256: sha256File(path.join(targetRoot, entry))})),
-    });
+    assert.equal(targetManifest.authority_observer.endpoint, AUTHORITY_OBSERVER_ENDPOINT);
+    assert.deepEqual(targetManifest.authority_observer.files,
+      Object.keys(AUTHORITY_OBSERVER_ASSETS).map(entry => ({entry, sha256: sha256File(path.join(targetRoot, entry))})));
+    const projection = targetManifest.authority_observer.asset_projection;
+    const placement = readJson(path.join(targetRoot, projection.entry));
+    assert.equal(placement.compilation_root, compilation.compilation_root);
+    assert.deepEqual(placement.bindings.map(binding => binding.binding_root), compilation.asset_bindings.map(binding => binding.binding_root));
+    assert.equal(projection.files.length, 1);
+    assert.equal(projection.files[0].sha256, compilation.asset_bindings[0].asset_sha256);
+    assert.deepEqual(placement.files, projection.files);
     writeJson(targetReceiptPath, seal({...targetReceipt, files:targetReceipt.files.filter(file=>file.path!==observerScript)}, 'target_root'));
     assert.ok(verifyTarget(targetRoot).errors.some(error=>error.code==='TARGET_ENTRYPOINT_NOT_LISTED'&&error.path===observerScript));
+    writeJson(targetReceiptPath, targetReceipt);
+    writeJson(targetReceiptPath, seal({...targetReceipt, files:targetReceipt.files.filter(file=>file.path!==projection.files[0].entry)}, 'target_root'));
+    assert.ok(verifyTarget(targetRoot).errors.some(error=>error.code==='AUTHORITY_OBSERVER_ASSET_PROJECTION_INVALID'));
     writeJson(targetReceiptPath, targetReceipt);
     assert.deepEqual(targetManifest.network_endpoints, [
       '/network/health', '/network/join', '/network/input', '/network/tick',
@@ -197,6 +206,14 @@ test('Reality Build boots a bundled headless target outside the workspace and re
       assert.match(asset.headers.get('content-security-policy'), /connect-src 'self'/);
       assert.equal(await asset.text(), fs.readFileSync(path.join(targetRoot, file), 'utf8'));
     }
+    const planResponse = await requestJson(new URL('asset-placement.json', observerUrl));
+    assert.deepEqual(planResponse, placement);
+    const modelUrl = new URL(projection.files[0].entry.slice('authority-observer/'.length), observerUrl);
+    const modelResponse = await fetch(modelUrl);
+    assert.equal(modelResponse.status, 200);
+    assert.equal(modelResponse.headers.get('content-type'), 'model/gltf-binary');
+    assert.deepEqual(Buffer.from(await modelResponse.arrayBuffer()), fs.readFileSync(path.join(targetRoot,projection.files[0].entry)));
+    assert.equal((await fetch(new URL(`assets/${'0'.repeat(64)}.glb`,observerUrl))).status, 404);
     assert.equal((await fetch(observerUrl, {method:'POST'})).status, 404);
     assert.equal((await fetch(`${observerUrl}project.json`)).status, 404);
     contender = spawnServer();
