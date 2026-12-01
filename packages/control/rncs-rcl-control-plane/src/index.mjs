@@ -539,6 +539,18 @@ function rclJsonRoot(value) {
 export const RCL_PHYSICAL_COMMAND_PROFILE_FORMAT = 'rcl.physical-command-profile.v0.1';
 export const RCL_PHYSICAL_COMMAND_PROFILE_VERSION = '0.1.0';
 
+function freezeProfileValue(value) {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    for (const field of Object.values(value)) freezeProfileValue(field);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+function sealRclPhysicalCommandProfile(payload) {
+  return freezeProfileValue({...payload, root: rclJsonRoot(payload)});
+}
+
 const RCL_PHYSICAL_COMMAND_PROFILE_PAYLOAD = {
   format: RCL_PHYSICAL_COMMAND_PROFILE_FORMAT,
   version: RCL_PHYSICAL_COMMAND_PROFILE_VERSION,
@@ -559,10 +571,7 @@ const RCL_PHYSICAL_COMMAND_PROFILE_PAYLOAD = {
   limits: { max_commands: RCL_SPATIAL_COMMAND_MAX, max_samples: RCL_SPATIAL_PATCH_SAMPLE_MAX },
 };
 
-export const RCL_PHYSICAL_COMMAND_PROFILE = Object.freeze({
-  ...RCL_PHYSICAL_COMMAND_PROFILE_PAYLOAD,
-  root: rclJsonRoot(RCL_PHYSICAL_COMMAND_PROFILE_PAYLOAD),
-});
+export const RCL_PHYSICAL_COMMAND_PROFILE = sealRclPhysicalCommandProfile(RCL_PHYSICAL_COMMAND_PROFILE_PAYLOAD);
 export const RCL_PHYSICAL_COMMAND_PROFILE_ROOT = RCL_PHYSICAL_COMMAND_PROFILE.root;
 
 const RCL_HINGE_COMMAND_PROFILE_PAYLOAD = {
@@ -574,10 +583,7 @@ const RCL_HINGE_COMMAND_PROFILE_PAYLOAD = {
     required_fields: ['id', 'tick', 'joint_id', 'motor_speed_mdeg_per_second'],
   }],
 };
-const RCL_HINGE_COMMAND_PROFILE = Object.freeze({
-  ...RCL_HINGE_COMMAND_PROFILE_PAYLOAD,
-  root: rclJsonRoot(RCL_HINGE_COMMAND_PROFILE_PAYLOAD),
-});
+const RCL_HINGE_COMMAND_PROFILE = sealRclPhysicalCommandProfile(RCL_HINGE_COMMAND_PROFILE_PAYLOAD);
 
 const RCL_IMPULSE_COMMAND_PROFILE_PAYLOAD = {
   ...RCL_HINGE_COMMAND_PROFILE_PAYLOAD,
@@ -588,10 +594,7 @@ const RCL_IMPULSE_COMMAND_PROFILE_PAYLOAD = {
     required_fields: ['id', 'tick', 'body_id', 'impulse_x', 'impulse_y', 'impulse_z'],
   }],
 };
-const RCL_IMPULSE_COMMAND_PROFILE = Object.freeze({
-  ...RCL_IMPULSE_COMMAND_PROFILE_PAYLOAD,
-  root: rclJsonRoot(RCL_IMPULSE_COMMAND_PROFILE_PAYLOAD),
-});
+const RCL_IMPULSE_COMMAND_PROFILE = sealRclPhysicalCommandProfile(RCL_IMPULSE_COMMAND_PROFILE_PAYLOAD);
 const spatialAxes = ['x', 'y', 'z'];
 const teleportRotationFields = spatialAxes.map(axis => `rotation_${axis}_mdeg`);
 const RCL_TELEPORT_COMMAND_PROFILE_PAYLOAD = {
@@ -604,10 +607,7 @@ const RCL_TELEPORT_COMMAND_PROFILE_PAYLOAD = {
     optional_fields: teleportRotationFields,
   }],
 };
-const RCL_TELEPORT_COMMAND_PROFILE = Object.freeze({
-  ...RCL_TELEPORT_COMMAND_PROFILE_PAYLOAD,
-  root: rclJsonRoot(RCL_TELEPORT_COMMAND_PROFILE_PAYLOAD),
-});
+const RCL_TELEPORT_COMMAND_PROFILE = sealRclPhysicalCommandProfile(RCL_TELEPORT_COMMAND_PROFILE_PAYLOAD);
 const spatialCommandProfiles = new Map([RCL_PHYSICAL_COMMAND_PROFILE, RCL_HINGE_COMMAND_PROFILE, RCL_IMPULSE_COMMAND_PROFILE, RCL_TELEPORT_COMMAND_PROFILE]
   .map(profile => [profile.version, profile]));
 const spatialVectorFields = new Map([['set-velocity', 'velocity'], ['apply-impulse', 'impulse'], ['teleport', 'position']]);

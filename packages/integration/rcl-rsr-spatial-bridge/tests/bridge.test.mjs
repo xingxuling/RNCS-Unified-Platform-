@@ -287,6 +287,8 @@ test('native RCL teleports an RSR body on its declared ticks and binds both pose
   const plan = await compileRclAuthorityPlan(source);
   assert.equal(plan.physicalCommandProfile.version, '0.1.3');
   assert.equal(plan.plan.source.rcl_physical_command_profile_root, plan.physicalCommandProfile.root);
+  const rotationFields = plan.physicalCommandProfile.command_types.find(command => command.type === 'teleport').optional_fields;
+  assert.throws(() => rotationFields.pop(), TypeError);
   const config = spatialConfig();
   config.gravity = {x: 0, y: 0, z: 0};
   const initialPosition = {x: 0, y: 500, z: 0};
