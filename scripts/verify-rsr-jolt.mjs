@@ -21,14 +21,21 @@ const fixture = {
   positionSlopMm: 1,
   joltTorqueLimitNm: 100,
   rsrTorqueLimit: 360_000,
+  linearImpulse: {
+    tick: 2,
+    lightMassKg: 1,
+    heavyMassKg: 2,
+    vectorKgMmPerSecond: [1_200, 600, -600],
+  },
 };
 const position = (x, y, z = 0) => ({ x, y, z });
 const milli = value => Math.round(value * 1_000);
 const max = values => Math.max(...values);
+const components = ({ x, y, z }) => [x, y, z];
 
 function runRsr() {
-  const sphere = (id, x, y, { kind = 'dynamic', radius = fixture.sphereRadiusMm, maskBits = 0, gravityScaleQ = Q } = {}) => ({
-    id, kind, position: position(x, y), massQ: Q, gravityScaleQ,
+  const sphere = (id, x, y, { kind = 'dynamic', radius = fixture.sphereRadiusMm, maskBits = 0, gravityScaleQ = Q, massQ = Q } = {}) => ({
+    id, kind, position: position(x, y), massQ, gravityScaleQ,
     linearDampingQ: 0, angularDampingQ: 0, restitutionQ: 0, allowSleep: false,
     fixtures: [{ id: `${id}:shape`, maskBits, shape: { type: 'sphere', radius } }],
   });
@@ -46,6 +53,8 @@ function runRsr() {
       ] },
       sphere('base', -20_000, 3_000, { kind: 'static', radius: 100 }),
       sphere('arm', -20_000, 3_000, { radius: 100, gravityScaleQ: 0 }),
+      sphere('light', 40_000, 2_000, { gravityScaleQ: 0, massQ: fixture.linearImpulse.lightMassKg * Q }),
+      sphere('heavy', 43_000, 2_000, { gravityScaleQ: 0, massQ: fixture.linearImpulse.heavyMassKg * Q }),
     ],
     joints: [{
       id: 'joint:hinge', type: 'hinge', bodyA: 'base', bodyB: 'arm', axis: position(0, Q),
@@ -57,6 +66,12 @@ function runRsr() {
     id: 'reverse', tick: fixture.reverseMotorTick, type: 'set-joint-motor', jointId: 'joint:hinge',
     motorSpeedDeg: -fixture.motorVelocityMdegPerSecond,
   }];
+  for (const bodyId of ['light', 'heavy']) {
+    commands.push({
+      id: `impulse:${bodyId}`, tick: fixture.linearImpulse.tick, type: 'apply-impulse',
+      bodyId, impulse: position(...fixture.linearImpulse.vectorKgMmPerSecond),
+    });
+  }
   const samples = [];
   let impact = null;
   for (let tick = 1; tick <= fixture.ticks; tick++) {
@@ -67,6 +82,8 @@ function runRsr() {
       fallY: body('fall').position.y, fallVy: body('fall').velocity.y,
       restY: body('rest').position.y, restVy: body('rest').velocity.y,
       hingeAngle: snapshot.joints[0].hingeAngleDeg, hingeVelocity: body('arm').angularVelocityDeg.y,
+      lightPosition: components(body('light').position), heavyPosition: components(body('heavy').position),
+      lightVelocity: components(body('light').velocity), heavyVelocity: components(body('heavy').velocity),
       stateRoot: snapshot.stateRoot,
     });
     if (!impact && snapshot.contacts.some(contact => contact.normalImpulse > 1_000)) impact = snapshot;
@@ -84,6 +101,8 @@ function runJolt(executable) {
     fixture.freeFallStartMm / 1_000, fixture.restStartMm / 1_000, fixture.sphereRadiusMm / 1_000,
     fixture.hingeLimitMdeg / 1_000, fixture.motorVelocityMdegPerSecond / 1_000,
     fixture.reverseMotorTick, fixture.positionSlopMm / 1_000, fixture.joltTorqueLimitNm,
+    fixture.linearImpulse.tick, fixture.linearImpulse.lightMassKg, fixture.linearImpulse.heavyMassKg,
+    ...fixture.linearImpulse.vectorKgMmPerSecond.map(value => value / 1_000),
   ];
   const result = spawnSync(executable, [], { input: `${args.join(' ')}\n`, encoding: 'utf8', timeout: 10_000 });
   if (result.error) throw result.error;
@@ -95,7 +114,10 @@ function runJolt(executable) {
     const values = [sample.fallYMetres, sample.fallVyMetresPerSecond, sample.restYMetres, sample.restVyMetresPerSecond, sample.hingeAngleDegrees, sample.hingeVelocityDegreesPerSecond];
     if (sample.tick !== index + 1 || !values.every(Number.isFinite)) throw new Error(`RSR_JOLT_PROBE_SAMPLE_INVALID:${index + 1}`);
     const [fallY, fallVy, restY, restVy, hingeAngle, hingeVelocity] = values.map(milli);
-    return { tick: sample.tick, fallY, fallVy, restY, restVy, hingeAngle, hingeVelocity };
+    const vectors = [sample.lightPositionMetres, sample.heavyPositionMetres, sample.lightVelocityMetresPerSecond, sample.heavyVelocityMetresPerSecond];
+    if (!vectors.every(vector => Array.isArray(vector) && vector.length === 3 && vector.every(Number.isFinite))) throw new Error(`RSR_JOLT_IMPULSE_SAMPLE_INVALID:${index + 1}`);
+    const [lightPosition, heavyPosition, lightVelocity, heavyVelocity] = vectors.map(vector => vector.map(milli));
+    return { tick: sample.tick, fallY, fallVy, restY, restVy, hingeAngle, hingeVelocity, lightPosition, heavyPosition, lightVelocity, heavyVelocity };
   });
   return { version, commit, samples: observations };
 }
@@ -112,6 +134,11 @@ function compare(rsr, jolt) {
   const lastPositiveTick = fixture.reverseMotorTick - 2;
   const positiveStops = [rsr.samples[lastPositiveTick].hingeAngle, jolt.samples[lastPositiveTick].hingeAngle];
   const negativeStops = [rsr.samples.at(-1).hingeAngle, jolt.samples.at(-1).hingeAngle];
+  const impulseDelta = suffix => max(rsr.samples.flatMap((sample, index) => ['light', 'heavy'].flatMap(id =>
+    sample[id + suffix].map((value, axis) => Math.abs(value - jolt.samples[index][id + suffix][axis])),
+  )));
+  const maxImpulsePositionDeltaMm = impulseDelta('Position');
+  const maxImpulseVelocityDeltaMmPerSecond = impulseDelta('Velocity');
   return [
     { id: 'free-fall-position', observed: maxFreeFallPositionDeltaMm, limit: 15, units: 'mm', passed: maxFreeFallPositionDeltaMm <= 15 },
     { id: 'free-fall-velocity', observed: maxFreeFallVelocityDeltaMmPerSecond, limit: 50, units: 'mm/s', passed: maxFreeFallVelocityDeltaMmPerSecond <= 50 },
@@ -121,6 +148,8 @@ function compare(rsr, jolt) {
     { id: 'jolt-hinge-transient', observed: maxJoltAngleMdeg, limit: 6_000, units: 'mdeg', passed: maxJoltAngleMdeg <= 6_000 },
     { id: 'positive-hinge-stop', observed: positiveStops, tolerance: 100, units: 'mdeg', passed: positiveStops.every(angle => Math.abs(angle - fixture.hingeLimitMdeg) <= 100) },
     { id: 'negative-hinge-stop', observed: negativeStops, tolerance: 100, units: 'mdeg', passed: negativeStops.every(angle => Math.abs(angle + fixture.hingeLimitMdeg) <= 100) },
+    { id: 'linear-impulse-position', observed: maxImpulsePositionDeltaMm, limit: 2, units: 'mm', passed: maxImpulsePositionDeltaMm <= 2 },
+    { id: 'linear-impulse-velocity', observed: maxImpulseVelocityDeltaMmPerSecond, limit: 1, units: 'mm/s', passed: maxImpulseVelocityDeltaMmPerSecond <= 1 },
     { id: 'rsr-impact-replay', observed: rsr.replay, passed: rsr.replay.comparedTicks > 0 && rsr.replay.mismatchedTicks.length === 0 },
   ];
 }
@@ -147,7 +176,7 @@ const payload = {
   rncsSourceCommit: rncsRevision(),
   rsrVersion: SPATIAL_EMBODIMENT_VERSION,
   reference: { name: 'Jolt Physics', version: jolt.version, sourceCommit: jolt.commit, probeSha256: createHash('sha256').update(await readFile(executable)).digest('hex') },
-  units: { distance: 'mm', linearVelocity: 'mm/s', angle: 'mdeg', angularVelocity: 'mdeg/s' },
+  units: { distance: 'mm', linearVelocity: 'mm/s', angle: 'mdeg', angularVelocity: 'mdeg/s', linearImpulse: 'kg mm/s' },
   fixture,
   checks,
   observations: { rsr: rsr.samples, jolt: jolt.samples },

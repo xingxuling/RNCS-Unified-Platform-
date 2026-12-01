@@ -29,6 +29,12 @@ struct ProbeConfig {
     int reverseMotorTick;
     float penetrationSlop;
     float motorTorqueLimit;
+    int impulseTick;
+    float lightMass;
+    float heavyMass;
+    float impulseX;
+    float impulseY;
+    float impulseZ;
 };
 
 int runProbe(const ProbeConfig &config) {
@@ -48,7 +54,7 @@ int runProbe(const ProbeConfig &config) {
     JobSystemSingleThreaded jobs(cMaxPhysicsJobs);
     BodyInterface &bodies = world.GetBodyInterface();
 
-    const auto addBody = [&](const Shape *shape, RVec3Arg position, EMotionType motion, ObjectLayer layer, float gravity = 1.0f) {
+    const auto addBody = [&](const Shape *shape, RVec3Arg position, EMotionType motion, ObjectLayer layer, float gravity = 1.0f, float mass = 1.0f) {
         BodyCreationSettings settings(shape, position, Quat::sIdentity(), motion, layer);
         settings.mLinearDamping = 0;
         settings.mAngularDamping = 0;
@@ -56,7 +62,7 @@ int runProbe(const ProbeConfig &config) {
         settings.mAllowSleeping = false;
         settings.mGravityFactor = gravity;
         settings.mOverrideMassProperties = EOverrideMassProperties::CalculateInertia;
-        settings.mMassPropertiesOverride.mMass = 1.0f;
+        settings.mMassPropertiesOverride.mMass = mass;
         Body *body = bodies.CreateBody(settings);
         bodies.AddBody(body->GetID(), motion == EMotionType::Static ? EActivation::DontActivate : EActivation::Activate);
         return body;
@@ -79,11 +85,24 @@ int runProbe(const ProbeConfig &config) {
     hinge->SetMotorState(EMotorState::Velocity);
     world.AddConstraint(hinge);
 
+    BodyID light, heavy;
+    if (config.impulseTick > 0) {
+        light = addBody(sphere, RVec3(40, 2, 0), EMotionType::Dynamic, isolated, 0, config.lightMass)->GetID();
+        heavy = addBody(sphere, RVec3(43, 2, 0), EMotionType::Dynamic, isolated, 0, config.heavyMass)->GetID();
+    }
+    const Vec3 impulse(config.impulseX, config.impulseY, config.impulseZ);
+    const auto writeVector = [](const auto &value) {
+        std::cout << '[' << value.GetX() << ',' << value.GetY() << ',' << value.GetZ() << ']';
+    };
     std::cout << "{\"version\":\"" << JPH_VERSION_MAJOR << '.' << JPH_VERSION_MINOR << '.' << JPH_VERSION_PATCH
               << "\",\"commit\":\"" << RNCS_JOLT_COMMIT << "\",\"samples\":[";
     std::cout << std::fixed << std::setprecision(7);
     for (int tick = 1; tick <= config.ticks; ++tick) {
         if (tick == config.reverseMotorTick) hinge->SetTargetAngularVelocity(DegreesToRadians(-config.motorDegreesPerSecond));
+        if (tick == config.impulseTick) {
+            bodies.AddImpulse(light, impulse);
+            bodies.AddImpulse(heavy, impulse);
+        }
         if (world.Update(1.0f / config.stepHz, 1, &allocator, &jobs) != EPhysicsUpdateError::None) return 1;
         if (tick != 1) std::cout << ',';
         std::cout << "{\"tick\":" << tick
@@ -92,7 +111,18 @@ int runProbe(const ProbeConfig &config) {
                   << ",\"restYMetres\":" << bodies.GetPosition(rest).GetY()
                   << ",\"restVyMetresPerSecond\":" << bodies.GetLinearVelocity(rest).GetY()
                   << ",\"hingeAngleDegrees\":" << RadiansToDegrees(hinge->GetCurrentAngle())
-                  << ",\"hingeVelocityDegreesPerSecond\":" << RadiansToDegrees(bodies.GetAngularVelocity(arm->GetID()).GetY()) << '}';
+                  << ",\"hingeVelocityDegreesPerSecond\":" << RadiansToDegrees(bodies.GetAngularVelocity(arm->GetID()).GetY());
+        if (config.impulseTick > 0) {
+            std::cout << ",\"lightPositionMetres\":";
+            writeVector(bodies.GetPosition(light));
+            std::cout << ",\"heavyPositionMetres\":";
+            writeVector(bodies.GetPosition(heavy));
+            std::cout << ",\"lightVelocityMetresPerSecond\":";
+            writeVector(bodies.GetLinearVelocity(light));
+            std::cout << ",\"heavyVelocityMetresPerSecond\":";
+            writeVector(bodies.GetLinearVelocity(heavy));
+        }
+        std::cout << '}';
     }
     std::cout << "]}\n";
     world.RemoveConstraint(hinge);
@@ -106,6 +136,13 @@ int main() {
           >> config.reverseMotorTick >> config.penetrationSlop >> config.motorTorqueLimit)
         || config.stepHz <= 0 || config.ticks <= 0 || config.sphereRadius <= 0) {
         std::cerr << "Invalid differential fixture input\n";
+        return 2;
+    }
+    std::cin >> std::ws;
+    if (!std::cin.eof() && (!(std::cin >> config.impulseTick >> config.lightMass >> config.heavyMass
+          >> config.impulseX >> config.impulseY >> config.impulseZ) || config.impulseTick <= 0
+        || config.impulseTick > config.ticks || config.lightMass <= 0 || config.heavyMass <= 0)) {
+        std::cerr << "Invalid linear impulse fixture input\n";
         return 2;
     }
     RegisterDefaultAllocator();
