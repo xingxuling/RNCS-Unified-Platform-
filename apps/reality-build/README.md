@@ -325,7 +325,7 @@ World Body 收据在 Web Audio 完成调度后记录 `delivered`，并把对应�
 
 ## Network compilation → headless candidate
 
-Reality Build 现在消费既有 Reality Studio `project.network`，不再只把 network authoring 留在 Studio 导出侧：
+Reality Build 读取 Reality Studio 项目中的 `project.network` 来编译无头服务：
 
 ```text
 Unified Project.project.network
@@ -336,7 +336,7 @@ Unified Project.project.network
   → existing RealityNetworkRuntime session / HttpAuthorityClient / ClientPredictionRuntime
 ```
 
-构建图新增 `network-compilation` 节点，并把 `compilation_root` 纳入 Build identity、core files、receipt 和自校验。`headless-server` 目标会携带同一 compilation artifact，按需声明 `@taowind/reality-network-runtime`。旧 `/network/*` 端点继续走既有 local loopback session；新增 `/network/authority/*` 端点则返回 compiled slot delegation/snapshot，接收既有 `network.input.v0.2` packet，并返回 authority tick 的 ack/snapshot/delta。`HttpAuthorityClient` 复用既有 `ClientPredictionRuntime`，从 join 建立客户端预测、提交 packet，并消费 ack/delta；集成测试真实启动生成的 `server.mjs`，验证两个 loopback slots 和独立 HTTP client 的 source root、ack convergence 与同步状态；篡改或删除根 artifact 会使 `verifyBuild()` 失败。
+构建图新增 `network-compilation` 节点，并把 `compilation_root` 纳入 Build identity、core files、receipt 和自校验。`headless-server` 携带同一 compilation artifact，以及由构建收据绑定哈希的 `rncs-runtime.mjs`。把完整目录复制到另一台机器，即可用 Node.js 20 或更高版本运行 `node server.mjs` 和 `node verify-replay.mjs`。旧 `/network/*` 端点继续走既有 local loopback session；新增 `/network/authority/*` 端点则返回 compiled slot delegation/snapshot，接收既有 `network.input.v0.2` packet，并返回 authority tick 的 ack/snapshot/delta。`HttpAuthorityClient` 复用既有 `ClientPredictionRuntime`，从 join 建立客户端预测、提交 packet，并消费 ack/delta；集成测试真实启动生成的 `server.mjs`，验证两个 loopback slots 和独立 HTTP client 的 source root、ack convergence 与同步状态；篡改或删除根 artifact 会使 `verifyBuild()` 失败。
 
 配置 `RNCS_NETWORK_CHECKPOINT_PATH` 后，可用 `POST /network/authority/checkpoint` 保存本地候选检查点，并用 `POST /network/authority/recover` 恢复。检查点必须属于当前构建的网络会话。恢复期间到达的 authority 请求会等待，建立新会话时会先复用恢复出的状态。
 

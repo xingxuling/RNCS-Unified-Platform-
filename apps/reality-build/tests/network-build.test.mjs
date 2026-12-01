@@ -1,16 +1,15 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { fork, spawn } from 'node:child_process';
+import { execFileSync, fork, spawn } from 'node:child_process';
 import test from 'node:test';
 import { createStudioNetworkWorld } from '../../../examples/studio-authored-network-world-v03/project.mjs';
 import { FORMATS, HttpAuthorityClient, NETWORK_PROTOCOL, RealityNetworkRuntime } from '@taowind/reality-network-runtime';
-import { buildProject, verifyBuild } from '../src/builder.mjs';
-import { readJson, rootHash, verifySeal } from '../src/canonical.mjs';
+import { buildProject, verifyBuild, verifyTarget } from '../src/builder.mjs';
+import { readJson, rootHash, seal, sha256File, verifySeal, writeJson } from '../src/canonical.mjs';
 import { createHeadlessAuthorityLifecycle } from '../src/targets.mjs';
-
-const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+import {HEADLESS_RUNTIME_FILE} from '../src/headless-runtime.mjs';
 
 function waitForHeadlessAddress(child) {
   return new Promise((resolve, reject) => {
@@ -104,11 +103,9 @@ test('recovery owns headless authority initialization while a checkpoint is bein
   assert.equal(initializeCount, 1);
 });
 
-test('Reality Build carries the existing network compilation into a runnable local headless target', async () => {
+test('Reality Build boots a bundled headless target outside the workspace and recovers its compiled network state', async () => {
   const { session, compilation } = createStudioNetworkWorld();
-  const outputRoot = path.join(appRoot, 'output');
-  fs.mkdirSync(outputRoot, {recursive: true});
-  const directory = fs.mkdtempSync(path.join(outputRoot, 'network-build-test-'));
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'network-build-test-'));
   const projectFile = path.join(directory, 'project.json');
   const outputDir = path.join(directory, 'output');
   fs.writeFileSync(projectFile, `${JSON.stringify(session.project)}\n`);
@@ -143,7 +140,20 @@ test('Reality Build carries the existing network compilation into a runnable loc
     assert.equal(receipt.network_compilation_root, compilation.compilation_root);
     assert.ok(receipt.core_files.some(file => file.path === 'network-world-compilation.json'));
     assert.equal(graph.nodes.some(node => node.id === 'network-compilation'), true);
-    assert.equal(targetPackage.dependencies['@taowind/reality-network-runtime'], '^0.2.0-alpha.1');
+    assert.equal(targetPackage.dependencies, undefined);
+    assert.equal(fs.existsSync(path.join(targetRoot, 'node_modules')), false);
+    assert.deepEqual(targetManifest.runtime_bundle, {
+      entry: HEADLESS_RUNTIME_FILE, sha256: sha256File(path.join(targetRoot, HEADLESS_RUNTIME_FILE)),
+    });
+    const replay = execFileSync(process.execPath, ['verify-replay.mjs'], {
+      cwd: targetRoot, env: {...process.env,NODE_PATH:''}, encoding:'utf8',
+    });
+    assert.equal(JSON.parse(replay).ok, true);
+    const targetReceiptPath = path.join(targetRoot, 'target-receipt.json');
+    const targetReceipt = readJson(targetReceiptPath);
+    writeJson(targetReceiptPath, seal({...targetReceipt, files:targetReceipt.files.filter(file=>file.path!==HEADLESS_RUNTIME_FILE)}, 'target_root'));
+    assert.ok(verifyTarget(targetRoot).errors.some(error=>error.code==='TARGET_ENTRYPOINT_NOT_LISTED'&&error.path===HEADLESS_RUNTIME_FILE));
+    writeJson(targetReceiptPath, targetReceipt);
     assert.deepEqual(targetManifest.network_endpoints, [
       '/network/health', '/network/join', '/network/input', '/network/tick',
       '/network/disconnect', '/network/reconnect', '/network/authority/health',
@@ -158,7 +168,7 @@ test('Reality Build carries the existing network compilation into a runnable loc
     const checkpointFile = path.join(directory, 'network-session-checkpoint.json');
     const spawnServer = () => spawn(process.execPath, ['server.mjs'], {
       cwd: targetRoot,
-      env: { ...process.env, PORT: '0', RNCS_NETWORK_CHECKPOINT_PATH: checkpointFile },
+      env: { ...process.env, PORT: '0', NODE_PATH: '', RNCS_NETWORK_CHECKPOINT_PATH: checkpointFile },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     child = spawnServer();

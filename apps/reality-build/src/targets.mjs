@@ -11,6 +11,7 @@ import {compileWindowsNativeHost} from './native-host.mjs';
 import {commandInvocation,findCommand,inspectToolchains} from './preflight.mjs';
 import {compileAudioTargetPlan} from '@taowind/audio-target-runtime';
 import {selectBuildWorldBodyEventPlan} from './world-body-candidate.mjs';
+import {buildHeadlessRuntime, HEADLESS_RUNTIME_FILE} from './headless-runtime.mjs';
 
 function writeText(file,text){ensureDir(path.dirname(file));fs.writeFileSync(file,text);fs.utimesSync(file,new Date(0),new Date(0));return file;}
 function buildDataSource(payload){return `window.__REALITY_BUILD__=${JSON.stringify(payload).replaceAll('<','\\u003c')};\n`;}
@@ -40,11 +41,14 @@ function embeddedHtml({project,request,identity,assetManifest,publicAssetManifes
 function writeTargetAssetEvidence(dir,assetDatabase,publicAssetManifest){writeAssetDatabaseEvidence(dir,{assetDatabase,assetManifest:publicAssetManifest});}
 function artifactProject(project){const out=structuredClone(project);if(out.assets){out.assets.import_roots=[];for(const record of Object.values(out.assets.registry??{})){if(record.source){delete record.source.absolute_path;delete record.source.source_root;}for(const file of record.files??[])delete file.absolute_path;}}return out;}
 function writeRuntimeEvidenceFiles(dir,runtimeEvidence){if(!runtimeEvidence)return;writeJson(path.join(dir,'runtime-evidence.json'),runtimeEvidence.evidence);writeJson(path.join(dir,'runtime-timeline.json'),runtimeEvidence.timeline);writeJson(path.join(dir,'runtime-replay.json'),runtimeEvidence.replay);writeJson(path.join(dir,'runtime-checkpoint.json'),runtimeEvidence.checkpoint);writeJson(path.join(dir,'spatial-initial-snapshot.json'),runtimeEvidence.spatial_initial_snapshot);writeJson(path.join(dir,'spatial-world.json'),runtimeEvidence.spatial_world);writeJson(path.join(dir,'spatial-scene.json'),runtimeEvidence.spatial_scene);writeJson(path.join(dir,'spatial-frame-plan.json'),runtimeEvidence.spatial_frame_plan);writeJson(path.join(dir,'spatial-snapshot.json'),runtimeEvidence.spatial_snapshot);writeJson(path.join(dir,'spatial-causal-delta.json'),runtimeEvidence.spatial_causal_delta);writeJson(path.join(dir,'spatial-runtime.manifest.json'),runtimeEvidence.spatial_runtime_manifest);if(runtimeEvidence.spatial_replay_bundle)writeJson(path.join(dir,'spatial-replay-bundle.json'),runtimeEvidence.spatial_replay_bundle);if(runtimeEvidence.spatial_replay_result)writeJson(path.join(dir,'spatial-replay-result.json'),runtimeEvidence.spatial_replay_result);if(runtimeEvidence.navigation_manifest)writeJson(path.join(dir,'tilemap-navigation.manifest.json'),runtimeEvidence.navigation_manifest);writeJson(path.join(dir,'gpu-frame-plan.json'),runtimeEvidence.gpu_frame_plan);writeJson(path.join(dir,'gpu-frame-summary.json'),runtimeEvidence.gpu_frame_summary);writeJson(path.join(dir,'gpu-viewport.manifest.json'),runtimeEvidence.gpu_viewport_manifest);}
-function replayVerifierSource(){return `import fs from'node:fs';
+function replayVerifierSource({bundled=false}={}){
+  const studio=bundled?`./${HEADLESS_RUNTIME_FILE}`:'@taowind/reality-studio-native';
+  const engine=bundled?`./${HEADLESS_RUNTIME_FILE}`:'@taowind/reality-engine-session/spatial-replay';
+  return `import fs from'node:fs';
 import path from'node:path';
 import{fileURLToPath}from'node:url';
-import{UnifiedManufacturingSession}from'@taowind/reality-studio-native';
-import{replaySpatialReplayBundle,verifySpatialReplayBundle}from'@taowind/reality-engine-session/spatial-replay';
+import{UnifiedManufacturingSession}from'${studio}';
+import{replaySpatialReplayBundle,verifySpatialReplayBundle}from'${engine}';
 const root=path.dirname(fileURLToPath(import.meta.url));
 const project=JSON.parse(fs.readFileSync(path.join(root,'project.json'),'utf8'));
 const evidence=JSON.parse(fs.readFileSync(path.join(root,'runtime-evidence.json'),'utf8'));
@@ -158,8 +162,7 @@ function acquireHeadlessCheckpointLease(filePath, host) {
 }
 
 function headlessServerSource({networkEnabled=false}={}){
-  const networkImport=networkEnabled?"import{RealityNetworkRuntime}from'@taowind/reality-network-runtime';\n":'';
-  const networkNodeImport=networkEnabled?"import{NetworkSessionCheckpointStore}from'@taowind/reality-network-runtime/node';\nimport{hostname}from'node:os';\n":'';
+  const networkImport=networkEnabled?`import{RealityNetworkRuntime,NetworkSessionCheckpointStore}from'./${HEADLESS_RUNTIME_FILE}';\nimport{hostname}from'node:os';\n`:'';
   const networkBootstrap=networkEnabled?`const networkCompilation=JSON.parse(fs.readFileSync(path.join(root,'network-world-compilation.json'),'utf8'));
 const networkRuntime=new RealityNetworkRuntime();
 const networkSessionId='build-network:'+evidence.build_id;
@@ -204,8 +207,8 @@ if(req.method==='POST'&&u.pathname==='/network/authority/recover'){const recover
 import path from'node:path';
 import{fileURLToPath}from'node:url';
 import{createServer}from'node:http';
-import{UnifiedManufacturingSession}from'@taowind/reality-studio-native';
-${networkImport}${networkNodeImport}const root=path.dirname(fileURLToPath(import.meta.url));
+import{UnifiedManufacturingSession}from'./${HEADLESS_RUNTIME_FILE}';
+${networkImport}const root=path.dirname(fileURLToPath(import.meta.url));
 const project=JSON.parse(fs.readFileSync(path.join(root,'project.json'),'utf8'));
 const evidence=JSON.parse(fs.readFileSync(path.join(root,'runtime-evidence.json'),'utf8'));
 const session=new UnifiedManufacturingSession(project,{sessionId:'build-runtime:'+evidence.build_id});
@@ -300,21 +303,22 @@ export function buildWindowsNative({project,request,identity,outRoot,assetManife
   return{dir,receipt:manifestForTarget(dir,'windows-native',identity)};
 }
 
-export function buildHeadlessServer({project,request,identity,outRoot,runtimeEvidence,assetDatabase,publicAssetManifest,networkCompilation}){
+export function buildHeadlessServer({project,request,identity,outRoot,runtimeEvidence,assetDatabase,publicAssetManifest,networkCompilation,
+  headlessRuntime=buildHeadlessRuntime({networkEnabled:Boolean(networkCompilation)})}){
   const dir=emptyDir(path.join(outRoot,'headless-server'));
   const networkEnabled=Boolean(networkCompilation);
   writeJson(path.join(dir,'project.json'),artifactProject(project));
   writeRuntimeEvidenceFiles(dir,runtimeEvidence);
   writeTargetAssetEvidence(dir,assetDatabase,publicAssetManifest);
   if(networkCompilation)writeJson(path.join(dir,'network-world-compilation.json'),networkCompilation);
+  writeText(path.join(dir,HEADLESS_RUNTIME_FILE),headlessRuntime.source);
   writeText(path.join(dir,'server.mjs'),headlessServerSource({networkEnabled}));
-  writeText(path.join(dir,'verify-replay.mjs'),replayVerifierSource());
-  const dependencies={'@taowind/reality-studio-native':'^1.6.0-alpha.1','@taowind/reality-engine-session':'^0.1.0-alpha.1',...(networkEnabled?{'@taowind/reality-network-runtime':'^0.2.0-alpha.1'}:{})};
-  writeJson(path.join(dir,'package.json'),{name:`${safeName(request.app.title,'reality-app').toLowerCase().replace(/[^a-z0-9]+/g,'-')}-headless-server`,version:request.app.version_name,private:true,type:'module',scripts:{start:'node server.mjs',verify:'node verify-replay.mjs'},dependencies});
+  writeText(path.join(dir,'verify-replay.mjs'),replayVerifierSource({bundled:true}));
+  writeJson(path.join(dir,'package.json'),{name:`${safeName(request.app.title,'reality-app').toLowerCase().replace(/[^a-z0-9]+/g,'-')}-headless-server`,version:request.app.version_name,private:true,type:'module',engines:{node:'>=20'},scripts:{start:'node server.mjs',verify:'node verify-replay.mjs'}});
   const networkEndpoints=networkEnabled?['/network/health','/network/join','/network/input','/network/tick','/network/disconnect','/network/reconnect','/network/authority/health','/network/authority/join','/network/authority/input','/network/authority/tick','/network/authority/snapshot','/network/authority/delta','/network/authority/checkpoint','/network/authority/recover']:[];
-  writeJson(path.join(dir,'server-manifest.json'),seal({format:'reality-build.headless-server-manifest.v0.2',version:'0.2.0-alpha.1',build_id:identity.build_id,project_root:project.project_root,entry:'server.mjs',verification_entry:'verify-replay.mjs',health_endpoint:'/health',inspect_endpoint:'/inspect',spatial_inspect_endpoint:'/spatial-inspect',step_endpoint:'/step',spatial_step_endpoint:'/spatial-step',replay_endpoint:'/replay',network_runtime_mode:networkEnabled?'loopback-local-candidate':null,network_checkpoint_mode:networkEnabled?'node-local-file-candidate':null,network_checkpoint_path_env:networkEnabled?'RNCS_NETWORK_CHECKPOINT_PATH':null,network_compilation_root:networkCompilation?.compilation_root??null,network_endpoints:networkEndpoints,runtime_evidence:runtimeEvidenceSummary(runtimeEvidence),spatial_runtime_manifest_root:runtimeEvidence.spatial_runtime_manifest?.manifest_root??null,gpu_frame_plan_root:runtimeEvidence.evidence.gpu_frame_plan_root,gpu_frame_summary_root:runtimeEvidence.evidence.gpu_frame_summary_root,gpu_viewport_manifest_root:runtimeEvidence.evidence.gpu_viewport_manifest_root,navigation_manifest_root:runtimeEvidence.navigation_manifest?.manifest_root??null,asset_database_root:assetDatabase?.evidence?.database_root??null},'manifest_root'));
+  writeJson(path.join(dir,'server-manifest.json'),seal({format:'reality-build.headless-server-manifest.v0.2',version:'0.2.0-alpha.1',build_id:identity.build_id,project_root:project.project_root,entry:'server.mjs',verification_entry:'verify-replay.mjs',runtime_bundle:{entry:HEADLESS_RUNTIME_FILE,sha256:headlessRuntime.sha256},health_endpoint:'/health',inspect_endpoint:'/inspect',spatial_inspect_endpoint:'/spatial-inspect',step_endpoint:'/step',spatial_step_endpoint:'/spatial-step',replay_endpoint:'/replay',network_runtime_mode:networkEnabled?'loopback-local-candidate':null,network_checkpoint_mode:networkEnabled?'node-local-file-candidate':null,network_checkpoint_path_env:networkEnabled?'RNCS_NETWORK_CHECKPOINT_PATH':null,network_compilation_root:networkCompilation?.compilation_root??null,network_endpoints:networkEndpoints,runtime_evidence:runtimeEvidenceSummary(runtimeEvidence),spatial_runtime_manifest_root:runtimeEvidence.spatial_runtime_manifest?.manifest_root??null,gpu_frame_plan_root:runtimeEvidence.evidence.gpu_frame_plan_root,gpu_frame_summary_root:runtimeEvidence.evidence.gpu_frame_summary_root,gpu_viewport_manifest_root:runtimeEvidence.evidence.gpu_viewport_manifest_root,navigation_manifest_root:runtimeEvidence.navigation_manifest?.manifest_root??null,asset_database_root:assetDatabase?.evidence?.database_root??null},'manifest_root'));
   const networkReadme=networkEnabled?' The /network/* endpoints use the deterministic Reality Network Runtime. The /network/authority/* endpoints expose the compiled authority session over local HTTP and accept verified network.input packets. RNCS_NETWORK_CHECKPOINT_PATH enables candidate file checkpoints and gives one process at a time ownership of that path on the local host. A replacement process can take ownership after the previous process exits.':'';
-  writeText(path.join(dir,'README.md'),`# ${request.app.title} Headless Server\n\nRun npm install, then npm start. The server exposes /health, /inspect, /spatial-inspect, /step, /spatial-step, and /replay.${networkReadme}\n`);
+  writeText(path.join(dir,'README.md'),`# ${request.app.title} Headless Server\n\nRun \`node server.mjs\` with Node.js 20 or later. The bundled RNCS runtime is ready to use offline. The server exposes /health, /inspect, /spatial-inspect, /step, /spatial-step, and /replay. Run \`node verify-replay.mjs\` to verify the replay.${networkReadme}\n`);
   return{dir,receipt:manifestForTarget(dir,'headless-server',identity)};
 }
 
