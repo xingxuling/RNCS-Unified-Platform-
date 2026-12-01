@@ -319,9 +319,46 @@ test('heightfield patch rejects stale roots without changing authored samples', 
   const before = world.snapshot();
   assert.throws(() => world.step([{ id: 'stale', tick: 1, type: 'patch-heightfield', bodyId: 'stale-patch-terrain', fixtureId: 'stale-patch-terrain:heightfield', samples: [{ index: 4, height: 600 }], expectedHeightfieldRoot: 'stale-root' }]), /SPATIAL_HEIGHTFIELD_PATCH_EXPECTED_ROOT_MISMATCH/);
   const after = world.snapshot();
+  assert.equal(after.tick, before.tick);
+  assert.equal(after.stateRoot, before.stateRoot);
   assert.equal(after.bodyRoot, before.bodyRoot);
   assert.equal(after.bodies[0]!.fixtures[0]!.shape.type, 'heightfield');
   assert.deepEqual(after.bodies[0]!.fixtures[0]!.shape.type === 'heightfield' ? after.bodies[0]!.fixtures[0]!.shape.heights : [], new Array(9).fill(0));
+});
+
+test('a rejected spatial command batch preserves the tick and can be retried with chained terrain roots', () => {
+  const terrain = heightfield('batch-terrain');
+  const shape = terrain.fixtures[0]!.shape;
+  if (shape.type !== 'heightfield') throw new Error('test fixture shape mismatch');
+  const avatar = sphere('batch-avatar', 500, 400, 500);
+  const cfg = config([avatar, terrain], {gravity: {x: 0, y: 0, z: 0}, floorY: -100_000});
+  const world = new SpatialEmbodimentWorld(cfg);
+  world.step();
+  const before = world.snapshot();
+  const tick = before.tick + 1;
+  const fixtureId = terrain.fixtures[0]!.id;
+  const oldRoot = spatialHeightfieldRoot(terrain.id, fixtureId, shape);
+  const updatedHeights = [...shape.heights];
+  updatedHeights[4] = 600;
+  const firstRoot = spatialHeightfieldRoot(terrain.id, fixtureId, {...shape, heights: updatedHeights});
+  const move: SpatialCommand = {id: 'a-move', tick, type: 'set-velocity', bodyId: avatar.id, velocity: {x: 1200, y: 0, z: 0}};
+  const raise: SpatialCommand = {id: 'b-raise', tick, type: 'patch-heightfield', bodyId: terrain.id, fixtureId,
+    samples: [{index: 4, height: 600}], expectedHeightfieldRoot: oldRoot};
+  const second: SpatialCommand = {id: 'c-raise', tick, type: 'patch-heightfield', bodyId: terrain.id, fixtureId,
+    samples: [{index: 5, height: 300}], expectedHeightfieldRoot: oldRoot};
+  assert.throws(() => world.step([second, move, raise]), /SPATIAL_HEIGHTFIELD_PATCH_EXPECTED_ROOT_MISMATCH/);
+  assert.deepEqual(world.snapshot(), before);
+
+  const commands: SpatialCommand[] = [{...second, expectedHeightfieldRoot: firstRoot}, move, raise];
+  const clean = new SpatialEmbodimentWorld(cfg);
+  clean.step();
+  const retried = world.step(commands);
+  assert.deepEqual(retried, clean.step(commands));
+  assert.equal(retried.snapshot.tick, tick);
+  const mutations = retried.events.filter(event => event.kind === 'terrain-mutation');
+  assert.equal(mutations.length, 2);
+  assert.equal(mutations[0]!.nextHeightfieldRoot, mutations[1]!.previousHeightfieldRoot);
+  assert.equal(mutations[1]!.previousHeightfieldRoot, firstRoot);
 });
 
 // 64

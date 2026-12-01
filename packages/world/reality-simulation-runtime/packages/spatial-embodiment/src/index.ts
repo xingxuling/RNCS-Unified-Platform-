@@ -1156,14 +1156,17 @@ export class SpatialEmbodimentWorld {
     this.currentContacts = this.currentContacts.filter(contact => !affected.has(contact.id));
   }
 
-  private applyHeightfieldPatch(command: Extract<SpatialCommand, { type: 'patch-heightfield' }>): void {
+  private prepareHeightfieldPatch(
+    command: Extract<SpatialCommand, { type: 'patch-heightfield' }>,
+    stagedHeightfields: Map<RuntimeSpatialFixture, HeightfieldShape>,
+  ): () => void {
     const body = this.bodyMap.get(command.bodyId);
     if (!body) throw new Error(`SPATIAL_HEIGHTFIELD_PATCH_BODY_MISSING:${command.bodyId}`);
     if (body.kind === 'dynamic') throw new Error(`SPATIAL_HEIGHTFIELD_PATCH_DYNAMIC_BODY_UNSUPPORTED:${body.id}`);
     const fixture = body.fixtures.find(candidate => candidate.id === command.fixtureId);
     if (!fixture) throw new Error(`SPATIAL_HEIGHTFIELD_PATCH_FIXTURE_MISSING:${command.bodyId}:${command.fixtureId}`);
     if (fixture.shape.type !== 'heightfield') throw new Error(`SPATIAL_HEIGHTFIELD_PATCH_SHAPE_UNSUPPORTED:${command.bodyId}:${command.fixtureId}`);
-    const shape: HeightfieldShape = fixture.shape as HeightfieldShape;
+    const shape = stagedHeightfields.get(fixture) ?? fixture.shape;
     if (!Array.isArray(command.samples) || command.samples.length === 0 || command.samples.length > MAX_HEIGHTFIELD_PATCH_SAMPLES) throw new Error('SPATIAL_HEIGHTFIELD_PATCH_SAMPLE_COUNT_INVALID');
     const samples = [...command.samples].map((sample, index) => {
       if (!sample || !Number.isSafeInteger(sample.index) || sample.index < 0 || sample.index >= shape.heights.length) throw new Error(`SPATIAL_HEIGHTFIELD_PATCH_INDEX_INVALID:${index}`);
@@ -1177,30 +1180,93 @@ export class SpatialEmbodimentWorld {
     if (changedSamples.length === 0) throw new Error('SPATIAL_HEIGHTFIELD_PATCH_NOOP');
     const nextHeights = [...shape.heights];
     for (const sample of changedSamples) nextHeights[sample.index] = sample.height;
-    fixture.shape = { ...shape, heights: nextHeights };
-    const nextHeightfieldRoot = spatialHeightfieldRoot(body.id, fixture.id, fixture.shape);
-    this.invalidateHeightfieldContacts(body.id, fixture.id);
-    const base = { kind: 'terrain-mutation' as const, phase: 'patch' as const, format: SPATIAL_HEIGHTFIELD_MUTATION_FORMAT, version: SPATIAL_HEIGHTFIELD_MUTATION_VERSION, tick: this.tickValue, bodyId: body.id, fixtureId: fixture.id, samples: changedSamples, previousHeightfieldRoot, nextHeightfieldRoot };
-    this.currentEvents.push({ ...base, mutationRoot: semanticHash(base) });
+    const nextShape = { ...shape, heights: nextHeights };
+    const nextHeightfieldRoot = spatialHeightfieldRoot(body.id, fixture.id, nextShape);
+    const base = { kind: 'terrain-mutation' as const, phase: 'patch' as const, format: SPATIAL_HEIGHTFIELD_MUTATION_FORMAT, version: SPATIAL_HEIGHTFIELD_MUTATION_VERSION, tick: command.tick, bodyId: body.id, fixtureId: fixture.id, samples: changedSamples, previousHeightfieldRoot, nextHeightfieldRoot };
+    const event = { ...base, mutationRoot: semanticHash(base) };
+    stagedHeightfields.set(fixture, nextShape);
+    return () => {
+      fixture.shape = nextShape;
+      this.invalidateHeightfieldContacts(body.id, fixture.id);
+      this.currentEvents.push(event);
+    };
   }
 
-  private applyCommand(command: SpatialCommand): void {
-    if (command.type === 'set-listener') { const listener = this.listenerMap.get(command.listenerId); if (!listener) throw new Error(`listener ${command.listenerId} missing`); listener.position = cloneVec(command.position); if (command.forward) listener.forward = cloneVec(command.forward); return; }
-    if (command.type === 'move-character') { const character = this.characterMap.get(command.characterId); if (!character) throw new Error(`character ${command.characterId} missing`); character.desiredDirection = cloneVec(command.direction); character.desiredSpeedQ = command.speedQ ?? Q; return; }
-    if (command.type === 'jump-character') { const character = this.characterMap.get(command.characterId); if (!character) throw new Error(`character ${command.characterId} missing`); character.jumpQueued = true; character.jumpBufferRemaining=Math.max(character.jumpBufferRemaining,character.jumpBufferTicks); return; }
-    if (command.type === 'set-joint-motor') { const joint = this.jointMap.get(command.jointId); if (!joint || joint.type !== 'hinge') throw new Error(`hinge joint ${command.jointId} missing`); joint.motorSpeedDeg = command.motorSpeedDeg; if (command.maxMotorTorque !== undefined) joint.maxMotorTorque = command.maxMotorTorque; return; }
-    if (command.type === 'patch-heightfield') { this.applyHeightfieldPatch(command); return; }
-    const body = this.bodyMap.get(command.bodyId); if (!body) throw new Error(`body ${command.bodyId} missing`);
-    body.awake = true; body.sleepCounter = 0;
-     if (command.type === 'set-velocity') body.velocity = cloneVec(command.velocity);
-     else if (command.type === 'teleport') {
-       if (command.rotationDeg && body.fixtures.some(fixture => fixture.shape.type === 'heightfield') && (command.rotationDeg.x !== 0 || command.rotationDeg.y !== 0 || command.rotationDeg.z !== 0)) throw new Error(`body ${body.id} heightfield rotation is unsupported`);
-       body.position = cloneVec(command.position); if (command.rotationDeg) body.rotationDeg = cloneVec(command.rotationDeg);
-     }
-    else if (command.type === 'apply-impulse' && body.kind === 'dynamic') {
-      body.velocity = add(body.velocity, mul(command.impulse, body.inverseMassQ / Q));
-      if (command.worldPoint && !body.fixedRotation) { const r = sub(command.worldPoint, body.position); body.angularVelocityDeg = add(body.angularVelocityDeg, v3(Math.round((r.y * command.impulse.z - r.z * command.impulse.y) / 10_000), Math.round((r.z * command.impulse.x - r.x * command.impulse.z) / 10_000), Math.round((r.x * command.impulse.y - r.y * command.impulse.x) / 10_000))); }
+  private prepareCommand(command: SpatialCommand, stagedHeightfields: Map<RuntimeSpatialFixture, HeightfieldShape>): () => void {
+    if (command.type === 'patch-heightfield') return this.prepareHeightfieldPatch(command, stagedHeightfields);
+    if (command.type === 'set-listener') {
+      const listener = this.listenerMap.get(command.listenerId);
+      if (!listener) throw new Error(`listener ${command.listenerId} missing`);
+      const position = cloneVec(command.position);
+      const forward = command.forward ? cloneVec(command.forward) : null;
+      return () => {
+        listener.position = position;
+        if (forward) listener.forward = forward;
+      };
     }
+    if (command.type === 'move-character' || command.type === 'jump-character') {
+      const character = this.characterMap.get(command.characterId);
+      if (!character) throw new Error(`character ${command.characterId} missing`);
+      if (command.type === 'move-character') {
+        const direction = cloneVec(command.direction);
+        const speedQ = command.speedQ ?? Q;
+        return () => {
+          character.desiredDirection = direction;
+          character.desiredSpeedQ = speedQ;
+        };
+      }
+      return () => {
+        character.jumpQueued = true;
+        character.jumpBufferRemaining = Math.max(character.jumpBufferRemaining, character.jumpBufferTicks);
+      };
+    }
+    if (command.type === 'set-joint-motor') {
+      const joint = this.jointMap.get(command.jointId);
+      if (!joint || joint.type !== 'hinge') throw new Error(`hinge joint ${command.jointId} missing`);
+      const { motorSpeedDeg, maxMotorTorque } = command;
+      return () => {
+        joint.motorSpeedDeg = motorSpeedDeg;
+        if (maxMotorTorque !== undefined) joint.maxMotorTorque = maxMotorTorque;
+      };
+    }
+    const body = this.bodyMap.get(command.bodyId);
+    if (!body) throw new Error(`body ${command.bodyId} missing`);
+    const wake = () => {
+      body.awake = true;
+      body.sleepCounter = 0;
+    };
+    if (command.type === 'set-velocity') {
+      const velocity = cloneVec(command.velocity);
+      return () => { wake(); body.velocity = velocity; };
+    }
+    if (command.type === 'teleport') {
+      if (command.rotationDeg && body.fixtures.some(fixture => fixture.shape.type === 'heightfield') && (command.rotationDeg.x !== 0 || command.rotationDeg.y !== 0 || command.rotationDeg.z !== 0)) throw new Error(`body ${body.id} heightfield rotation is unsupported`);
+      const position = cloneVec(command.position);
+      const rotation = command.rotationDeg ? cloneVec(command.rotationDeg) : null;
+      return () => {
+        wake();
+        body.position = position;
+        if (rotation) body.rotationDeg = rotation;
+      };
+    }
+    if (command.type !== 'apply-impulse' || body.kind !== 'dynamic') return wake;
+    const impulse = command.impulse;
+    const velocityChange = mul(impulse, body.inverseMassQ / Q);
+    const point = !body.fixedRotation ? command.worldPoint : null;
+    if (point && ![point.x, point.y, point.z].every(Number.isFinite)) throw new Error('SPATIAL_COMMAND_IMPULSE_POINT_INVALID');
+    return () => {
+      wake();
+      body.velocity = add(body.velocity, velocityChange);
+      if (point) {
+        const r = sub(point, body.position);
+        const angularChange = v3(
+          Math.round((r.y * impulse.z - r.z * impulse.y) / 10_000),
+          Math.round((r.z * impulse.x - r.x * impulse.z) / 10_000),
+          Math.round((r.x * impulse.y - r.y * impulse.x) / 10_000),
+        );
+        body.angularVelocityDeg = add(body.angularVelocityDeg, angularChange);
+      }
+    };
   }
 
   private applyCharacterControllers(): void {
@@ -1467,9 +1533,17 @@ export class SpatialEmbodimentWorld {
   }
 
   step(commands: SpatialCommand[] = []): { snapshot: SpatialEmbodimentSnapshot; events: SpatialEmbodimentEvent[] } {
+    const nextTick = this.tickValue + 1;
+    const due = commands.filter(command => command.tick === nextTick).sort((left, right) => left.id.localeCompare(right.id));
+    // Prepare every command before changing the tick, contacts or live body state.
+    const prepared: Array<() => void> = [];
+    if (due.length) {
+      const stagedHeightfields = new Map<RuntimeSpatialFixture, HeightfieldShape>();
+      for (const command of due) prepared.push(this.prepareCommand(command, stagedHeightfields));
+    }
     this.tickValue++; this.currentEvents = []; this.diagnosticsValue = { broadPhasePairs: 0, narrowPhaseTests: 0, contacts: 0, sensorContacts: 0, groundedBodies: 0, sleepingBodies: 0, characterControllers: this.characterMap.size, jointConstraints: 0, microsteps: 1, ccdBodies: 0, audioEvents: 0, hapticEvents: 0, footstepEvents: 0, broadPhaseCells: 0, persistentManifolds: this.contactImpulseCache.size, warmStartedContacts: 0, steppedCharacters: 0, snappedCharacters: 0, movingPlatformTransfers: 0, solverIslands:0, largestSolverIsland:0, sleepingIslands:0, warmStartedFrictionContacts:0, coyoteJumps:0, bufferedJumps:0, capsuleObbContacts:0, gjkCalls: 0, epaCalls: 0, convexContacts: 0, convexFallbacks: 0 };
     this.applyMovingPlatformInheritance();
-    for (const command of commands.filter(c => c.tick === this.tickValue).sort((a, b) => a.id.localeCompare(b.id))) this.applyCommand(command);
+    for (const apply of prepared) apply();
     this.applyCharacterControllers(); this.resetGrounding(); const previousPositions = new Map([...this.bodyMap.values()].map(body => [body.id, cloneVec(body.position)]));
     const fastest = Math.max(0, ...[...this.bodyMap.values()].filter(b => b.kind === 'dynamic').map(b => length(b.velocity))); const bullets = [...this.bodyMap.values()].filter(b => b.bullet && b.kind === 'dynamic').length; const substeps = clamp(Math.max(1, bullets ? Math.ceil(fastest / Math.max(1, this.config.stepHz * 400)) : 1), 1, this.maxSubsteps); this.diagnosticsValue.microsteps = substeps; this.diagnosticsValue.ccdBodies = bullets;
     const subHz = this.config.stepHz * substeps;
