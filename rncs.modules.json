@@ -373,7 +373,7 @@
       "runtime": "rncs.aether-earth",
       "dependsOn": [
         "rcl",
-        "rcl-control-plane",
+        "rncs-rcl-control",
         "rsr",
         "vsr",
         "behavior",
@@ -932,7 +932,7 @@
       "dependsOn": [
         "world-body-codegen",
         "world-body-ir",
-        "rncs-core-contract",
+        "rncs-core",
         "aether-rncs-bridge"
       ],
       "test": "npm test --workspace @taowind/world-body-studio-bridge"
