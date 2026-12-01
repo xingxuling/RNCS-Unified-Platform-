@@ -78,7 +78,7 @@
     "test:bridge": "npm test --workspace @taowind/aether-rncs-bridge",
     "test:languages": "npm run test:csl && npm run test:ial && npm run test:bridge && npm run test:rcl",
     "typecheck:products": "npm run typecheck --prefix apps/aetherworld && npm run typecheck --prefix apps/csl-studio && npm run typecheck --prefix apps/seed-forge",
-    "check:fusion": "npm run build:world && npm run build:products && npm run typecheck:products && npm run health && npm run test:integration",
+    "check:fusion": "npm run build:world && npm run build:products && npm run typecheck:products && npm run build:native --workspace @taowind/reality-computation-language && npm run health && npm run test:integration",
     "validate:release": "npm run verify:version-contract && npm run check:fusion && npm run health --prefix apps/aetherworld",
     "test:network": "npm test --workspace @taowind/reality-network-runtime",
     "test:urrf-v03": "npm test --workspace @taowind/rncs-core-contract && node --test tests/urrf-v03-world-truth.integration.test.mjs",
