@@ -75,9 +75,13 @@ export class HttpAuthorityClient {
     };
     for (const [key, code] of [['sessionId', 'HTTP_AUTHORITY_SESSION_ID_MISSING'], ['subjectId', 'HTTP_AUTHORITY_SUBJECT_ID_MISSING'], ['playerId', 'HTTP_AUTHORITY_PLAYER_ID_MISSING'], ['characterId', 'HTTP_AUTHORITY_CHARACTER_ID_MISSING'], ['bodyId', 'HTTP_AUTHORITY_BODY_ID_MISSING']]) requireText(player[key], code);
     if (!joined.delegation || !joined.snapshot) throw new Error('HTTP_AUTHORITY_JOIN_PAYLOAD_INVALID');
+    const nextInputSequence = joined.nextInputSequence ?? 1;
+    if (!Number.isSafeInteger(nextInputSequence) || nextInputSequence < 1) throw new Error('HTTP_AUTHORITY_JOIN_SEQUENCE_INVALID');
+    const prediction = await ClientPredictionRuntime.create({player, delegation: joined.delegation, initialSnapshot: joined.snapshot});
+    prediction.nextSequence = nextInputSequence;
     this.player = clone(player);
     this.delegation = clone(joined.delegation);
-    this.prediction = await ClientPredictionRuntime.create({player: this.player, delegation: this.delegation, initialSnapshot: joined.snapshot});
+    this.prediction = prediction;
     this.lastServerStateRoot = joined.snapshot.stateRoot;
     this.lastServerTick = joined.snapshot.tick;
     this.transportTick = joined.snapshot.tick;
@@ -97,12 +101,30 @@ export class HttpAuthorityClient {
   async tick(ticks = 1) {
     const prediction = this.requirePrediction();
     const result = await this.request('/network/authority/tick', {method: 'POST', body: {ticks: normalizeTicks(ticks)}});
-    this.transportTick = Math.max(this.transportTick, Number(result.tick) || this.transportTick);
-    const matchingAcks = (result.acks ?? []).filter(ack => ack.playerId === this.player.playerId);
-    const reconciliations = matchingAcks.map(ack => prediction.receiveAck(ack, result.snapshot));
-    if (!matchingAcks.length && result.delta) reconciliations.push(prediction.receiveDelta(result.delta));
-    this.recordServerHead(result.snapshot?.tick, result.snapshot?.stateRoot);
-    return {...clone(result), reconciliation: reconciliations.at(-1) ?? null};
+    let acknowledgement = null;
+    for (const frame of [...(result.intermediateAcknowledgements ?? []), result]) {
+      for (const ack of frame.acks ?? []) {
+        if (ack.playerId === prediction.player.playerId) {
+          acknowledgement = prediction.receiveAck(ack, frame.snapshot, {cumulative: false}) ?? acknowledgement;
+        }
+      }
+    }
+    const delta = result.delta && result.delta.tick > prediction.lastConfirmed.tick ? prediction.receiveDelta(result.delta) : null;
+    const correction = result.snapshot?.tick > prediction.lastConfirmed.tick ? prediction.reconcile(result.snapshot) : null;
+    const confirmed = prediction.lastConfirmed;
+    this.recordServerHead(confirmed.tick, confirmed.stateRoot);
+    this.transportTick = Math.max(this.transportTick, confirmed.tick);
+    let reconciliation = delta ?? correction;
+    if (acknowledgement) {
+      const {stateRoot: afterRoot} = prediction.currentSnapshot();
+      reconciliation = {
+        ...acknowledgement,
+        afterRoot,
+        correction: correction ?? acknowledgement.correction,
+        converged: confirmed.tick >= result.tick && prediction.unacknowledged.length === 0 && afterRoot === confirmed.stateRoot
+      };
+    }
+    return {...clone(result), reconciliation: reconciliation ?? null};
   }
 
   async health() {
@@ -114,16 +136,18 @@ export class HttpAuthorityClient {
   async snapshot() {
     const packet = await this.request('/network/authority/snapshot');
     const correction = this.prediction?.reconcile(packet) ?? null;
-    this.recordServerHead(packet.tick, packet.stateRoot);
-    this.transportTick = Math.max(this.transportTick, Number(packet.tick) || this.transportTick);
+    const head = this.prediction?.lastConfirmed ?? packet;
+    this.recordServerHead(head.tick, head.stateRoot);
+    this.transportTick = Math.max(this.transportTick, Number(head.tick) || this.transportTick);
     return {packet: clone(packet), correction};
   }
 
   async delta() {
     const packet = await this.request('/network/authority/delta');
     const applied = this.prediction?.receiveDelta(packet) ?? null;
-    this.recordServerHead(packet.tick, packet.stateRoot);
-    this.transportTick = Math.max(this.transportTick, Number(packet.tick) || this.transportTick);
+    const head = this.prediction?.lastConfirmed ?? packet;
+    this.recordServerHead(head.tick, head.stateRoot);
+    this.transportTick = Math.max(this.transportTick, Number(head.tick) || this.transportTick);
     return {packet: clone(packet), applied};
   }
 

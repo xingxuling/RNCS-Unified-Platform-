@@ -69,6 +69,28 @@ test('duplicate input sequence executes once',async()=>{
   assert.equal(ctx.server.submitInput(input).accepted,true);const d=ctx.server.submitInput(input);assert.equal(d.duplicate,true);ctx.server.advanceTick();assert.equal(ctx.server.seenSequences.get('a').size,1);assert.equal(ctx.server.accepted.length,1);
 });
 
+test('retry recovers a lost acknowledgement while an earlier sequence remains scheduled', async () => {
+  const {ctx, id, runtime} = await setup({id: 'session:ack-retry', joinB: false});
+  const client = ctx.clients.get('a');
+  const moves = {type: 'move', x: 1_000_000, z: 0};
+  const scheduled = client.createInput(moves, {targetServerTick: 4});
+  const immediate = client.createInput(moves, {targetServerTick: 1});
+  assert.equal(ctx.server.submitInput(scheduled).accepted, true);
+  assert.equal(ctx.server.submitInput(immediate).accepted, true);
+  const pendingDuplicate = ctx.server.submitInput(scheduled);
+  assert.equal(pendingDuplicate.ack.status, 'duplicate');
+  assert.equal(pendingDuplicate.snapshot, undefined);
+  assert.equal(ctx.server.advanceTick().acks[0].inputSequence, immediate.inputSequence);
+
+  runtime.advanceServerTick({sessionId: id});
+  assert.deepEqual(client.unacknowledged.map(entry => entry.input.inputSequence), [scheduled.inputSequence]);
+  assert.equal(client.lastConfirmed.tick, 2);
+  runtime.advanceServerTick({sessionId: id, ticks: 2});
+  assert.equal(ctx.server.accepted.length, 2);
+  assert.equal(client.unacknowledged.length, 0);
+  assert.equal(client.currentSnapshot().stateRoot, ctx.server.lastSnapshot.stateRoot);
+});
+
 // 6
 test('player A cannot control player B',async()=>{
   const {ctx}=await setup({id:'session:t6'});const a=ctx.clients.get('a'),input=a.createInput({type:'move',x:1,z:0});input.playerId='b';input.targetServerTick=1;
@@ -254,23 +276,27 @@ test('HTTP authority metrics retain the newest head when responses complete out 
   const joined = {player: player.player, delegation: player.delegation, snapshot: ctx.server.pullSnapshot()};
   const first = ctx.server.advanceTick();
   const second = ctx.server.advanceTick();
+  const damaged = ctx.server.advanceTick().snapshot;
+  damaged.rsrSnapshot.bodies[0].position.x += 1;
   let releaseFirst;
   const pending = new Promise(resolve => { releaseFirst = resolve; });
   let snapshotRequests = 0;
   const respond = payload => ({ok: true, json: async () => payload});
   const client = new HttpAuthorityClient({baseUrl: 'http://localhost', fetchImpl: async url => {
     if (url.endsWith('/join')) return respond(joined);
-    if (snapshotRequests++ === 0) {
+    const request = snapshotRequests++;
+    if (request === 0) {
       await pending;
       return respond(first.snapshot);
     }
-    return respond(second.snapshot);
+    return respond(request === 1 ? second.snapshot : damaged);
   }});
   await client.join({slotId: 'slot:a'});
   const late = client.snapshot();
   await client.snapshot();
   releaseFirst();
   await late;
+  await client.snapshot();
   assert.equal(client.metrics().clientTick, 2);
   assert.equal(client.metrics().clientStateRoot, second.snapshot.stateRoot);
   assert.equal(client.metrics().syncStatus, 'synchronized');
@@ -291,6 +317,7 @@ test('client verifies received RSR state before adopting a snapshot or acknowled
   assert.equal(client.reconcile(damagedSnapshot), null);
   assert.equal(client.receiveDelta(damagedDelta), null);
   assert.equal(client.receiveAck(authority.acks[0], damagedSnapshot), null);
+  assert.equal(client.receiveAck({...authority.acks[0], ackRoot: '0'.repeat(64)}, authority.snapshot), null);
   assert.equal(client.lastConfirmed.stateRoot, initialRoot);
   assert.equal(client.unacknowledged.length, 1);
   assert.equal(client.receiveAck(authority.acks[0], authority.snapshot).converged, true);

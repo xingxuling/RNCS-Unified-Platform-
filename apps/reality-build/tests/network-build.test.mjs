@@ -157,6 +157,37 @@ test('Reality Build carries the existing network compilation into a runnable loc
     assert.equal(accepted.accepted, true);
     const authorityTick = await authorityClient.tick(1);
     assert.equal(authorityTick.reconciliation.converged, true);
+    const idleBatch = await authorityClient.tick(3);
+    assert.equal(idleBatch.tick, authorityTick.tick + 3);
+    assert.equal(authorityClient.metrics().clientStateRoot, idleBatch.snapshot.stateRoot);
+    assert.equal(authorityClient.metrics().syncStatus, 'synchronized');
+
+    const queued = await authorityClient.submitInput({ type: 'move', x: 1_000_000, z: 0 });
+    assert.equal(queued.accepted, true);
+    const inputBatch = await authorityClient.tick(3);
+    assert.equal(inputBatch.acks.length, 0);
+    assert.equal(inputBatch.intermediateAcknowledgements.length, 1);
+    const intermediate = inputBatch.intermediateAcknowledgements[0];
+    assert.equal(intermediate.snapshot.tick, queued.queuedForTick);
+    assert.equal(intermediate.acks[0].inputSequence, queued.input.inputSequence);
+    assert.equal(intermediate.acks[0].stateRoot, intermediate.snapshot.stateRoot);
+    assert.equal(authorityClient.metrics().unacknowledgedInputs, 0);
+    assert.equal(authorityClient.metrics().clientStateRoot, inputBatch.snapshot.stateRoot);
+    assert.equal(inputBatch.reconciliation.converged, true);
+
+    const command = { type: 'move', x: 1_000_000, z: 0 };
+    const scheduled = await authorityClient.submitInput(command, { targetServerTick: inputBatch.tick + 4 });
+    const immediate = await authorityClient.submitInput(command, { targetServerTick: inputBatch.tick + 1 });
+    assert.equal(scheduled.accepted, true);
+    assert.equal(immediate.accepted, true);
+    const beforeScheduled = await authorityClient.tick(2);
+    assert.equal(beforeScheduled.intermediateAcknowledgements[0].acks[0].inputSequence, immediate.input.inputSequence);
+    assert.deepEqual(authorityClient.prediction.unacknowledged.map(entry => entry.input.inputSequence), [scheduled.input.inputSequence]);
+    const afterScheduled = await authorityClient.tick(2);
+    assert.equal(afterScheduled.acks[0].inputSequence, scheduled.input.inputSequence);
+    assert.equal(authorityClient.metrics().unacknowledgedInputs, 0);
+    assert.equal(authorityClient.metrics().clientStateRoot, afterScheduled.snapshot.stateRoot);
+
     const authorityHealth = await authorityClient.health();
     assert.equal(authorityHealth.externalClients.blue.connected, true);
     assert.equal(authorityClient.metrics().syncStatus, 'synchronized');
@@ -185,6 +216,14 @@ test('Reality Build carries the existing network compilation into a runnable loc
     assert.equal(resumedJoin.snapshot.stateRoot, savedCheckpoint.stateRoot);
     const resumedHealth = await requestJson(`${baseUrl}/network/authority/health`);
     assert.equal(resumedHealth.server.stateRoot, savedCheckpoint.stateRoot);
+    assert.equal(resumedJoin.nextInputSequence, immediate.input.inputSequence + 1);
+    const resumedInput = await resumedClient.submitInput(command);
+    assert.equal(resumedInput.input.inputSequence, resumedJoin.nextInputSequence);
+    assert.equal(resumedInput.accepted, true);
+    assert.ok(resumedInput.queuedForTick > savedCheckpoint.tick);
+    const resumedTick = await resumedClient.tick();
+    assert.equal(resumedTick.reconciliation.converged, true);
+    assert.equal(resumedClient.metrics().clientStateRoot, resumedTick.snapshot.stateRoot);
 
     const networkFile = path.join(outputDir, 'network-world-compilation.json');
     const networkFileBytes = fs.readFileSync(networkFile);

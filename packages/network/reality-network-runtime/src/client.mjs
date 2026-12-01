@@ -1,5 +1,5 @@
 import {spatial} from '@taowind/reality-simulation-runtime';
-import {clone, FORMATS, makeCorrectionReceipt, NETWORK_PROTOCOL} from './protocol.mjs';
+import {clone, FORMATS, hash, makeCorrectionReceipt, NETWORK_PROTOCOL} from './protocol.mjs';
 import {applyAuthoritativeStateDelta} from '@taowind/reality-simulation-runtime/network-reconciliation';
 import {verifySpatialEmbodimentSnapshot} from '@taowind/reality-simulation-runtime/spatial-embodiment';
 import {SnapshotInterpolator} from './interpolation.mjs';
@@ -102,16 +102,21 @@ export class ClientPredictionRuntime {
     for(const item of this.unacknowledged.sort((a,b)=>a.input.inputSequence-b.input.inputSequence)){const tick=this._world.tick+1;this._world.step([this.commandToRsr(item.input.command,tick,item.input.inputSequence)]);}
     const result=this._world.snapshot();this.predictionSnapshots.push(clone(result));this.predictionRootHistory.push({tick:result.tick,root:result.stateRoot});return result;
   }
-  receiveAck(ack, snapshotPacket) {
+  receiveAck(ack, snapshotPacket, {cumulative = true} = {}) {
     const order = authorityOrder(snapshotPacket, this.lastConfirmed, this.player.sessionId);
     if (order === null || !verifyPacketSnapshot(snapshotPacket, snapshotPacket.rsrSnapshot)
+      || ack?.format !== FORMATS.ack || ack.protocol !== NETWORK_PROTOCOL || ack.status !== 'accepted'
       || ack?.sessionId !== this.player.sessionId || ack.playerId !== this.player.playerId
       || !Number.isSafeInteger(ack.inputSequence) || ack.inputSequence < 1
       || ack.serverTick !== snapshotPacket.tick || ack.stateRoot !== snapshotPacket.stateRoot) return null;
+    const {sessionId, playerId, inputSequence, serverTick, stateRoot} = ack;
+    if (ack.ackRoot !== hash({sessionId, playerId, inputSequence, serverTick, stateRoot})) return null;
 
     const confirmed = order < 0 ? this.lastConfirmed : snapshotPacket;
     const before = this.currentSnapshot().stateRoot;
-    this.unacknowledged = this.unacknowledged.filter(item => item.input.inputSequence > ack.inputSequence);
+    this.unacknowledged = this.unacknowledged.filter(item => cumulative
+      ? item.input.inputSequence > inputSequence
+      : item.input.inputSequence !== inputSequence);
     this.lastConfirmed = clone(confirmed);
     const replayed = [];
     if (this.unacknowledged.length > 0) {

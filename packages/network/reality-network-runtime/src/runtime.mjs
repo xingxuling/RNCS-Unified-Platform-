@@ -89,7 +89,9 @@ function createSessionContext({sessionId,server,network={seed:1},sourceCompilati
     if(packet.type!=='input')return;
     const result=server.submitInput(packet.payload);
     if(!result.accepted)transport.send(`server:${sessionId}`,`client:${packet.payload.playerId}`,'rejection',result.rejection);
-    else if(result.duplicate){const snapshot=server.pullSnapshot('duplicate-ack');const ack={...result.ack,stateRoot:snapshot.stateRoot};transport.send(`server:${sessionId}`,`client:${packet.payload.playerId}`,'ack',{ack,snapshot});}
+    else if(result.duplicate && result.snapshot) {
+      transport.send(`server:${sessionId}`, `client:${packet.payload.playerId}`, 'ack', {ack: result.ack, snapshot: result.snapshot});
+    }
   });
   return ctx;
 }
@@ -113,21 +115,79 @@ export class RealityNetworkRuntime {
     return{sessionId:checkpoint.sessionId,version:NETWORK_VERSION,protocol:NETWORK_PROTOCOL,checkpointRoot:checkpoint.checkpointRoot,stateRoot:server.lastSnapshot.stateRoot,tick:server.rsrWorld.tick,source:compilationSource(compilation)};
   }
   require(sessionId){const ctx=this.sessions.get(sessionId);if(!ctx)throw new Error('SESSION_NOT_FOUND');return ctx;}
-  async joinSession({sessionId,subjectId,playerId,characterId,bodyId,delegation=null}){const ctx=this.require(sessionId);delegation??=issuePlayerDelegation({sessionId,subjectId,playerId,characterId});const snapshot=ctx.server.joinPlayer({subjectId,playerId,characterId,bodyId,delegation});const client=await ClientPredictionRuntime.create({player:{sessionId,subjectId,playerId,characterId,bodyId},delegation,initialSnapshot:snapshot});ctx.clients.set(playerId,client);ctx.transport.register(`client:${playerId}`,packet=>{if(packet.type==='ack')client.receiveAck(packet.payload.ack,packet.payload.snapshot);else if(packet.type==='delta')client.receiveDelta(packet.payload);else if(packet.type==='snapshot')client.reconcile(packet.payload);else if(packet.type==='rejection')client.receiveRejection(packet.payload);});return {playerId,delegation,snapshot};}
+  async joinSession({sessionId,subjectId,playerId,characterId,bodyId,delegation=null}){const ctx=this.require(sessionId);delegation??=issuePlayerDelegation({sessionId,subjectId,playerId,characterId});const snapshot=ctx.server.joinPlayer({subjectId,playerId,characterId,bodyId,delegation});const client=await ClientPredictionRuntime.create({player:{sessionId,subjectId,playerId,characterId,bodyId},delegation,initialSnapshot:snapshot});ctx.clients.set(playerId,client);ctx.transport.register(`client:${playerId}`,packet=>{if(packet.type==='ack'){for(const ack of packet.payload.acks??[packet.payload.ack])client.receiveAck(ack,packet.payload.snapshot,{cumulative:false});}else if(packet.type==='delta')client.receiveDelta(packet.payload);else if(packet.type==='snapshot')client.reconcile(packet.payload);else if(packet.type==='rejection')client.receiveRejection(packet.payload);});return {playerId,delegation,snapshot};}
   async joinCompiledSlot({sessionId,slotId,subjectId}={}){const ctx=this.require(sessionId),compilation=ctx.sourceCompilation;if(!compilation)throw new Error('SESSION_COMPILATION_REQUIRED');const slot=compilation.player_slots.find(item=>item.slot_id===slotId);if(!slot)throw new Error('COMPILED_SLOT_NOT_FOUND');const subject=subjectId??slot.subject_id;if(subject!==slot.subject_id)throw new Error('COMPILED_SLOT_SUBJECT_MISMATCH');const delegation=issuePlayerDelegation({sessionId,subjectId:subject,playerId:slot.player_id,characterId:slot.character_id,actions:slot.actions});const joined=await this.joinSession({sessionId,subjectId:subject,playerId:slot.player_id,characterId:slot.character_id,bodyId:slot.body_id,delegation});return{slotId,...joined};}
-  async joinCompiledSlotAuthority({sessionId,slotId,subjectId}={}){const ctx=this.require(sessionId),compilation=ctx.sourceCompilation;if(!compilation)throw new Error('SESSION_COMPILATION_REQUIRED');const slot=compilation.player_slots.find(item=>item.slot_id===slotId);if(!slot)throw new Error('COMPILED_SLOT_NOT_FOUND');const subject=subjectId??slot.subject_id;if(subject!==slot.subject_id)throw new Error('COMPILED_SLOT_SUBJECT_MISMATCH');const existing=ctx.server.players.get(slot.player_id);if(existing){if(existing.subjectId!==subject||existing.characterId!==slot.character_id||existing.bodyId!==slot.body_id)throw new Error('COMPILED_SLOT_EXISTING_BINDING_MISMATCH');const delegation=ctx.server.delegations.get(slot.player_id);if(!delegation)throw new Error('COMPILED_SLOT_DELEGATION_MISSING');const snapshot=ctx.server.pullSnapshot('authority-resume');ctx.externalClients.set(slot.player_id,{playerId:slot.player_id,subjectId:subject,characterId:slot.character_id,bodyId:slot.body_id,connected:true,joinedTick:existing.joinedTick,resumed:true});return{slotId,playerId:slot.player_id,player:{sessionId,subjectId:subject,playerId:slot.player_id,characterId:slot.character_id,bodyId:slot.body_id},delegation:clone(delegation),snapshot,resumed:true};}const delegation=issuePlayerDelegation({sessionId,subjectId:subject,playerId:slot.player_id,characterId:slot.character_id,actions:slot.actions});const snapshot=ctx.server.joinPlayer({subjectId:subject,playerId:slot.player_id,characterId:slot.character_id,bodyId:slot.body_id,delegation});ctx.externalClients.set(slot.player_id,{playerId:slot.player_id,subjectId:subject,characterId:slot.character_id,bodyId:slot.body_id,connected:true,joinedTick:snapshot.tick});return{slotId,playerId:slot.player_id,player:{sessionId,subjectId:subject,playerId:slot.player_id,characterId:slot.character_id,bodyId:slot.body_id},delegation,snapshot};}
+  async joinCompiledSlotAuthority({sessionId, slotId, subjectId} = {}) {
+    const ctx = this.require(sessionId);
+    const compilation = ctx.sourceCompilation;
+    if (!compilation) throw new Error('SESSION_COMPILATION_REQUIRED');
+    const slot = compilation.player_slots.find(item => item.slot_id === slotId);
+    if (!slot) throw new Error('COMPILED_SLOT_NOT_FOUND');
+    const subject = subjectId ?? slot.subject_id;
+    if (subject !== slot.subject_id) throw new Error('COMPILED_SLOT_SUBJECT_MISMATCH');
+    const player = {sessionId, subjectId: subject, playerId: slot.player_id, characterId: slot.character_id, bodyId: slot.body_id};
+    const existing = ctx.server.players.get(player.playerId);
+    if (existing && (existing.subjectId !== subject || existing.characterId !== player.characterId || existing.bodyId !== player.bodyId)) {
+      throw new Error('COMPILED_SLOT_EXISTING_BINDING_MISMATCH');
+    }
+    const delegation = existing ? ctx.server.delegations.get(player.playerId) : issuePlayerDelegation({...player, actions: slot.actions});
+    if (!delegation) throw new Error('COMPILED_SLOT_DELEGATION_MISSING');
+    let nextInputSequence = 1;
+    for (const sequence of ctx.server.seenSequences.get(player.playerId) ?? []) nextInputSequence = Math.max(nextInputSequence, sequence + 1);
+    if (!Number.isSafeInteger(nextInputSequence)) throw new Error('NETWORK_INPUT_SEQUENCE_EXHAUSTED');
+    const snapshot = existing ? ctx.server.pullSnapshot('authority-resume') : ctx.server.joinPlayer({...player, delegation});
+    ctx.externalClients.set(player.playerId, {
+      playerId: player.playerId, subjectId: subject, characterId: player.characterId, bodyId: player.bodyId,
+      connected: true, joinedTick: existing?.joinedTick ?? snapshot.tick, ...(existing ? {resumed: true} : {})
+    });
+    return {slotId, playerId: player.playerId, player, delegation: clone(delegation), snapshot,
+      nextInputSequence, ...(existing ? {resumed: true} : {})};
+  }
   submitInput({sessionId,playerId,command,targetServerTick}){const ctx=this.require(sessionId),client=ctx.clients.get(playerId);if(!client)throw new Error('CLIENT_NOT_FOUND');const input=client.createInput(command,{targetServerTick});ctx.transport.send(`client:${playerId}`,`server:${sessionId}`,'input',input);client.markSent(input.inputSequence,ctx.transport.tick);return input;}
   submitInputPacket({sessionId,input}={}){const ctx=this.require(sessionId);return ctx.server.submitInput(clone(input));}
-  advanceServerTick({sessionId,ticks=1}={}){const ctx=this.require(sessionId);const results=[];for(let i=0;i<ticks;i++){for(const [playerId,client] of ctx.clients)for(const input of client.dueForResend(ctx.transport.tick)){ctx.transport.send(`client:${playerId}`,`server:${sessionId}`,'input',input);client.markSent(input.inputSequence,ctx.transport.tick);}ctx.transport.advance(1);const result=ctx.server.advanceTick();ctx.lastTickResult=result;const ackByPlayer=new Map();for(const ack of result.acks){const prior=ackByPlayer.get(ack.playerId);if(!prior||ack.inputSequence>prior.inputSequence)ackByPlayer.set(ack.playerId,ack);}for(const ack of ackByPlayer.values())ctx.transport.send(`server:${sessionId}`,`client:${ack.playerId}`,'ack',{ack,snapshot:result.snapshot});for(const playerId of ctx.clients.keys())if(!ackByPlayer.has(playerId))ctx.transport.send(`server:${sessionId}`,`client:${playerId}`,'delta',result.delta);ctx.transport.advance(Math.max(1,Number(ctx.transport.condition.options.fixedLatencyTicks??0)+Number(ctx.transport.condition.options.jitterTicks??0)+3));
-      for(const [playerId,client] of ctx.clients){
-        let attempts=0;
-        while(client.connected && (client.lastConfirmed?.tick??-1)<result.tick && attempts<64){
-          ctx.transport.send(`server:${sessionId}`,`client:${playerId}`,'snapshot',result.snapshot);
-          ctx.transport.advance(Math.max(1,Number(ctx.transport.condition.options.fixedLatencyTicks??0)+Number(ctx.transport.condition.options.jitterTicks??0)+3));
+  advanceServerTick({sessionId, ticks = 1, includeIntermediateAcknowledgements = false} = {}) {
+    const ctx = this.require(sessionId);
+    const intermediateAcknowledgements = [];
+    let result;
+    for (let i = 0; i < ticks; i++) {
+      if (includeIntermediateAcknowledgements && result?.acks.length) {
+        intermediateAcknowledgements.push({acks: result.acks, snapshot: result.snapshot});
+      }
+      for (const [playerId, client] of ctx.clients) {
+        for (const input of client.dueForResend(ctx.transport.tick)) {
+          ctx.transport.send(`client:${playerId}`, `server:${sessionId}`, 'input', input);
+          client.markSent(input.inputSequence, ctx.transport.tick);
+        }
+      }
+      ctx.transport.advance(1);
+      result = ctx.server.advanceTick();
+      ctx.lastTickResult = result;
+      const acknowledgements = new Map();
+      for (const ack of result.acks) {
+        if (!acknowledgements.has(ack.playerId)) acknowledgements.set(ack.playerId, []);
+        acknowledgements.get(ack.playerId).push(ack);
+      }
+      for (const [playerId, acks] of acknowledgements) {
+        const receipts = acks.length === 1 ? {ack: acks[0]} : {acks};
+        ctx.transport.send(`server:${sessionId}`, `client:${playerId}`, 'ack', {...receipts, snapshot: result.snapshot});
+      }
+      for (const playerId of ctx.clients.keys()) {
+        if (!acknowledgements.has(playerId)) ctx.transport.send(`server:${sessionId}`, `client:${playerId}`, 'delta', result.delta);
+      }
+      const deliveryTicks = Math.max(1, Number(ctx.transport.condition.options.fixedLatencyTicks ?? 0)
+        + Number(ctx.transport.condition.options.jitterTicks ?? 0) + 3);
+      ctx.transport.advance(deliveryTicks);
+      for (const [playerId, client] of ctx.clients) {
+        let attempts = 0;
+        while (client.connected && (client.lastConfirmed?.tick ?? -1) < result.tick && attempts < 64) {
+          ctx.transport.send(`server:${sessionId}`, `client:${playerId}`, 'snapshot', result.snapshot);
+          ctx.transport.advance(deliveryTicks);
           attempts++;
         }
       }
-      results.push(result);}return results.at(-1);}
+    }
+    return intermediateAcknowledgements.length > 0 ? {...result, intermediateAcknowledgements} : result;
+  }
   pullSnapshot({sessionId,reason='manual'}={}){return this.require(sessionId).server.pullSnapshot(reason);}
   pullDelta({sessionId,tick}={}){return this.require(sessionId).server.pullDelta(tick);}
   pullObserverView({sessionId,...profile}={}){return this.require(sessionId).server.pullObserverView(profile);}
