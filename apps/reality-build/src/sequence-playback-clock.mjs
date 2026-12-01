@@ -1,9 +1,11 @@
 import { normalizeSequence, sampleSequenceFrames } from '@taowind/reality-studio-native';
 import { BuildError } from './canonical.mjs';
 
-export function sequencePlaybackSourcesMatch(camera, animation) {
-  return !camera || !animation || (camera.sequence_id === animation.sequence_id
-    && camera.sequence_root === animation.sequence_root && camera.step_hz === animation.step_hz);
+export function sequencePlaybackSourcesMatch(...playbacks) {
+  const active = playbacks.filter(Boolean);
+  const [reference] = active;
+  return active.every(playback => playback.sequence_id === reference.sequence_id
+    && playback.sequence_root === reference.sequence_root && playback.step_hz === reference.step_hz);
 }
 
 export function normalizeSequencePlaybackSource(sequence, stepHz, trackType) {
@@ -26,13 +28,13 @@ export function normalizeSequencePlaybackSource(sequence, stepHz, trackType) {
   return {authored, endTick};
 }
 
-export function* sampleSequencePlaybackBoundaries(authored, stepHz, endTick, trackType) {
+export function* sampleSequencePlaybackBoundaries(authored, stepHz, endTick, trackType, {includeFired = false} = {}) {
   const sampleTicks = new Set([0, endTick]);
   for (const track of authored.tracks) {
     if (track.muted || track.type !== trackType) continue;
     for (const clip of track.clips) {
       if (!clip.enabled) continue;
-      for (const time of [clip.start, clip.start + clip.duration]) {
+      for (const time of includeFired ? [clip.start] : [clip.start, clip.start + clip.duration]) {
         if (!Number.isFinite(time)) throw new BuildError(`SEQUENCE_${trackType.toUpperCase()}_PLAYBACK_CLIP_TIME_INVALID`, String(clip.clip_id));
         const around = Math.floor(time * stepHz);
         for (const tick of [around - 1, around, around + 1]) if (tick >= 0 && tick <= endTick) sampleTicks.add(tick);
@@ -40,8 +42,11 @@ export function* sampleSequencePlaybackBoundaries(authored, stepHz, endTick, tra
     }
   }
   const ticks = [...sampleTicks].filter(tick => tick / stepHz <= authored.duration).sort((left, right) => left - right);
+  const sampleOptions = includeFired
+    ? {previousTimeAt: index => ticks[index] === 0 ? -Infinity : (ticks[index] - 1) / stepHz}
+    : undefined;
   let sampleIndex = 0;
-  for (const frame of sampleSequenceFrames(authored, ticks.map(tick => tick / stepHz))) {
+  for (const frame of sampleSequenceFrames(authored, ticks.map(tick => tick / stepHz), sampleOptions)) {
     yield {tick: ticks[sampleIndex++], frame};
   }
 }

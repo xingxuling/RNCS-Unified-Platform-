@@ -170,6 +170,55 @@
           },
           "additionalProperties": false
         },
+        "sequence_audio_playback": {
+          "type": "object",
+          "required": ["format", "version", "authority", "source", "sequence_id", "sequence_root", "step_hz", "duration_seconds", "end_tick", "audio_profile_root", "events", "playback_root", "studio_sequence", "studio_audio_profile"],
+          "properties": {
+            "format": {"const": "reality-build.sequence-audio-playback.v0.1"},
+            "version": {"const": "0.1.0"},
+            "authority": {"const": "candidate-build-presentation-only"},
+            "source": {"const": "reality-studio.evaluateSequence"},
+            "sequence_id": {"type": "string", "minLength": 1},
+            "sequence_root": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+            "step_hz": {"type": "integer", "minimum": 1},
+            "duration_seconds": {"type": "number", "minimum": 0},
+            "end_tick": {"type": "integer", "minimum": 0},
+            "audio_profile_root": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+            "events": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["tick", "event_id", "track_id", "clip_id", "cue_id", "binding_id", "asset_sha256", "gain", "studio_frame_root"],
+                "properties": {
+                  "tick": {"type": "integer", "minimum": 0},
+                  "event_id": {"type": "string", "pattern": "^studio-sequence-audio:[a-f0-9]{64}$"},
+                  "track_id": {"type": "string", "minLength": 1},
+                  "clip_id": {"type": "string", "minLength": 1},
+                  "cue_id": {"type": "string", "minLength": 1},
+                  "binding_id": {"type": "string", "minLength": 1},
+                  "asset_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+                  "gain": {"type": "number", "minimum": 0, "maximum": 2},
+                  "studio_frame_root": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+                },
+                "additionalProperties": false
+              }
+            },
+            "playback_root": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+            "studio_sequence": {"$ref": "#/$defs/studioSequence"},
+            "studio_audio_profile": {
+              "type": "object",
+              "required": ["format", "version", "fallback_policy", "bindings", "profile_root"],
+              "properties": {
+                "format": {"const": "rncs.audio-target-profile.v0.1"},
+                "version": {"const": "0.1.0-alpha.1"},
+                "fallback_policy": {"enum": ["blocked", "procedural-explicit"]},
+                "bindings": {"type": "array", "items": {"type": "object"}},
+                "profile_root": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+              }
+            }
+          },
+          "additionalProperties": false
+        },
         "presentation_source_root": {"type": "string", "minLength": 1},
         "presentation_root": {"type": "string", "minLength": 1}
       },

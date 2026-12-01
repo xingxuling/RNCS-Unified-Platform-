@@ -4,8 +4,10 @@ import {createSpatialShowcaseScene,verifySpatialFrame} from '../../../packages/w
 import {createSpatialPresentationCandidate,createSpatialSequenceAnimationPlayback,createSpatialSequenceFrameProjection,verifySpatialPresentationCandidate,verifySpatialSequenceAnimationPlayback,verifySpatialSequenceFrameProjection} from '../src/presentation-candidate.mjs';
 import {compileBoundPresentationScene} from '../src/runtime-evidence.mjs';
 import {normalizeSequence,evaluateSequence} from '@taowind/reality-studio-native';
+import {createAudioTargetProfile} from '@taowind/audio-target-runtime';
 import {seal} from '../src/canonical.mjs';
 import {createSpatialSequenceCameraPlayback, selectSequenceCameraCut, verifySpatialSequenceCameraPlayback} from '../src/sequence-camera-playback.mjs';
+import {assertSequenceAudioTargetManifest,createSpatialSequenceAudioPlayback,verifySpatialSequenceAudioPlayback} from '../src/sequence-audio-playback.mjs';
 
 test('Reality Build binds external VSR presentation scene to authoritative RSR body',()=>{
   const scene=createSpatialShowcaseScene();
@@ -341,4 +343,41 @@ test('Studio playback matches independently evaluated layers across overlap, gap
   const forged = structuredClone(sequenceAnimationPlayback);
   forged.cuts[1].animation_layers[0].start_seconds = .09;
   assert.equal(verifySpatialSequenceAnimationPlayback(forged, scene), false);
+});
+
+test('Studio cues fire once at their fixed tick and require the explicit baked asset', () => {
+  const bytesHash = 'a'.repeat(64);
+  const cueBinding = {binding_id: 'binding:entry', cue_id: 'entry', asset_id: 'asset:sound', file_role: 'sfx-wav', asset_sha256: bytesHash};
+  const profile = createAudioTargetProfile({bindings: [cueBinding]});
+  const sequence = normalizeSequence({sequence_id: 'sequence:cue', duration: .2, tracks: [{
+    track_id: 'sounds', type: 'audio', clips: [
+      {clip_id: 'intro', start: 0, duration: 0, payload: {cue_id: 'entry', gain: .4}},
+      {clip_id: 'echo', start: .075, duration: .1, payload: {cue_id: 'entry', asset_id: 'asset:sound'}},
+      {clip_id: 'ending', start: .2, duration: 0, payload: {cue_id: 'entry', gain: .5}},
+      {clip_id: 'out-of-range', start: .21, duration: 1, payload: {}},
+    ],
+  }]});
+  const playback = createSpatialSequenceAudioPlayback({sequence, audioTargetProfile: profile});
+  assert.deepEqual(playback.events.map(event => [event.tick, event.clip_id, event.gain]), [[0, 'intro', .4], [5, 'echo', 1], [12, 'ending', .5]]);
+  assert.equal(new Set(playback.events.map(event => event.event_id)).size, 3);
+  assert.equal(verifySpatialSequenceAudioPlayback(JSON.parse(JSON.stringify(playback))), true);
+  for (const event of playback.events) {
+    const frame = evaluateSequence(sequence, event.tick / 60, {previousTime: event.tick === 0 ? -Infinity : (event.tick - 1) / 60});
+    assert.deepEqual(frame.fired.map(clip => clip.clip_id), [event.clip_id]);
+    assert.equal(event.studio_frame_root, frame.frame_root);
+  }
+  const scene = createSpatialShowcaseScene();
+  const sequenceCameraPlayback = createSpatialSequenceCameraPlayback({scene, sequence});
+  const candidate = createSpatialPresentationCandidate({projectRoot: 'project:cue', scene, source: {kind: 'studio-sequence'},
+    sequenceCameraPlayback, sequenceAudioPlayback: playback});
+  const runtime = compileBoundPresentationScene({audio_target: profile}, {tick: 0, stepHz: 60, bodies: []}, null, null, candidate);
+  assert.deepEqual(runtime.sequence_audio_playback.events, playback.events);
+  assert.throws(() => compileBoundPresentationScene({}, {tick: 0, stepHz: 60, bodies: []}, null, null, candidate), /SEQUENCE_AUDIO_PLAYBACK_PROFILE_MISMATCH/);
+  const records = {'asset:sound': {files: [{role: 'sfx-wav', mime: 'audio/wav', sha256: bytesHash, store_path: 'assets/cue.wav'}]}};
+  assert.doesNotThrow(() => assertSequenceAudioTargetManifest(playback, profile, records));
+  assert.throws(() => assertSequenceAudioTargetManifest(playback, profile, {}), {code: 'SEQUENCE_AUDIO_PLAYBACK_TARGET_UNAVAILABLE'});
+  assert.throws(() => assertSequenceAudioTargetManifest(playback, createAudioTargetProfile(), records), {code: 'SEQUENCE_AUDIO_PLAYBACK_PROFILE_MISMATCH'});
+  const otherAsset = structuredClone(sequence);
+  otherAsset.tracks[0].clips[1].payload.asset_id = 'asset:unbound';
+  assert.throws(() => createSpatialSequenceAudioPlayback({sequence: normalizeSequence(otherAsset), audioTargetProfile: profile}), {code: 'SEQUENCE_AUDIO_PLAYBACK_ASSET_MISMATCH'});
 });

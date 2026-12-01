@@ -209,6 +209,26 @@ const candidate = createSpatialPresentationCandidate({
 
 将返回值作为 `sequenceAnimationPlayback` 传入候选构造函数。镜头与动画可以一起播放，两份切换表须来自同一 Studio 序列并使用同一固定时钟。
 
+### 固定 tick 音频 cue
+
+用 Studio 的 `setAudioCueBinding()` 把 cue 绑定到资产文件，再在音频片段的 `payload.cue_id` 中引用该 cue。可选的 `payload.gain` 用于设置 0 至 2 的线性增益。Build 校验项目音频配置及打包文件的哈希。片段在首个到达起点的 RSR tick 触发一次，音频 Provider 负责解码和调度。
+
+```js
+const sequenceAudioPlayback = createSpatialSequenceAudioPlayback({
+  sequence,
+  stepHz: 60,
+  audioTargetProfile: project.audio_target,
+});
+const candidate = createSpatialPresentationCandidate({
+  projectRoot: project.project_root,
+  scene,
+  source: {kind: 'studio-sequence'},
+  sequenceAudioPlayback,
+});
+```
+
+镜头、动画和音频可以一起使用。三者共享 Studio 序列和 RSR 时钟，音频收据记录 cue、原始 Studio 帧哈希和触发 tick。
+
 ## Audio target lowering archaeology（negative candidate）
 
 本轮没有新增音频系统，而是沿着真实源资产做了一次可证伪审计。`asset:3a82d1753e140d24552b89d1` 的 `sfx-wav` 文件在 web-release 中确实被烘焙为 `assets/ba8ebd46...e.wav`（19888 bytes，SHA-256 保持一致），但 `assetRuntimeMap()` 当前只暴露 `primary_visual`；Behavior 的 `experience.audio.emit` cue（如 `footstep-ice`）没有 `asset_id`/file-role 绑定。RSR 的 `spatial-audio` 事件也能在同一 Build 页面生成 `impact.generic`，但 Build host 只收集事件，没有音频 consumer。

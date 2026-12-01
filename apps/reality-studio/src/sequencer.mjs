@@ -51,9 +51,10 @@ export function evaluateSequence(sequence,time,{previousTime=-Infinity}={}){
   return evaluateNormalizedSequence(normalizeSequence(sequence), time, previousTime);
 }
 
-export function* sampleSequenceFrames(sequence, times) {
+export function* sampleSequenceFrames(sequence, times, {previousTimeAt = (_index, time) => time} = {}) {
   const authored = normalizeSequence(sequence);
-  for (const time of times) yield evaluateNormalizedSequence(authored, time, time);
+  let index = 0;
+  for (const time of times) yield evaluateNormalizedSequence(authored, time, previousTimeAt(index++, time));
 }
 
 export function verifySequenceFrame(frame, {sequence, sequenceRoot = sequence?.sequence_root} = {}) {

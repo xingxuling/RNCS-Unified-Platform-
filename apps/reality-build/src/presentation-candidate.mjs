@@ -2,6 +2,7 @@ import {isDeepStrictEqual} from 'node:util';
 import {rootHash,seal,sha256} from './canonical.mjs';
 import {verifySequenceFrame} from '@taowind/reality-studio-native';
 import {verifySpatialSequenceCameraPlayback} from './sequence-camera-playback.mjs';
+import {verifySpatialSequenceAudioPlayback} from './sequence-audio-playback.mjs';
 import {normalizeSequencePlaybackSource,sampleSequencePlaybackBoundaries,sequencePlaybackSourcesMatch} from './sequence-playback-clock.mjs';
 
 export const REALITY_BUILD_SPATIAL_PRESENTATION_FORMAT = 'reality-build.spatial-presentation-candidate.v0.1';
@@ -501,7 +502,7 @@ function normalizeBindings(bindings, nodeIds) {
   return normalized;
 }
 
-export function createSpatialPresentationCandidate({projectRoot, scene, source, bindings = [], assetBundle = null, assetBindings = [], animationPolicy = null, sequenceFrameProjection = null, sequenceCameraPlayback = null, sequenceAnimationPlayback = null} = {}) {
+export function createSpatialPresentationCandidate({projectRoot, scene, source, bindings = [], assetBundle = null, assetBindings = [], animationPolicy = null, sequenceFrameProjection = null, sequenceCameraPlayback = null, sequenceAnimationPlayback = null, sequenceAudioPlayback = null} = {}) {
   const normalizedProjectRoot = String(projectRoot ?? '').trim();
   if (!normalizedProjectRoot) fail('REALITY_BUILD_SPATIAL_PRESENTATION_PROJECT_ROOT_INVALID', 'Build presentation candidate requires a project root');
   if (!isRecord(source)) fail('REALITY_BUILD_SPATIAL_PRESENTATION_SOURCE_INVALID', 'Build presentation candidate requires a structured source reference');
@@ -518,7 +519,9 @@ export function createSpatialPresentationCandidate({projectRoot, scene, source, 
   const hasAnimationPlayback = sequenceAnimationPlayback !== null && sequenceAnimationPlayback !== undefined;
   if (hasAnimationPlayback && !verifySpatialSequenceAnimationPlayback(sequenceAnimationPlayback, normalizedScene.scene)) fail('SEQUENCE_ANIMATION_PLAYBACK_INVALID', 'Animation playback must retain its Studio sequence and VSR animation bindings');
   if (hasAnimationPlayback && (normalizedAnimationPolicy || normalizedSequenceFrameProjection?.animation_layers.length)) fail('REALITY_BUILD_PRESENTATION_ANIMATION_OWNER_CONFLICT', 'Animation playback requires ownership of the presentation animation slots');
-  if (!sequencePlaybackSourcesMatch(sequenceCameraPlayback, sequenceAnimationPlayback)) fail('SEQUENCE_PLAYBACK_SOURCE_MISMATCH', 'Camera and animation playback must share the same Studio sequence and fixed clock');
+  const hasAudioPlayback = sequenceAudioPlayback !== null && sequenceAudioPlayback !== undefined;
+  if (hasAudioPlayback && !verifySpatialSequenceAudioPlayback(sequenceAudioPlayback)) fail('SEQUENCE_AUDIO_PLAYBACK_INVALID', 'Audio playback must retain its Studio sequence and cue bindings');
+  if (!sequencePlaybackSourcesMatch(sequenceCameraPlayback, sequenceAnimationPlayback, sequenceAudioPlayback)) fail('SEQUENCE_PLAYBACK_SOURCE_MISMATCH', 'Playback tracks must share the same Studio sequence and fixed clock');
   const sourceBase = {
     format: REALITY_BUILD_SPATIAL_PRESENTATION_FORMAT,
     version: REALITY_BUILD_SPATIAL_PRESENTATION_VERSION,
@@ -533,6 +536,7 @@ export function createSpatialPresentationCandidate({projectRoot, scene, source, 
     ...(normalizedSequenceFrameProjection ? {sequence_frame_projection: normalizedSequenceFrameProjection} : {}),
     ...(hasCameraPlayback ? {sequence_camera_playback: clone(sequenceCameraPlayback)} : {}),
     ...(hasAnimationPlayback ? {sequence_animation_playback: clone(sequenceAnimationPlayback)} : {}),
+    ...(hasAudioPlayback ? {sequence_audio_playback: clone(sequenceAudioPlayback)} : {}),
   };
   const presentationSourceRoot = rootHash(sourceBase);
   const presentation = {
@@ -583,7 +587,8 @@ export function verifySpatialPresentationCandidate(value, {projectRoot = null} =
       if (presentationBase.animation_policy !== undefined || presentationBase.sequence_frame_projection?.animation_layers.length) return false;
       if (!verifySpatialSequenceAnimationPlayback(presentationBase.sequence_animation_playback, normalizedScene.scene)) return false;
     }
-    if (!sequencePlaybackSourcesMatch(presentationBase.sequence_camera_playback, presentationBase.sequence_animation_playback)) return false;
+    if (presentationBase.sequence_audio_playback !== undefined && !verifySpatialSequenceAudioPlayback(presentationBase.sequence_audio_playback)) return false;
+    if (!sequencePlaybackSourcesMatch(presentationBase.sequence_camera_playback, presentationBase.sequence_animation_playback, presentationBase.sequence_audio_playback)) return false;
     return normalizeBindings(presentationBase.bindings, normalizedScene.nodeIds).every((binding, index) => rootHash(binding) === rootHash(presentationBase.bindings[index]));
   } catch {
     return false;

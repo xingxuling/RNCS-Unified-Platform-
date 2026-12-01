@@ -8,6 +8,7 @@ export * from './targets.mjs';
 export * from './world-body-candidate.mjs';
 export * from './presentation-candidate.mjs';
 export * from './sequence-camera-playback.mjs';
+export * from './sequence-audio-playback.mjs';
 export * from './presentation-assets.mjs';
 export * from './ui-input.mjs';
 export * from './builder.mjs';

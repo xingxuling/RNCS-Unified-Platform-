@@ -301,7 +301,11 @@ export class UnifiedManufacturingSession{
     if(!file.sha256)throw new StudioError('AUDIO_TARGET_AUDIO_HASH_MISSING',file.role);
     const existing=this.project.audio_target?.bindings??[];
     const bindings=[...existing.filter(item=>item.cue_id!==cue),{binding_id:String(bindingId??('audio-binding:'+safeId(cue))),cue_id:cue,asset_id:id,file_role:String(file.role),asset_sha256:String(file.sha256??'').toLowerCase()}];
-    this.project.audio_target=createAudioTargetProfile({bindings,fallback_policy:this.project.audio_target?.fallback_policy??'blocked'});
+    this.project.audio_target=createAudioTargetProfile({
+      bindings,
+      fallback_policy:this.project.audio_target?.fallback_policy??'blocked',
+      spatial_policy:this.project.audio_target?.spatial_policy,
+    });
     this.record('audio.cue-bound',{cue_id:cue,asset_id:id,file_role:file.role,asset_sha256:file.sha256,profile_root:this.project.audio_target.profile_root});
     return this.checkpoint();
   }
