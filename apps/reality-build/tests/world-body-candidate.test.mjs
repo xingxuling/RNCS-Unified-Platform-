@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { Script } from 'node:vm';
 import { createStudioNetworkWorld } from '../../../examples/studio-authored-network-world-v03/project.mjs';
 import {
   compileStudioWorldBodyCandidate,
@@ -112,5 +113,59 @@ test('Reality Build carries explicit World Body event delivery into the candidat
   assert.deepEqual(evidence.presentation_event_consumer_counts, { audio: 1 });
   assert.match(browserData, /world_body_event_delivery_plan/);
   assert.match(browserRuntime, /dispatchWorldBodyEventTick/);
-  assert.match(browserRuntime, /blocked-provider/);
+  assert.match(browserRuntime, /retryWorldBodyEventTick/);
+});
+
+test('the standalone World Body event dispatcher waits for providers and drops completions after reset', async () => {
+  const { createBrowserWorldBodyEvents } = await import('../src/browser-world-body-events.mjs');
+  const standalone = `(${createBrowserWorldBodyEvents.toString()})`;
+  const createEvents = new Script(standalone).runInNewContext({ AbortController, structuredClone });
+  const delivery = { tick: 1, deliveryKey: 'event:first:visual', consumer: 'visual', target: 'asset:impact' };
+  const plan = { deliveryPlanRoot: 'a'.repeat(64), sourceWorldBodyRoot: 'b'.repeat(64), deliveries: [delivery] };
+  const snapshotStatus = snapshot => snapshot.receipts.at(-1).status;
+  const runtime = createEvents(plan);
+  const dispatch = events => Promise.resolve(events.dispatchWorldBodyEventTick(1)).then(events.snapshot);
+  assert.equal(runtime.dispatchWorldBodyEventTick(0), undefined);
+  assert.equal(snapshotStatus(await dispatch(runtime)), 'blocked-provider');
+  let calls = 0;
+  let sourceRoot;
+  let providerSignal;
+  let release;
+  const first = new Promise(resolve => { release = resolve; });
+  runtime.setProvider('visual', ({delivery: context, source_world_body_root, signal}) => {
+    calls++;
+    sourceRoot = source_world_body_root;
+    providerSignal = signal;
+    context.target = 'changed:provider-local';
+    return first;
+  });
+  const active = dispatch(runtime);
+  assert.equal(snapshotStatus(runtime.snapshot()), 'provider-pending');
+  assert.equal(runtime.snapshot().pending_count, 1);
+  assert.equal(runtime.snapshot().delivered_count, 0);
+  assert.equal(snapshotStatus(await dispatch(runtime)), 'provider-pending');
+  assert.equal(calls, 1);
+  assert.equal(sourceRoot, plan.sourceWorldBodyRoot);
+  assert.equal(delivery.target, 'asset:impact');
+  runtime.dispose();
+  assert.equal(providerSignal.aborted, true);
+  release(true);
+  assert.equal((await active).delivered_count, 0);
+
+  const replacement = createEvents(plan);
+  const retry = () => dispatch(replacement);
+  replacement.setProvider('visual', async () => { throw new Error('provider unavailable'); });
+  assert.equal(snapshotStatus(await retry()), 'provider-error');
+  replacement.setProvider('visual', async () => false);
+  assert.equal(snapshotStatus(await retry()), 'provider-rejected');
+  replacement.setProvider('visual', async () => ({ status: 'delivered', outputRoot: 'invalid' }));
+  assert.equal(snapshotStatus(await retry()), 'provider-error');
+  const outputRoot = 'c'.repeat(64);
+  replacement.setProvider('visual', async () => ({ status: 'delivered', providerId: 'test:visual', outputRoot }));
+  const good = await retry();
+  assert.equal(snapshotStatus(good), 'delivered');
+  assert.equal(good.receipts.at(-1).output_root, outputRoot);
+  assert.equal(good.receipts.at(-1).provider_id, 'test:visual');
+  assert.equal(good.pending_count, 0);
+  assert.equal(snapshotStatus(await retry()), 'duplicate-suppressed');
 });
