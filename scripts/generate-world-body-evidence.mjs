@@ -1,7 +1,9 @@
 import { spawnSync } from 'node:child_process';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
 import {
   classifyFormalMaturity,
   evaluateTheoremSuite,
@@ -36,6 +38,8 @@ import { bindAuthoritativeFrame } from '../packages/world/world-body-codegen/exa
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const evidenceDirectory = path.join(repositoryRoot, 'docs', 'verification', 'world-body-v0.1');
+const {values: {'jolt-probe': joltProbe}} = parseArgs({options: {'jolt-probe': {type: 'string'}}});
+const joltEvidenceFile = 'rsr-jolt-differential.json';
 const baseline = {
   branch: 'main-95',
   commit: 'da9d2da3f8b46f40972c06d3f0f24b1e2b5b20f4',
@@ -58,6 +62,27 @@ function runRclKernelEvidence() {
   const result = spawnSync(process.execPath, [script], { cwd: repositoryRoot, encoding: 'utf8' });
   if (result.status !== 0) throw Object.assign(new Error(`WORLD_BODY_RCL_EVIDENCE_FAILED:${result.stderr || result.stdout}`), { code: 'WORLD_BODY_RCL_EVIDENCE_FAILED' });
   return JSON.parse(result.stdout);
+}
+
+async function runJoltDifferentialEvidence(probe) {
+  const temporary = await mkdtemp(path.join(tmpdir(), 'rncs-world-body-jolt-'));
+  try {
+    const script = path.join(repositoryRoot, 'scripts', 'verify-rsr-jolt.mjs');
+    const output = path.join(temporary, joltEvidenceFile);
+    const result = spawnSync(process.execPath, [script, path.resolve(probe), output], {
+      cwd: repositoryRoot, encoding: 'utf8', timeout: 60_000,
+    });
+    if (result.error) throw result.error;
+    if (result.status !== 0) throw new Error(`WORLD_BODY_JOLT_EVIDENCE_FAILED:${result.stderr || result.stdout}`);
+    const receipt = JSON.parse(await readFile(output, 'utf8'));
+    const {evidenceRoot, ...payload} = receipt;
+    if (receipt.evidenceClass !== 'PARTIAL_EXTERNAL_PHYSICS_DIFFERENTIAL' || receipt.status !== 'PASS'
+      || !receipt.checks?.length || receipt.checks.some(check => check.passed !== true)
+      || semanticHash(payload) !== evidenceRoot) throw new Error('WORLD_BODY_JOLT_EVIDENCE_INVALID');
+    return receipt;
+  } finally {
+    await rm(temporary, {recursive: true, force: true});
+  }
 }
 
 const declarationPath = path.join(repositoryRoot, 'packages', 'world', 'world-body-codegen', 'examples', 'minimal-world.declaration.json');
@@ -104,8 +129,21 @@ const productionDifferential = runWorldBodyProductionDifferential({
   visualBindings,
   bindAuthoritativeFrame,
 });
+const joltDifferential = joltProbe === undefined ? null : await runJoltDifferentialEvidence(joltProbe);
+const joltSubset = joltDifferential ? {
+  evidenceFile: joltEvidenceFile,
+  evidenceRoot: joltDifferential.evidenceRoot,
+  evidenceClass: joltDifferential.evidenceClass,
+  rncsSourceCommit: joltDifferential.rncsSourceCommit,
+  reference: joltDifferential.reference,
+  checks: joltDifferential.checks.map(({id}) => id),
+} : null;
 const externalBackends = [
-  { id: 'external-physics-engine', status: 'UNVERIFIED', reason: 'PhysX, Jolt, Chaos, Unity, and Unreal were not executed' },
+  { id: 'external-physics-engine', status: 'UNVERIFIED',
+    reason: joltSubset ? 'The Jolt differential covers selected fixtures. Full physics parity requires broader engine and fixture coverage.'
+      : 'PhysX, Jolt, Chaos, Unity, and Unreal were not executed',
+    ...(joltSubset ? {scopedEvidence: [joltSubset]} : {}),
+  },
   { id: 'full-world-body-native-vm', status: 'UNVERIFIED', reason: 'The exercised RCL subset passed, but the complete JavaScript World Body validator and provider surface are not implemented in the native VM' },
   { id: 'production-asset-provider', status: 'UNVERIFIED', reason: 'No production asset store or streaming provider run' },
   { id: 'real-distributed-network', status: 'UNVERIFIED', reason: 'Requires distributed recovery over a physical transport' },
@@ -134,6 +172,9 @@ const ledgerBase = {
     { id: 'WB-E04', claim: 'Generated specialization matches selected real RSR/VSR observables', status: productionDifferential.status, evidenceFile: 'production-differential.json', evidenceRoot: productionDifferential.evidenceRoot },
     { id: 'WB-E05', claim: 'External backends and target hardware are fully differentially equivalent', status: 'UNVERIFIED', evidenceFile: 'external-boundaries.json', evidenceRoot: externalEvidence.evidenceRoot },
     { id: 'WB-E06', claim: 'One declaration moves measured specialization lines and repeated identifiers behind deterministic generation', status: 'PASS', evidenceFile: 'code-reduction-evidence.json', evidenceRoot: codeReductionEvidence.evidenceRoot },
+    ...(joltSubset ? [{id: 'WB-E07', claim: 'RSR and pinned Jolt match the declared physics differential tolerances',
+      status: 'PASS', evidenceFile: joltEvidenceFile, evidenceRoot: joltSubset.evidenceRoot,
+      observations: {evidenceClass: joltSubset.evidenceClass, checks: joltSubset.checks.length}}] : []),
   ],
   maturity,
 };
@@ -171,6 +212,7 @@ const outputs = {
   'external-boundaries.json': externalEvidence,
   'world-body-evidence-ledger.json': ledger,
   'validation-summary.json': summary,
+  ...(joltDifferential ? {[joltEvidenceFile]: joltDifferential} : {}),
 };
 for (const [fileName, value] of Object.entries(outputs)) await writeFile(path.join(evidenceDirectory, fileName), pretty(value), 'utf8');
 

@@ -16,3 +16,5 @@ npm run verify:rsr-jolt -- /tmp/rncs-jolt/rncs_jolt_probe
 ```
 
 The default receipt path is `artifacts/rsr-jolt.json`. Pass a second argument to choose another path. The command exits with an error when an observation falls outside its declared tolerance.
+
+Run `npm run evidence:world-body -- --jolt-probe /tmp/rncs-jolt/rncs_jolt_probe` to include a fresh differential in the World Body ledger. The ledger links the full receipt and the checks. The external physics backend remains `UNVERIFIED` for full parity.
