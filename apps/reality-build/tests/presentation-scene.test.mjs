@@ -240,3 +240,21 @@ test('Studio camera cuts select the same VSR camera at fixed ticks and return to
   overlap.tracks[0].clips[1].start = .1;
   assert.throws(() => createSpatialSequenceCameraPlayback({scene, sequence: normalizeSequence(overlap)}), {code: 'SEQUENCE_CAMERA_PLAYBACK_AMBIGUOUS'});
 });
+
+test('a camera clip active through the Sequence endpoint releases the camera on the next fixed tick', () => {
+  const scene = createSpatialShowcaseScene();
+  const defaultCameraId = scene.activeCameraId;
+  const shot = {...scene.cameras.find(camera => camera.id === defaultCameraId), id: 'camera:shot'};
+  scene.cameras.push(shot);
+  for (const duration of [.3, .305]) {
+    const sequence = normalizeSequence({sequence_id: 'sequence:last-shot', duration, tracks: [{
+      type: 'camera', clips: [{start: 0, duration, payload: {camera_id: shot.id}}],
+    }]});
+    const playback = createSpatialSequenceCameraPlayback({scene, sequence});
+    const candidate = createSpatialPresentationCandidate({projectRoot: 'project:last-shot', scene, source: {kind: 'studio-sequence'}, sequenceCameraPlayback: playback});
+    const visible = tick => compileBoundPresentationScene({}, {tick, stepHz: 60, bodies: []}, null, null, candidate);
+    assert.equal(visible(18).frame_plan.camera.id, shot.id);
+    assert.equal(visible(19).frame_plan.camera.id, defaultCameraId);
+    assert.equal(visible(19).sequence_camera_cut, null);
+  }
+});

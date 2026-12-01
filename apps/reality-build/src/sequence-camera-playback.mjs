@@ -54,7 +54,8 @@ export function createSpatialSequenceCameraPlayback({ scene, sequence, stepHz = 
   const cuts = [];
   let previousBindingRoot = null;
   for (const tick of [...sampleTicks].sort((left, right) => left - right)) {
-    const time = Math.min(tick / stepHz, authored.duration);
+    const time = tick / stepHz;
+    if (time > authored.duration) continue;
     const frame = evaluateSequence(authored, time, { previousTime: time });
     const binding = bindingFromStudioFrame(frame, cameraIds);
     const bindingRoot = rootHash(binding);
@@ -91,7 +92,7 @@ export function verifySpatialSequenceCameraPlayback(value, scene) {
     let previousTick = -1;
     let previousBindingRoot = null;
     for (const cut of value.cuts) {
-      if (!Number.isSafeInteger(cut?.tick) || cut.tick <= previousTick || cut.tick > value.end_tick || !isRoot(cut.studio_frame_root)) return false;
+      if (!Number.isSafeInteger(cut?.tick) || cut.tick <= previousTick || cut.tick / value.step_hz > value.duration_seconds || !isRoot(cut.studio_frame_root)) return false;
       if (!hasOnlyFields(cut, cutFields)) return false;
       const binding = cut.camera_binding;
       if (binding !== null && (!hasText(binding?.track_id) || !hasText(binding?.clip_id) || !hasText(binding.camera_id) || !cameraIds.has(binding.camera_id) || !hasOnlyFields(binding, bindingFields))) return false;
@@ -112,6 +113,7 @@ export function selectSequenceCameraCut(playback, tick) {
   const cuts = playback?.cuts;
   if (!cuts?.length) return null;
   if (!Number.isSafeInteger(tick) || tick < 0) throw new RangeError('SEQUENCE_CAMERA_PLAYBACK_TICK_INVALID');
+  if (tick / playback.step_hz > playback.duration_seconds) return null;
   let left = 1;
   let right = cuts.length;
   while (left < right) {

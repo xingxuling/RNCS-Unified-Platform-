@@ -108,8 +108,7 @@ function spatial3dSequenceCameraPlayback(){
   const playback=spatial3dPayload.sequence_camera_playback;
   if(!playback)return null;
   const tick=spatial3dSnapshot?.tick??0,cut=selectSequenceCameraCut(playback,tick);
-  if(!cut)return null;
-  return{sequence_root:playback.sequence_root,playback_root:playback.playback_root,tick,cut_tick:cut.tick,studio_frame_root:cut.studio_frame_root,camera_id:cut.camera_binding?.camera_id??playback.default_camera_id};
+  return{sequence_root:playback.sequence_root,playback_root:playback.playback_root,tick,cut_tick:cut?.tick??null,studio_frame_root:cut?.studio_frame_root??null,camera_id:cut?.camera_binding?.camera_id??playback.default_camera_id};
 }
 function spatial3dCameraPosition(scene=spatial3dBaseScene){const cameraId=spatial3dSequenceCameraPlayback()?.camera_id??scene?.activeCameraId,camera=scene?.cameras?.find(entry=>entry.id===cameraId)||scene?.cameras?.[0],translation=camera?.transform?.translation;return Array.isArray(translation)&&translation.length>=3?translation.slice(0,3).map(Number):[0,0,0];}
 function spatial3dNormalizePosition(input){const value=Array.isArray(input)?input:[input?.x,input?.y,input?.z];const position=value.slice(0,3).map(Number);if(position.length!==3||position.some(value=>!Number.isFinite(value)))throw new TypeError('SPATIAL_3D_OBSERVER_POSITION_INVALID');return position;}
