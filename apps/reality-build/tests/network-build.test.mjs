@@ -11,6 +11,7 @@ import { readJson, rootHash, seal, sha256File, verifySeal, writeJson } from '../
 import { createHeadlessAuthorityLifecycle } from '../src/targets.mjs';
 import {HEADLESS_RUNTIME_FILE} from '../src/headless-runtime.mjs';
 import {AUTHORITY_OBSERVER_ASSETS, AUTHORITY_OBSERVER_ENDPOINT} from '../src/authority-observer.mjs';
+import {authoritySnapshotEtag} from '@taowind/reality-network-runtime/authority-snapshot';
 
 function waitForHeadlessAddress(child) {
   return new Promise((resolve, reject) => {
@@ -216,6 +217,17 @@ test('Reality Build boots a bundled headless target outside the workspace and re
     assert.equal((await fetch(new URL(`assets/${'0'.repeat(64)}.glb`,observerUrl))).status, 404);
     assert.equal((await fetch(observerUrl, {method:'POST'})).status, 404);
     assert.equal((await fetch(`${observerUrl}project.json`)).status, 404);
+    const snapshotUrl = `${baseUrl}/network/authority/snapshot`;
+    const initialResponse = await fetch(snapshotUrl);
+    const initialSnapshot = await initialResponse.json();
+    const firstTag = initialResponse.headers.get('etag');
+    assert.equal(initialResponse.status, 200);
+    assert.equal(firstTag, authoritySnapshotEtag(initialSnapshot));
+    assert.equal(initialResponse.headers.get('cache-control'), 'no-store');
+    const unchanged = await fetch(snapshotUrl, {headers:{'if-none-match': `"other", ${firstTag.slice(2)}`}});
+    assert.equal(unchanged.status, 304);
+    assert.equal(unchanged.headers.get('etag'), firstTag);
+    assert.equal(await unchanged.text(), '');
     contender = spawnServer();
     await assert.rejects(waitForHeadlessAddress(contender), /NETWORK_CHECKPOINT_PATH_IN_USE/);
 
@@ -277,6 +289,12 @@ test('Reality Build boots a bundled headless target outside the workspace and re
     assert.equal(accepted.accepted, true);
     const authorityTick = await authorityClient.tick(1);
     assert.equal(authorityTick.reconciliation.converged, true);
+    const advanced = await fetch(snapshotUrl, {headers:{'if-none-match': firstTag}});
+    assert.equal(advanced.status, 200);
+    const advancedSnapshot = await advanced.json();
+    assert.equal(advancedSnapshot.stateRoot, authorityTick.snapshot.stateRoot);
+    assert.equal(advanced.headers.get('etag'), authoritySnapshotEtag(advancedSnapshot));
+    assert.notEqual(advanced.headers.get('etag'), firstTag);
     const idleBatch = await authorityClient.tick(3);
     assert.equal(idleBatch.tick, authorityTick.tick + 3);
     assert.equal(authorityClient.metrics().clientStateRoot, idleBatch.snapshot.stateRoot);

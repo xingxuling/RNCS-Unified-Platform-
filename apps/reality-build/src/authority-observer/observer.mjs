@@ -1,4 +1,4 @@
-import {authorityOrder, verifyPacketSnapshot} from '@taowind/reality-network-runtime/authority-snapshot';
+import {authorityOrder, authoritySnapshotEtag, verifyPacketSnapshot} from '@taowind/reality-network-runtime/authority-snapshot';
 import {loadAuthorityObserverAssets} from './assets.mjs';
 import {createAuthorityObserverView, renderAuthorityObserver} from './projection.mjs';
 
@@ -23,6 +23,10 @@ function showStatus(message, failed = false) {
   status.classList.toggle('warning', failed);
 }
 
+function showLiveStatus(assets) {
+  showStatus(assets.unavailable ? 'Live · Snapshot verified · Authored assets unavailable' : 'Live · Snapshot verified', assets.unavailable);
+}
+
 async function refresh() {
   if (inFlight) return;
   clearTimeout(timer);
@@ -30,7 +34,17 @@ async function refresh() {
   inFlight = true;
   let problem = 'Snapshot unavailable';
   try {
-    const response = await fetch(snapshotUrl, {cache: 'no-store', signal: AbortSignal.timeout(5000)});
+    const requestedTag = current?.etag;
+    const response = await fetch(snapshotUrl, {
+      cache: 'no-store', signal: AbortSignal.timeout(5000),
+      headers: requestedTag ? {'If-None-Match': requestedTag} : undefined,
+    });
+    if (response.status === 304) {
+      problem = 'Snapshot rejected';
+      if (!requestedTag || response.headers.get('etag') !== requestedTag) throw new Error();
+      showLiveStatus(await assetsReady);
+      return;
+    }
     if (!response.ok) throw new Error();
 
     problem = 'Snapshot rejected';
@@ -63,7 +77,9 @@ async function refresh() {
       tick.textContent = String(current.tick);
       stateRoot.textContent = current.stateRoot;
     }
-    showStatus(assets.unavailable ? 'Live · Snapshot verified · Authored assets unavailable' : 'Live · Snapshot verified', assets.unavailable);
+    const receivedTag = response.headers.get('etag');
+    current.etag = receivedTag === authoritySnapshotEtag(packet) ? receivedTag : null;
+    showLiveStatus(assets);
   } catch {
     showStatus(current ? `${problem} · Showing tick ${current.tick}` : problem, true);
   } finally {

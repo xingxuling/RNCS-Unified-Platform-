@@ -15,6 +15,7 @@ import {buildHeadlessRuntime, HEADLESS_RUNTIME_FILE} from './headless-runtime.mj
 import {AUTHORITY_OBSERVER_ENDPOINT,AUTHORITY_SESSION_PREFIX,authorityObserverRoutes,buildAuthorityObserverSources,materializeAuthorityObserver} from './authority-observer.mjs';
 import {materializeObserverAssets} from './authority-observer-assets.mjs';
 import {RCL_SPATIAL_LOWERING_FILE,verifyArchivedRclSpatialReplay} from './rcl-spatial-replay.mjs';
+import {authoritySnapshotEtag} from '@taowind/reality-network-runtime/authority-snapshot';
 
 function writeText(file,text){ensureDir(path.dirname(file));fs.writeFileSync(file,text);fs.utimesSync(file,new Date(0),new Date(0));return file;}
 function buildDataSource(payload){return `window.__REALITY_BUILD__=${JSON.stringify(payload).replaceAll('<','\\u003c')};\n`;}
@@ -198,6 +199,18 @@ const networkAuthority=createHeadlessAuthorityLifecycle(
   },
 );
 const ensureNetworkAuthoritySession=()=>networkAuthority.ensure();
+${authoritySnapshotEtag.toString()}
+function serveAuthoritySnapshot(req,res){
+  const etag=authoritySnapshotEtag(networkRuntime.getSnapshotRevision({sessionId:networkAuthoritySessionId}));
+  const headers={'cache-control':'no-store',...(etag?{etag}:{})};
+  const requested=req.headers['if-none-match'];
+  if(requested&&(requested.trim()==='*'||etag&&requested.split(',').some(candidate=>{
+    const tag=candidate.trim();return tag===etag||tag===etag.slice(2);
+  }))){
+    res.writeHead(304,{...headers,'access-control-allow-origin':'*'});res.end();return;
+  }
+  return send(res,200,networkRuntime.pullSnapshot({sessionId:networkAuthoritySessionId,reason:'http-authority-client'}),headers);
+}
 ${authorityObserverRoutes(observerProjection)}
 `:'';
   const networkRoutes=networkEnabled?`if(serveAuthorityObserver(req,res,u))return;
@@ -211,7 +224,7 @@ if(req.method==='GET'&&u.pathname==='/network/authority/health'){await ensureNet
 if(req.method==='POST'&&u.pathname==='/network/authority/join'){const input=await body(req);await ensureNetworkAuthoritySession();return send(res,200,await networkRuntime.joinCompiledSlotAuthority({sessionId:networkAuthoritySessionId,slotId:input.slot_id??input.slotId,subjectId:input.subject_id??input.subjectId}));}
 if(req.method==='POST'&&u.pathname==='/network/authority/input'){const input=await body(req);await ensureNetworkAuthoritySession();return send(res,200,networkRuntime.submitInputPacket({sessionId:networkAuthoritySessionId,input:input.input??input}));}
 if(req.method==='POST'&&u.pathname==='/network/authority/tick'){const input=await body(req);await ensureNetworkAuthoritySession();return send(res,200,networkRuntime.advanceServerTick({sessionId:networkAuthoritySessionId,ticks:Math.max(1,Math.min(120,Number(input.ticks??1))),includeIntermediateAcknowledgements:true}));}
-if(req.method==='GET'&&u.pathname==='/network/authority/snapshot'){await ensureNetworkAuthoritySession();return send(res,200,networkRuntime.pullSnapshot({sessionId:networkAuthoritySessionId,reason:'http-authority-client'}));}
+if(req.method==='GET'&&u.pathname==='/network/authority/snapshot'){await ensureNetworkAuthoritySession();return serveAuthoritySnapshot(req,res);}
 if(req.method==='GET'&&u.pathname==='/network/authority/delta'){await ensureNetworkAuthoritySession();return send(res,200,networkRuntime.pullDelta({sessionId:networkAuthoritySessionId}));}
 if(req.method==='POST'&&u.pathname==='/network/authority/checkpoint'){await ensureNetworkAuthoritySession();const store=requireNetworkCheckpointStore(),checkpoint=networkRuntime.createCheckpoint({sessionId:networkAuthoritySessionId}),receipt=await store.save(checkpoint);return send(res,200,{status:'COMMITTED_CANDIDATE',checkpointRoot:checkpoint.checkpointRoot,tick:checkpoint.tick,receipt});}
 if(req.method==='POST'&&u.pathname==='/network/authority/recover'){const recovered=await networkAuthority.recover();if(recovered.status!=='RECOVERED')return send(res,409,{error:'NETWORK_CHECKPOINT_UNAVAILABLE',status:recovered.status,source:recovered.source,diagnostics:recovered.diagnostics});return send(res,200,{status:'RECOVERED_CANDIDATE',source:recovered.source,checkpointRoot:recovered.checkpoint.checkpointRoot,tick:recovered.checkpoint.tick,receipt:recovered.receipt,diagnostics:recovered.diagnostics});}
@@ -227,7 +240,7 @@ const evidence=JSON.parse(fs.readFileSync(path.join(root,'runtime-evidence.json'
 const session=new UnifiedManufacturingSession(project,{sessionId:'build-runtime:'+evidence.build_id});
 session.createRuntimeCheckpoint('build-initial');
 for(const input of evidence.trace??[])session.step(input);
-${networkBootstrap}const send=(res,status,payload)=>{res.writeHead(status,{'content-type':'application/json; charset=utf-8','access-control-allow-origin':'*'});res.end(JSON.stringify(payload));};
+${networkBootstrap}const send=(res,status,payload,headers={})=>{res.writeHead(status,{'content-type':'application/json; charset=utf-8','access-control-allow-origin':'*',...headers});res.end(JSON.stringify(payload));};
 const body=req=>new Promise((resolve,reject)=>{let data='';req.on('data',chunk=>data+=chunk);req.on('end',()=>{try{resolve(data?JSON.parse(data):{})}catch(error){reject(error)}});req.on('error',reject)});
 const server=createServer(async(req,res)=>{try{const u=new URL(req.url??'/', 'http://127.0.0.1');
 if(req.method==='GET'&&u.pathname==='/health')return send(res,200,{status:'healthy',format:'reality-build.headless-server.v0.2',build_id:evidence.build_id,project_root:project.project_root,replay_root:evidence.replay_root,deterministic:evidence.deterministic,spatial_state_root:session.spatial.lastSnapshot.stateRoot,spatial_deterministic:evidence.spatial_deterministic===true,tick:session.behavior.runtime.state.tick});
