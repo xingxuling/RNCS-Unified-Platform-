@@ -67,7 +67,8 @@ created from any verified checkpoint without mutating the parent bundle.
 
 ```js
 const bundle = session.createReplayBundle({ ticks: 30, commands });
-const verification = verifySpatialReplayBundle(bundle);
+const verification = verifySpatialReplayBundle(bundle, {sampleTick: 12});
+const snapshotAtTick12 = verification.sample?.snapshot;
 const branch = createSpatialReplayBranch(bundle, {
   fromCheckpoint: 10,
   branchId: 'branch:counterfactual-left',

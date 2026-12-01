@@ -83,6 +83,40 @@ test('spatial replay bundle verifies RSR, VSR and causal roots by replaying the 
   assert.equal(replay.checkpoints.length, value.checkpoints.length);
 });
 
+test('verified sampling includes the initial state and ticks between checkpoints', () => {
+  const sparse = bundle({checkpointEvery: 3});
+  const dense = bundle({checkpointEvery: 1});
+  for (const tick of [0,2,3,4]) {
+    const verification = verifySpatialReplayBundle(sparse, {sampleTick: tick});
+    const sample = verification.sample;
+    assert.equal(verification.valid, true);
+    assert.equal(verification.sample_error, null);
+    assert.equal(sample.tick, tick);
+    assert.equal(sample.bundle_root, sparse.bundle_root);
+    assert.equal(sample.snapshot.stateRoot, sample.state_root);
+    assert.equal(sample.frame_plan.frameRoot, sample.frame_root);
+    assert.equal(sample.sample_root.length, 64);
+    if (tick === 0) {
+      assert.equal(sample.state_root, sparse.initial_snapshot.stateRoot);
+      assert.equal(sample.before_state_root, null);
+      assert.equal(sample.causal_delta, null);
+    } else {
+      const expected = dense.checkpoints[tick - 1];
+      assert.deepEqual(sample.snapshot, expected.snapshot);
+      assert.equal(sample.before_state_root, expected.before_state_root);
+      assert.equal(sample.frame_root, expected.frame_root);
+      assert.deepEqual(sample.causal_delta, expected.causal_delta);
+    }
+  }
+  const outside = verifySpatialReplayBundle(sparse, {sampleTick: 5});
+  assert.equal(outside.valid, true);
+  assert.equal(outside.sample, null);
+  assert.equal(outside.sample_error, 'SPATIAL_REPLAY_SAMPLE_TICK_OUT_OF_RANGE');
+  assert.equal(verifySpatialReplayBundle(sparse, {sampleTick: '2'}).sample_error, 'SPATIAL_REPLAY_SAMPLE_TICK_INVALID');
+  assert.equal(verifySpatialReplayBundle(sparse, {replay: false, sampleTick: 2}).sample_error,
+    'SPATIAL_REPLAY_SAMPLE_REQUIRES_REPLAY');
+});
+
 test('same spatial trace and projection contract produce the same bundle root', () => {
   assert.equal(bundle().bundle_root, bundle().bundle_root);
   assert.equal(bundle().final_projection.frame_root, bundle().final_projection.frame_root);

@@ -387,7 +387,7 @@ function verifyBundleStructure(bundle) {
   return errors;
 }
 
-function replayBundleInternal(bundle) {
+function replayBundleInternal(bundle, sampleTick) {
   const world = SpatialEmbodimentWorld.fromSnapshot(bundle.initial_snapshot);
   const checkpointByTick = new Map(bundle.checkpoints.map(checkpoint => [checkpoint.tick, checkpoint]));
   const commandsByTick = new Map();
@@ -401,34 +401,41 @@ function replayBundleInternal(bundle) {
   const endTick = bundle.initial_snapshot.tick + bundle.ticks;
   let finalSnapshot = world.snapshot();
   const initialStateRoot = finalSnapshot.stateRoot;
-  const {sceneRoot: initialSceneRoot, frameRoot: initialFrameRoot} = projection(finalSnapshot, options);
+  const initialProjection = projection(finalSnapshot, options);
+  let sample = sampleTick === finalSnapshot.tick
+    ? {snapshot: finalSnapshot, projected: initialProjection, causal: null, beforeRoot: null} : null;
   let finalProjection = null;
   for (let tick = bundle.initial_snapshot.tick + 1; tick <= endTick; tick += 1) {
     const beforeRoot = finalSnapshot.stateRoot;
     finalSnapshot = world.step(commandsByTick.get(tick) ?? []).snapshot;
     const expected = checkpointByTick.get(tick);
-    if (expected || tick === endTick) {
+    const sampleHere = tick === sampleTick;
+    if (expected || sampleHere || tick === endTick) {
       const projected = projection(finalSnapshot, options);
+      const causal = expected || sampleHere ? spatialEmbodimentSnapshotToCausalDelta(finalSnapshot, beforeRoot) : null;
       if (expected) checkpoints.push({
         tick, stateRoot: finalSnapshot.stateRoot, sceneRoot: projected.sceneRoot, frameRoot: projected.frameRoot,
-        causalRoot: spatialEmbodimentSnapshotToCausalDelta(finalSnapshot, beforeRoot).deltaRoot,
-        expected,
+        causalRoot: causal.deltaRoot, expected,
       });
+      if (sampleHere) sample = {snapshot: finalSnapshot, projected, causal, beforeRoot};
       if (tick === endTick) finalProjection = projected;
     }
   }
   finalProjection ??= projection(finalSnapshot, options);
   const finalCausal = spatialEmbodimentSnapshotToCausalDelta(finalSnapshot, bundle.initial_snapshot.stateRoot);
-  return {initialStateRoot, initialSceneRoot, initialFrameRoot, checkpoints, finalSnapshot, finalProjection, finalCausal};
+  return {
+    initialStateRoot, initialSceneRoot: initialProjection.sceneRoot, initialFrameRoot: initialProjection.frameRoot,
+    checkpoints, finalSnapshot, finalProjection, finalCausal, sample,
+  };
 }
 
-function evaluateSpatialReplayBundle(bundle, replay) {
+function evaluateSpatialReplayBundle(bundle, replay, sampleTick) {
   const errors = verifyBundleStructure(bundle);
   let deterministic = false;
   let replayed = null;
   if (errors.length === 0 && replay) {
     try {
-      replayed = replayBundleInternal(bundle);
+      replayed = replayBundleInternal(bundle, sampleTick);
       if (replayed.initialStateRoot !== bundle.initial_snapshot.stateRoot) errors.push('SPATIAL_REPLAY_INITIAL_STATE_ROOT_MISMATCH');
       if (replayed.initialSceneRoot !== bundle.initial_projection.scene_root) errors.push('SPATIAL_REPLAY_INITIAL_SCENE_ROOT_MISMATCH');
       if (replayed.initialFrameRoot !== bundle.initial_projection.frame_root) errors.push('SPATIAL_REPLAY_INITIAL_FRAME_ROOT_MISMATCH');
@@ -491,10 +498,39 @@ function replayResult(bundle, replayed) {
   };
 }
 
-export function verifySpatialReplayBundle(bundle, {replay = true, includeResult = false} = {}) {
-  const {verification, replayed} = evaluateSpatialReplayBundle(bundle, replay);
-  if (!includeResult) return verification;
-  return {...verification, result: verification.deterministic ? replayResult(bundle, replayed) : null};
+function replaySample(bundle, {snapshot, projected, causal, beforeRoot}) {
+  const payload = {
+    format: 'rncs.spatial-replay-sample.v0.1',
+    bundle_root: bundle.bundle_root,
+    tick: snapshot.tick,
+    before_state_root: beforeRoot,
+    state_root: snapshot.stateRoot,
+    scene_root: projected.sceneRoot,
+    frame_root: projected.frameRoot,
+    causal_delta_root: causal?.deltaRoot ?? null,
+  };
+  return {...payload, sample_root: canonicalRoot(payload), snapshot: clone(snapshot),
+    scene: clone(projected.scene), frame_plan: clone(projected.framePlan), causal_delta: clone(causal)};
+}
+
+export function verifySpatialReplayBundle(bundle, {replay = true, includeResult = false, sampleTick} = {}) {
+  let sampleError = null;
+  if (sampleTick !== undefined) {
+    const initialTick = bundle?.initial_snapshot?.tick;
+    const endTick = replayEndTick(initialTick, bundle?.ticks);
+    if (!replay) sampleError = 'SPATIAL_REPLAY_SAMPLE_REQUIRES_REPLAY';
+    else if (!Number.isSafeInteger(sampleTick) || sampleTick < 0) sampleError = 'SPATIAL_REPLAY_SAMPLE_TICK_INVALID';
+    else if (endTick !== null && (sampleTick < initialTick || sampleTick > endTick)) {
+      sampleError = 'SPATIAL_REPLAY_SAMPLE_TICK_OUT_OF_RANGE';
+    }
+  }
+  const {verification, replayed} = evaluateSpatialReplayBundle(bundle, replay, sampleError ? undefined : sampleTick);
+  if (includeResult) verification.result = verification.deterministic ? replayResult(bundle, replayed) : null;
+  if (sampleTick !== undefined) {
+    verification.sample = verification.deterministic && replayed.sample ? replaySample(bundle, replayed.sample) : null;
+    verification.sample_error = sampleError ?? (verification.sample ? null : 'SPATIAL_REPLAY_SAMPLE_UNAVAILABLE');
+  }
+  return verification;
 }
 
 export function replaySpatialReplayBundle(bundle) {

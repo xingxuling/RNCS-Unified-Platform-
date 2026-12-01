@@ -58,10 +58,23 @@ test('the Build CLI binds native RCL to the Studio world and carries it into off
     fs.cpSync(path.join(out, target), destination, {recursive:true});
     assert.equal(fs.existsSync(path.join(destination, 'node_modules')), false);
     assert.equal(verifyTarget(destination).valid, true);
-    const run = () => spawnSync(process.execPath, ['verify-replay.mjs'], {...options, cwd:destination});
+    const run = (...args) => spawnSync(process.execPath, ['verify-replay.mjs', ...args], {...options, cwd:destination});
     let check = run();
     assert.equal(check.status, 0, check.stderr || check.stdout);
     assert.equal(JSON.parse(check.stdout).rcl_spatial_lowering_ok, true);
+    assert.equal(Object.hasOwn(JSON.parse(check.stdout), 'spatial_sample'), false);
+    const sampleRun = run('--sample-tick', '2');
+    assert.equal(sampleRun.status, 0, sampleRun.stderr || sampleRun.stdout);
+    const sample = JSON.parse(sampleRun.stdout).spatial_sample;
+    assert.equal(sample.tick, 2);
+    assert.equal(sample.state_root, bundle.checkpoints.find(item => item.tick === 2).state_root);
+    assert.equal(sample.frame_root, bundle.checkpoints.find(item => item.tick === 2).frame_root);
+    const outside = run('--sample-tick', '4');
+    assert.equal(outside.status, 1, outside.stderr || outside.stdout);
+    const noSample = JSON.parse(outside.stdout);
+    assert.equal(noSample.spatial_replay_ok, true);
+    assert.equal(noSample.spatial_sample, null);
+    assert.equal(noSample.spatial_sample_error, 'SPATIAL_REPLAY_SAMPLE_TICK_OUT_OF_RANGE');
     const verifyFailure = () => {
       const invalid = run();
       assert.equal(invalid.status, 1, invalid.stderr || invalid.stdout);

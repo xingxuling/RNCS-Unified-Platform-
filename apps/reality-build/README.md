@@ -359,7 +359,7 @@ Unified Project.project.network
 
 同时设置 `RNCS_NETWORK_CHECKPOINT_AUTO_RECOVER=1` 可在监听端口之前恢复检查点。检查点路径为空存储时，会建立新的权威会话。已有文件无法校验且没有有效候选时，进程会报告恢复错误并退出。
 
-`replay-bundle` 也带有独立的 Node 运行时。复制完整回放目录后，用 `node verify-replay.mjs` 校验行为与空间回放。
+`replay-bundle` 也带有独立的 Node 运行时。复制完整回放目录后，用 `node verify-replay.mjs` 校验行为与空间回放。 使用 `node verify-replay.mjs --sample-tick 6` 可在校验通过后输出指定 tick 的空间快照、VSR 帧计划和因果数据。检查点之间的 tick 也可以查询。
 
 无头服务的 `/network/authority/observer/` 会读取并验证权威快照。观察页通过 `/network/authority/observer/events` 接收版本变更通知，再独立读取并验证快照。事件连接不可用时会定时读取。快照接口支持 `ETag` 和 `If-None-Match`。状态和权威 tick 回执沿用同一版本时，接口返回 `304`，观察页继续显示已验证的画面。
 
