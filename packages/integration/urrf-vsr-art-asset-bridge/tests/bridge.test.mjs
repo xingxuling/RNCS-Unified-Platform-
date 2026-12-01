@@ -114,11 +114,13 @@ test('explicit spatial mode lowers a verified fixed point-cloud candidate', asyn
     authoritative: false
   };
   const manifest = {...manifestBase, manifest_root: rootHash(manifestBase)};
+  const verified = [];
   const handler = createUrrfVsrArtAssetSpatialImporters({
     handlerIdPrefix: 'test.spatial',
-    spatial: {'point-cloud': {sceneId: 'scene:points', maxPoints: 1, sizeScale: 1}}
+    spatial: {'point-cloud': {sceneId: 'scene:points', maxPoints: 1, sizeScale: 1}},
+    onVerifiedResult: event => verified.push(event)
   })['point-cloud'];
-  const result = await handler.compile({
+  const context = {
     entry: {component_id: 'component:points', asset_id: 'logical:points', representation_kind: 'point-cloud'},
     assets: [
       {id: 'physical:manifest', kind: 'representation-manifest', format: 'application/vnd.vsr.non-mesh-manifest+json'},
@@ -128,10 +130,21 @@ test('explicit spatial mode lowers a verified fixed point-cloud candidate', asyn
       ['physical:manifest', new TextEncoder().encode(JSON.stringify(manifest))],
       ['physical:point-page', bytes]
     ])
-  });
+  };
+  const result = await handler.compile(context);
   assert.equal(result.spatial.renderStatus, 'CANDIDATE_CPU_BILLBOARD');
   assert.equal(result.spatial.pointCount, 1);
   assert.equal(result.output_root, result.spatial.root);
   assert.equal(result.metrics.rendered, 1);
-  assert.equal(await handler.verify({result}), true);
+  assert.equal(await handler.verify({...context, result}), true);
+  const differentSize = createUrrfVsrArtAssetSpatialImporters({
+    spatial: {'point-cloud': {sceneId: 'scene:points', maxPoints: 1, sizeScale: 2}}
+  })['point-cloud'];
+  const alternative = await differentSize.compile(context);
+  assert.equal(alternative.spatial.sourceCandidateRoot, result.spatial.sourceCandidateRoot);
+  assert.notEqual(alternative.output_root, result.output_root);
+  assert.equal(await differentSize.verify({...context, result: alternative}), true);
+  assert.equal(await handler.verify({...context, result: alternative}), false);
+  assert.equal(await handler.verify({...context, result: {...result, consumed_asset_ids: [], deferred_asset_ids: result.consumed_asset_ids}}), false);
+  assert.equal(verified.length, 1);
 });

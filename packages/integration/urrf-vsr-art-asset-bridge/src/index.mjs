@@ -1,3 +1,4 @@
+import {isDeepStrictEqual} from 'node:util';
 import {
   createUniversalArtAssetComponentRepresentationImportRegistry,
   executeUniversalArtAssetComponentRepresentationImport,
@@ -151,42 +152,55 @@ function bindSpatialHandler(representationKind, handler, spatialLowerer, spatial
   if (!handler || !nonEmptyText(handler.handler_id) || typeof handler.compile !== 'function' || typeof handler.verify !== 'function' || typeof spatialLowerer !== 'function' || typeof spatialVerifier !== 'function') {
     throw new Error(`URRF VSR spatial bridge handler ${representationKind} is invalid.`);
   }
+  const particle = representationKind === 'particle';
+  const compile = async context => {
+    const source = await handler.compile(context);
+    const spatial = particle
+      ? spatialLowerer(source.emitter, options)
+      : spatialLowerer(source.candidate, {assets: context.assets, payloads: context.payloads}, options);
+    return {
+      ...source,
+      spatial,
+      output_root: spatial.root,
+      metrics: {
+        ...source.metrics,
+        rendered: 1,
+        spatial_scene: 1,
+        spatial_renderable_count: spatialRenderableCount(spatial),
+        spatial_scene_root_bound: 1
+      }
+    };
+  };
   return Object.freeze({
     representation_kind: representationKind,
     handler_id: handler.handler_id,
-    compile: async context => {
-      const sourceResult = await handler.compile(context);
-      const spatial = representationKind === 'particle'
-        ? spatialLowerer(sourceResult.emitter, options)
-        : spatialLowerer(sourceResult.candidate, {assets: context.assets, payloads: context.payloads}, options);
-      return {
-        ...sourceResult,
-        spatial,
-        output_root: spatial.root,
-        metrics: {
-          ...sourceResult.metrics,
-          rendered: 1,
-          spatial_scene: 1,
-          spatial_renderable_count: spatialRenderableCount(spatial),
-          spatial_scene_root_bound: 1
-        }
-      };
-    },
+    compile,
     verify: async input => {
       const result = input?.result;
       const sourceRoot = sourceOutputRoot(result);
-      const sourceResult = result && sourceRoot
-        ? {...result, output_root: sourceRoot, metrics: {...record(result.metrics), ...(result.candidate ? {rendered: 0} : {})}}
-        : null;
-      const sourceVerified = sourceResult ? await handler.verify({...input, result: sourceResult}) : false;
-      const spatialVerified = result?.spatial ? spatialVerifier(result.spatial) : false;
-      const verified = sourceVerified === true
-        && spatialVerified === true
-        && result.output_root === result.spatial.root
-        && result.metrics?.rendered === 1
-        && result.metrics?.spatial_scene === 1
-        && result.metrics?.spatial_renderable_count === spatialRenderableCount(result.spatial);
-      if (verified && typeof onVerifiedResult === 'function') {
+      const spatial = result?.spatial;
+      if (!sourceRoot || !spatial || !spatialVerifier(spatial)
+        || spatial.componentId !== componentIdOf(input.entry, result)
+        || (particle ? spatial.sourceEmitterRoot !== sourceRoot : spatial.sourceCandidateRoot !== sourceRoot || spatial.contentRoot !== result.candidate?.contentRoot)
+        || result.output_root !== spatial.root
+        || result.metrics?.rendered !== 1
+        || result.metrics?.spatial_scene !== 1
+        || result.metrics?.spatial_renderable_count !== spatialRenderableCount(spatial)
+        || result.metrics?.spatial_scene_root_bound !== 1) return false;
+      const source = {...result, output_root: sourceRoot, metrics: {...record(result.metrics), ...(result.candidate ? {rendered: 0} : {})}};
+      if (await handler.verify({...input, result: source}) !== true) return false;
+      if (input.entry && input.assets && input.payloads) {
+        try {
+          const replay = await compile(input);
+          if (replay.receipt.receiptRoot !== result.receipt.receiptRoot || replay.output_root !== result.output_root
+            || !isDeepStrictEqual(replay.metrics, result.metrics)
+            || !isDeepStrictEqual(replay.consumed_asset_ids, result.consumed_asset_ids)
+            || !isDeepStrictEqual(replay.deferred_asset_ids, result.deferred_asset_ids)) return false;
+        } catch {
+          return false;
+        }
+      }
+      if (typeof onVerifiedResult === 'function') {
         await onVerifiedResult({
           bridge_format: URRF_VSR_ART_ASSET_BRIDGE_FORMAT,
           bridge_version: URRF_VSR_ART_ASSET_BRIDGE_VERSION,
@@ -195,7 +209,7 @@ function bindSpatialHandler(representationKind, handler, spatialLowerer, spatial
           result
         });
       }
-      return verified;
+      return true;
     }
   });
 }
