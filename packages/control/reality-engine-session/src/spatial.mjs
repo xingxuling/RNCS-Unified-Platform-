@@ -390,10 +390,21 @@ function buildTemporalAuthority(snapshot, previousStateRoot, reason) {
 
 function planFromInput(input, snapshot, fallback) {
   const spatial = input.extensions?.spatial ?? {};
-  return normalizePlan(snapshot, {
+  const prepared = spatial.format === SPATIAL_ENGINE_SESSION_FORMAT;
+  if (prepared) {
+    requireCondition(spatial.world_id === snapshot.worldId && spatial.before_tick === snapshot.tick && spatial.before_state_root === snapshot.stateRoot, 'SPATIAL_PREPARED_PROPOSAL_BASE_MISMATCH');
+  }
+  const plan = normalizePlan(snapshot, {
     ticks: spatial.ticks ?? fallback.ticks,
     commands: spatial.commands ?? fallback.commands,
   });
+  if (prepared) {
+    requireCondition(spatial.command_root === plan.commandRoot, 'SPATIAL_PREPARED_PROPOSAL_COMMAND_ROOT_MISMATCH');
+    const operationRoot = rootHash(spatialOperation(snapshot, plan));
+    const operations = input.provisional_delta?.operations ?? [];
+    requireCondition(operations.every(operation => operation?.op !== 'rsr.spatial-step' || rootHash(operation) === operationRoot), 'SPATIAL_PREPARED_PROPOSAL_OPERATION_MISMATCH');
+  }
+  return plan;
 }
 
 export function createSpatialEngineProposalInput({
@@ -495,21 +506,18 @@ export class SpatialRealityEngineSession {
 
   propose(input = {}) {
     requireCondition(this.status === 'draft', 'SPATIAL_PROPOSAL_PHASE_INVALID');
-    this.beforeSpatialSnapshot = this.world.snapshot();
-    requireCondition(rncsSpatialStateRoot(this.beforeSpatialSnapshot) === this.engine.state_root, 'SPATIAL_ENGINE_BASE_STATE_MISMATCH');
-    const plan = planFromInput(input, this.beforeSpatialSnapshot, this.defaultSpatialPlan);
-    const preview = buildProjection(this.beforeSpatialSnapshot, this.spatialProjectionOptions);
+    const before = this.world.snapshot();
+    requireCondition(rncsSpatialStateRoot(before) === this.engine.state_root, 'SPATIAL_ENGINE_BASE_STATE_MISMATCH');
+    const plan = planFromInput(input, before, this.defaultSpatialPlan);
+    const preview = buildProjection(before, this.spatialProjectionOptions);
     const foundation = normalizeFoundationTransition(
       this.foundationTransition,
       this.engine.generation_root,
     );
-    const augmented = augmentProposalInput(input, this.beforeSpatialSnapshot, plan, foundation, preview.framePlan);
-    this.spatialProposal = {
-      plan,
-      foundation,
-      preview,
-    };
+    const augmented = augmentProposalInput(input, before, plan, foundation, preview.framePlan);
     const proposal = this.engine.propose(augmented);
+    this.beforeSpatialSnapshot = before;
+    this.spatialProposal = { plan, foundation, preview };
     return proposal;
   }
 
