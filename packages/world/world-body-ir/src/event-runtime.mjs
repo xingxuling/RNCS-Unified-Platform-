@@ -2,6 +2,8 @@ import {
   canonicalClone,
   compareUtf8,
   isSha256,
+  isWorldBodyEventConsumer,
+  isWorldBodyId,
   semanticHash,
   verifyWorldBodyIR,
 } from './index.mjs';
@@ -67,6 +69,38 @@ export function createWorldBodyEventDeliveryPlan(ir) {
     deliveries,
   };
   return canonicalClone({ ...base, deliveryPlanRoot: semanticHash(base) });
+}
+
+export function verifyWorldBodyEventDeliveryPlan(plan) {
+  try {
+    if (!plan || plan.format !== WORLD_BODY_EVENT_DELIVERY_PLAN_FORMAT || !isSha256(plan.sourceWorldBodyRoot)
+      || !Array.isArray(plan.deliveries) || !isSha256(plan.deliveryPlanRoot)) return false;
+    const {deliveryPlanRoot, ...base} = plan;
+    if (semanticHash(base) !== deliveryPlanRoot) return false;
+
+    const seenKeys = new Set();
+    const events = new Map();
+    const eventByOnceKey = new Map();
+    const authorityRoot = plan.deliveries[0]?.sourceAuthorityRoot;
+    for (const delivery of plan.deliveries) {
+      const {deliveryKey, eventId, eventKind, routeId, consumer, target, tick, sequence, sourceAuthorityRoot} = delivery;
+      if (![eventId, eventKind, routeId, target].every(isWorldBodyId) || !isWorldBodyEventConsumer(consumer)
+        || ![tick, sequence].every(value => Number.isSafeInteger(value) && value >= 0)
+        || !isSha256(sourceAuthorityRoot) || sourceAuthorityRoot !== authorityRoot) return false;
+      const suffix = `:${routeId}`;
+      if (typeof deliveryKey !== 'string' || !deliveryKey.endsWith(suffix) || seenKeys.has(deliveryKey)) return false;
+      const onceKey = deliveryKey.slice(0, -suffix.length);
+      if (!onceKey || onceKey.length > 512 || (eventByOnceKey.has(onceKey) && eventByOnceKey.get(onceKey) !== eventId)) return false;
+      const previous = events.get(eventId);
+      if (previous && (previous.eventKind !== eventKind || previous.tick !== tick || previous.sequence !== sequence || previous.onceKey !== onceKey)) return false;
+      events.set(eventId, {eventKind, tick, sequence, onceKey});
+      eventByOnceKey.set(onceKey, eventId);
+      seenKeys.add(deliveryKey);
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function deliveryReceipt({ delivery, status, providerId, attempt }) {

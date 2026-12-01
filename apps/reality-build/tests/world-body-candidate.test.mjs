@@ -13,6 +13,7 @@ import {
   verifyWorldBodyBuildPresentationCandidate,
 } from '../src/world-body-candidate.mjs';
 import { createWorldBodyEventRuntime } from '@taowind/world-body-ir/event-runtime';
+import { semanticHash } from '@taowind/world-body-ir';
 import { buildProject, verifyBuild } from '../src/builder.mjs';
 import { readJson } from '../src/canonical.mjs';
 
@@ -93,7 +94,7 @@ test('Reality Build carries explicit World Body event delivery into the candidat
   const projectFile = path.join(directory, 'candidate-project.json');
   const outputDir = path.join(directory, 'output');
   fs.writeFileSync(projectFile, `${JSON.stringify(session.project)}\n`);
-  const build = buildProject({
+  const buildInput = {
     project_file: projectFile,
     output_dir: outputDir,
     targets: ['web-release'],
@@ -102,7 +103,8 @@ test('Reality Build carries explicit World Body event delivery into the candidat
     runtime_trace: [{}, {}],
     spatial_trace: [],
     presentation_candidate: presentationCandidate,
-  });
+  };
+  const build = buildProject(buildInput);
   const evidence = readJson(path.join(outputDir, 'runtime-evidence.json'));
   const browserData = fs.readFileSync(path.join(outputDir, 'web-release', 'build-data.js'), 'utf8');
   const browserRuntime = fs.readFileSync(path.join(outputDir, 'web-release', 'game.js'), 'utf8');
@@ -114,6 +116,31 @@ test('Reality Build carries explicit World Body event delivery into the candidat
   assert.match(browserData, /world_body_event_delivery_plan/);
   assert.match(browserRuntime, /dispatchWorldBodyEventTick/);
   assert.match(browserRuntime, /retryWorldBodyEventTick/);
+
+  const project = structuredClone(session.project);
+  const plan = presentationCandidate.presentation.event_delivery_plan;
+  project.spatial3d.event_delivery_plan = plan;
+  fs.writeFileSync(projectFile, JSON.stringify(project));
+  const embeddedOutput = path.join(directory, 'embedded-output');
+  const embeddedInput = {...buildInput, presentation_candidate: undefined, output_dir: embeddedOutput};
+  const embeddedBuild = buildProject(embeddedInput);
+  assert.equal(readJson(path.join(embeddedOutput, 'runtime-evidence.json')).presentation_event_delivery_plan_root, plan.deliveryPlanRoot);
+
+  const {deliveryPlanRoot, ...base} = plan;
+  const changedBase = {...base, deliveries: base.deliveries.map(delivery => ({...delivery, target: 'audio:replacement'}))};
+  project.spatial3d.event_delivery_plan = {...changedBase, deliveryPlanRoot: semanticHash(changedBase)};
+  fs.writeFileSync(projectFile, JSON.stringify(project));
+  const rebuilt = buildProject(embeddedInput);
+  assert.equal(rebuilt.cache_hit, false);
+  assert.notEqual(rebuilt.build_key, embeddedBuild.build_key);
+  assert.equal(readJson(path.join(embeddedOutput, 'runtime-evidence.json')).presentation_event_delivery_plan_root, project.spatial3d.event_delivery_plan.deliveryPlanRoot);
+
+  const invalid = {...base, deliveries: base.deliveries.map(delivery => ({...delivery, consumer: 'authority'}))};
+  project.spatial3d.event_delivery_plan = {...invalid, deliveryPlanRoot: semanticHash(invalid)};
+  fs.writeFileSync(projectFile, JSON.stringify(project));
+  assert.throws(() => buildProject(embeddedInput), error => error.code === 'UNIFIED_PROJECT_INVALID'
+    && error.details.errors.some(item => item.code === 'WORLD_BODY_EVENT_PLAN_INVALID'));
+  assert.equal(verifyBuild(embeddedOutput).receipt.build_key, rebuilt.build_key);
 });
 
 test('the standalone World Body event dispatcher waits for providers and drops completions after reset', async () => {

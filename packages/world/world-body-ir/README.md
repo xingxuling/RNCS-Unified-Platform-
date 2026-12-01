@@ -38,6 +38,8 @@ Changing a `visualOnlyOffset` may change visual/body-map/frame roots, but it mus
 
 `src/event-runtime.mjs` exposes the candidate delivery runtime for `worldEventState`. `createWorldBodyEventDeliveryPlan()` assigns a unique delivery key to each authority-bound route and orders routes by tick and event sequence. Use `dispatchTickAsync()` or `dispatchAllAsync()` to wait for Promise-based providers. `dispatchTick()` reports `provider-pending` when a provider has yet to finish. While an asynchronous tick is running, overlapping retries leave its deliveries in progress. A completed receipt can bind the provider's SHA-256 `outputRoot`. Missing, rejected, and failed deliveries can be retried.
 
+`verifyWorldBodyEventDeliveryPlan()` verifies serialized plans before they enter a build. It checks plan integrity, route identifiers, allowed consumers, and the consistency of each event and delivery key.
+
 The optional `physicalBodyState.joints` collection uses the RSR distance, ball, and hinge specifications. Both ends reference physical body IDs, and the collection contributes to the physical and World Body roots. The generated RSR configuration carries those specifications into the production solver. The executable RSR reference step reports joint solving outside its supported scope.
 
 Physical bodies can include native RSR `massQ` alongside the whole-gram field. Codegen uses the fixed-point value when supplied, and the reference impulse calculation preserves that precision.

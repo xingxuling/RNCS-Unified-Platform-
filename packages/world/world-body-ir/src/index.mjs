@@ -89,6 +89,12 @@ function validId(value) {
   return typeof value === 'string' && ID_PATTERN.test(value) && !value.includes('..');
 }
 
+export {validId as isWorldBodyId};
+
+export function isWorldBodyEventConsumer(value) {
+  return EVENT_CONSUMERS.has(value);
+}
+
 function validateId(value, path, errors) {
   push(errors, validId(value), 'WBIR_ID_INVALID', path, 'id must be 1-128 safe characters and cannot contain path traversal');
 }
@@ -592,7 +598,7 @@ function validateEvents(ir, errors) {
     for (const [index, route] of (event.routes ?? []).entries()) {
       validateId(route.id, `/worldEventState/events/${id}/routes/${index}/id`, errors);
       validateId(route.target, `/worldEventState/events/${id}/routes/${index}/target`, errors);
-      push(errors, EVENT_CONSUMERS.has(route.consumer), 'WBIR_EVENT_CONSUMER_INVALID', `/worldEventState/events/${id}/routes/${index}/consumer`, 'invalid or authority-owning event consumer');
+      push(errors, isWorldBodyEventConsumer(route.consumer), 'WBIR_EVENT_CONSUMER_INVALID', `/worldEventState/events/${id}/routes/${index}/consumer`, 'invalid or authority-owning event consumer');
       if (routeIds.has(route.id)) errors.push(diagnostic('WBIR_EVENT_ROUTE_DUPLICATE', `/worldEventState/events/${id}/routes/${index}/id`, `duplicate route ${route.id}`));
       routeIds.add(route.id);
     }

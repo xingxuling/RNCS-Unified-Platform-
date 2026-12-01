@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { minimalWorldBodyIR } from '../examples/minimal-world-body.mjs';
-import { createWorldBodyIR } from '../src/index.mjs';
+import { createWorldBodyIR, semanticHash } from '../src/index.mjs';
 import {
   createWorldBodyEventDeliveryPlan,
   createWorldBodyEventRuntime,
+  verifyWorldBodyEventDeliveryPlan,
 } from '../src/event-runtime.mjs';
 
 test('shared World Body event delivery plan retains authority, order and tick', () => {
@@ -16,6 +17,23 @@ test('shared World Body event delivery plan retains authority, order and tick', 
   ]);
   assert.ok(plan.deliveries.every(item => item.sourceAuthorityRoot === minimalWorldBodyIR.authorityState.sourceRealityRoot));
   assert.equal(new Set(plan.deliveries.map(item => item.deliveryKey)).size, plan.deliveries.length);
+});
+
+test('delivery plan verification checks data independently of a matching root', () => {
+  const plan = createWorldBodyEventDeliveryPlan(minimalWorldBodyIR);
+  assert.equal(verifyWorldBodyEventDeliveryPlan(plan), true);
+  const {deliveryPlanRoot, ...base} = plan;
+  const reseal = deliveries => {
+    const next = {...base, deliveries};
+    return {...next, deliveryPlanRoot: semanticHash(next)};
+  };
+  const [first, second] = base.deliveries;
+  assert.equal(verifyWorldBodyEventDeliveryPlan(reseal([second, first])), true);
+  assert.equal(verifyWorldBodyEventDeliveryPlan(reseal([first, first])), false);
+  assert.equal(verifyWorldBodyEventDeliveryPlan(reseal([first, {...second, consumer: 'authority'}])), false);
+  assert.equal(verifyWorldBodyEventDeliveryPlan(reseal([first, {...second, tick: second.tick + 1}])), false);
+  assert.equal(verifyWorldBodyEventDeliveryPlan(reseal([first, {...second, deliveryKey: 'invalid'}])), false);
+  assert.equal(verifyWorldBodyEventDeliveryPlan({...plan, deliveryPlanRoot: '0'.repeat(64)}), false);
 });
 
 test('event runtime fails closed, retries after provider admission and suppresses duplicate delivery', () => {
