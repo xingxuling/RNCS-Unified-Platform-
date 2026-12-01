@@ -39,11 +39,13 @@
   },
   "dependencies": {
     "@taowind/audio-target-runtime": "*",
+    "@taowind/rcl-rsr-spatial-bridge": "*",
     "@taowind/reality-behavior-fabric": "*",
     "@taowind/reality-engine-session": "*",
     "@taowind/reality-network-runtime": "*",
     "@taowind/reality-simulation-runtime": "*",
     "@taowind/reality-studio-native": "*",
+    "@taowind/rncs-rcl-control-plane": "*",
     "@taowind/visual-state-runtime": "*",
     "@taowind/world-body-ir": "*",
     "@taowind/world-body-studio-bridge": "*",

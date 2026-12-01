@@ -8,6 +8,7 @@ import {applySequenceCameraPose,sampleSequenceCameraPose,verifySpatialSequenceCa
 import {verifySpatialSequenceAudioPlayback} from './sequence-audio-playback.mjs';
 import {verifySpatialSequenceAnimationPlayback} from './presentation-candidate.mjs';
 import {selectSequencePlaybackCut,sequenceAnimationPlaybackOptions,sequencePlaybackSourcesMatch} from './sequence-playback-clock.mjs';
+import {compileBuildRclSpatialLowering,createBuildRclSpatialReplay} from './rcl-spatial-replay.mjs';
 
 export const RUNTIME_EVIDENCE_FORMAT='reality-build.runtime-evidence.v0.1';
 export const RUNTIME_EVIDENCE_VERSION='0.1.0-alpha.1';
@@ -35,6 +36,10 @@ function portableProject(project){
     }
   }
   return out;
+}
+export function compileProjectRclSpatialLowering(project, source) {
+  const session = new UnifiedManufacturingSession(portableProject(project), {sessionId:'build-rcl-spatial-source'});
+  return compileBuildRclSpatialLowering(source, session.spatial.lastSnapshot);
 }
 function runSpatialTrace(session,trace){
   const initial=clone(session.spatial.lastSnapshot),frames=[];
@@ -133,11 +138,13 @@ export function compileBoundPresentationScene(project,snapshot,fallbackScene,fal
 
 export function buildRuntimeEvidence({project,request,identity,presentationCandidate=null}={}){
   const trace=normalizeTrace(request?.runtime_trace);
-  const spatialTrace=normalizeSpatialTrace(request?.spatial_trace);
   const runtimeProject=portableProject(project);
   const session=new UnifiedManufacturingSession(runtimeProject,{sessionId:`build-runtime:${identity.build_id}`});
   const initialCheckpoint=session.createRuntimeCheckpoint('build-initial').runtime_checkpoint;
   const initialArtifacts=session.exportArtifacts();
+  const rclLowering=request?.rcl_spatial_lowering;
+  const rclReplay=rclLowering?createBuildRclSpatialReplay(rclLowering,session.spatial.lastSnapshot):null;
+  const spatialTrace=rclReplay?.trace??normalizeSpatialTrace(request?.spatial_trace);
   for(const input of trace)session.step(input);
 
   const spatialReplaySession=new UnifiedManufacturingSession(runtimeProject,{sessionId:`build-spatial-replay:${identity.build_id}`});
@@ -147,7 +154,8 @@ export function buildRuntimeEvidence({project,request,identity,presentationCandi
     checkpointEvery:1,
     branchId:`build:${identity.build_id}:spatial`,
     bundleId:`build-spatial:${identity.build_id}`,
-    metadata:{build_id:identity.build_id,project_root:project.project_root,source:'reality-build'}
+    metadata:{build_id:identity.build_id,project_root:project.project_root,source:'reality-build',
+      ...(rclReplay?{rcl_spatial_lowering:rclReplay.binding}:{})}
   }):null;
   const spatialReplayVerification=spatialReplayBundle?verifySpatialReplayBundle(spatialReplayBundle):null;
   const spatialReplayResult=spatialReplayBundle&&spatialReplayVerification?.valid?replaySpatialReplayBundle(spatialReplayBundle):null;
@@ -187,6 +195,7 @@ export function buildRuntimeEvidence({project,request,identity,presentationCandi
     deterministic:artifacts.runtime_replay.deterministic,
     final_state_root:artifacts.runtime_replay.actual_state_root,
     spatial_trace:spatialTrace,
+    ...(rclReplay?{rcl_spatial_lowering:rclReplay.binding}:{}),
     spatial_initial_state_root:spatial.initial_state_root,
     spatial_frames:spatial.frames,
     spatial_final_state_root:spatial.final_state_root,
@@ -262,7 +271,7 @@ export function buildRuntimeEvidence({project,request,identity,presentationCandi
     evidence,timeline:artifacts.runtime_timeline,replay:artifacts.runtime_replay,checkpoint:initialCheckpoint,
     spatial_initial_snapshot:spatialInitialSnapshot,spatial_world:spatialWorld,spatial_scene:spatialScene,spatial_frame_plan:spatialFramePlan,
     spatial_snapshot:artifacts.spatial_snapshot,spatial_causal_delta:artifacts.spatial_causal_delta,spatial_runtime_manifest:artifacts.spatial_runtime_manifest,
-    spatial_replay_bundle:spatialReplayBundle,spatial_replay_result:spatialReplayResult,navigation_manifest:artifacts.tilemap_navigation_manifest,
+    spatial_replay_bundle:spatialReplayBundle,spatial_replay_result:spatialReplayResult,rcl_spatial_lowering:rclLowering,navigation_manifest:artifacts.tilemap_navigation_manifest,
     gpu_frame_plan:gpuFramePlan,gpu_frame_summary:gpuFrameSummary,gpu_viewport_manifest:gpuViewportManifest
   };
 }
@@ -278,6 +287,7 @@ export function runtimeEvidenceSummary(runtimeEvidence){
     spatial_replay_result_root:e.spatial_replay_result_root,spatial_replay_deterministic:e.spatial_replay_deterministic,
     spatial_replay_checkpoint_count:e.spatial_replay_checkpoint_count,spatial_replay_final_state_root:e.spatial_replay_final_state_root,
     spatial_replay_final_frame_root:e.spatial_replay_final_frame_root,spatial_runtime_manifest_root:e.spatial_runtime_manifest_root,
+    ...(e.rcl_spatial_lowering?{rcl_spatial_lowering:e.rcl_spatial_lowering}:{}),
     navigation_manifest_root:e.navigation_manifest_root,presentation_scene_bound:e.presentation_scene_bound,
     presentation_scene_source_root:e.presentation_scene_source_root,presentation_scene_frame_root:e.presentation_scene_frame_root,
     presentation_animation_policy_root:e.presentation_animation_policy_root,presentation_animation_selection:e.presentation_animation_selection,

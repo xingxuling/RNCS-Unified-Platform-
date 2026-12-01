@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import fs from 'node:fs';import path from 'node:path';
 import {ensureSpatialWorkspace} from '@taowind/reality-studio-native';
+import {compileProjectRclSpatialLowering} from './runtime-evidence.mjs';
 import {
   assertProject, BuildError, buildProject, createSpatialPresentationCandidate, createSpatialSequenceAnimationPlayback,
   createSpatialSequenceAudioPlayback, createSpatialSequenceCameraPlayback, doctorReport, inspectBuild,
@@ -46,13 +47,19 @@ try{
   const config=a.config?readJson(path.resolve(a.config)):{};const targets=a.targets?String(a.targets).split(',').map(x=>x.trim()).filter(Boolean):config.targets;
   const presentationCandidate=a.presentation_candidate===undefined
     ? config.presentation_candidate : readInput(a.presentation_candidate, '--presentation-candidate');
-  const request=normalizeBuildRequest({...config,presentation_candidate:presentationCandidate,project_file:a.project??config.project_file,output_dir:a.out??config.output_dir,targets,mode:a.mode??config.mode,quality_profile:a.quality??config.quality_profile,app:{...(config.app??{}),title:a.title??config.app?.title,app_id:a.app_id??config.app?.app_id,version_name:a.version??config.app?.version_name,version_code:a.version_code?Number(a.version_code):config.app?.version_code}});
+  const rclLowering=a.rcl_spatial_lowering===undefined?config.rcl_spatial_lowering:readInput(a.rcl_spatial_lowering,'--rcl-spatial-lowering');
+  const request=normalizeBuildRequest({...config,presentation_candidate:presentationCandidate,rcl_spatial_lowering:rclLowering,project_file:a.project??config.project_file,output_dir:a.out??config.output_dir,targets,mode:a.mode??config.mode,quality_profile:a.quality??config.quality_profile,app:{...(config.app??{}),title:a.title??config.app?.title,app_id:a.app_id??config.app?.app_id,version_name:a.version??config.app?.version_name,version_code:a.version_code?Number(a.version_code):config.app?.version_code}});
   const r=buildProject(request);console.log(JSON.stringify(r,null,2));
  }else if(cmd==='compile-sequence'){console.log(JSON.stringify(compileSequenceCandidate(a),null,2));
+ }else if(cmd==='compile-rcl-spatial'){
+  const project=assertProject(readInput(a.project,'--project'));
+  if(typeof a.source!=='string'||!a.source.trim())throw new BuildError('BUILD_CLI_INPUT_REQUIRED','Provide an RCL file for --source');
+  const source=fs.readFileSync(path.resolve(a.source),'utf8');
+  console.log(JSON.stringify(await compileProjectRclSpatialLowering(project,source),null,2));
  }else if(cmd==='verify'){console.log(JSON.stringify(inspectBuild(path.resolve(a.out??'output/build')),null,2));}
  else if(cmd==='doctor'){console.log(JSON.stringify(doctorReport(),null,2));}
  else if(cmd==='targets'){console.log(JSON.stringify({version:'0.2.0-alpha.1',targets:SUPPORTED_TARGETS},null,2));}
  else if(cmd==='init'){
   const file=path.resolve(a.out??'reality-build.json');const config={project_file:'examples/冰境试炼.unified-project.json',output_dir:'output/release',targets:['web-release','web-single','windows-native','android-project','headless-server','replay-bundle'],mode:'release',quality_profile:'balanced',app:{app_id:'com.taowind.frosttrial',title:'冰境试炼',version_name:'0.2.0',version_code:2,orientation:'landscape',fullscreen:true},policy:{missing_asset:'fallback',embed_assets:true,deterministic:true},build_time:'2026-07-02T00:00:00.000Z'};fs.writeFileSync(file,JSON.stringify(config,null,2)+'\n');console.log(file);
- }else{console.log(`Reality Build Fabric v0.2\n\n  build --project <unified-project.json> --out <dir> --targets ${SUPPORTED_TARGETS.join(',')} [--presentation-candidate <candidate.json>]\n  compile-sequence --project <unified-project.json> --scene <vsr-scene.json> [--camera] [--animation-bindings <bindings.json>] [--audio]\n  verify --out <dir>\n  doctor\n  targets\n  init --out reality-build.json`);}
+ }else{console.log(`Reality Build Fabric v0.2\n\n  build --project <unified-project.json> --out <dir> --targets ${SUPPORTED_TARGETS.join(',')} [--presentation-candidate <candidate.json>] [--rcl-spatial-lowering <lowering.json>]\n  compile-rcl-spatial --project <unified-project.json> --source <commands.rcl>\n  compile-sequence --project <unified-project.json> --scene <vsr-scene.json> [--camera] [--animation-bindings <bindings.json>] [--audio]\n  verify --out <dir>\n  doctor\n  targets\n  init --out reality-build.json`);}
 }catch(e){console.error(JSON.stringify({ok:false,code:e.code??'ERROR',message:e.message,details:e.details??null},null,2));process.exitCode=1;}

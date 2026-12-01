@@ -92,6 +92,19 @@ Reality Build 在输出目录旁生成候选产物，通过自校验后才替换
 
 构建器会独立重放空间轨迹并比较最终状态根，同时输出 `spatial-snapshot.json`、`spatial-causal-delta.json`、`spatial-runtime.manifest.json` 和可用时的 `tilemap-navigation.manifest.json`。`headless-server` 额外暴露 `/spatial-inspect` 与 `POST /spatial-step`，因此物理与导航状态可以被运行时验收，而不只停留在编辑器导出阶段。
 
+### 从 RCL 生成候选回放
+
+`compile-rcl-spatial` 用原生 RCL 编译器读取空间命令，并将命令批次绑定到 Studio 工程的初始 RSR 快照。`build` 接收这个回执后，根据命令声明的 tick 生成候选仿真和回放。修改初始世界后，需要重新生成回执。构建时只能选择一种空间命令来源。
+
+```bash
+node src/cli.mjs compile-rcl-spatial --project world.json --source commands.rcl > lowering.json
+node src/cli.mjs build --project world.json --out output/rcl-replay \
+  --targets headless-server,replay-bundle --rcl-spatial-lowering lowering.json
+node output/rcl-replay/replay-bundle/verify-replay.mjs
+```
+
+输出包含 `rcl-spatial-lowering.json`。离线验证会核对回执的 SHA-256、初始状态根和实际回放的命令。验证阶段可用 Node.js 20 或更高版本执行。
+
 ## World Body candidate presentation
 
 Build request 可以显式携带 `presentation_candidate`。`@taowind/reality-build-fabric` 不把含浮点 VSR scene 的 payload 写回 Unified Project；`createWorldBodyRealityBuildPresentationCandidate()` 只生成 candidate-only 的 presentation scene、body bindings 和 `presentation_root`，Build 再通过既有 `compileBoundPresentationScene()` 将它绑定到 authoritative RSR snapshot。请求 root、Build identity 和 runtime evidence 都会绑定这个 candidate root。

@@ -1,0 +1,77 @@
+import assert from 'node:assert/strict';
+import {execFileSync, spawnSync} from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import test from 'node:test';
+import {createStudioNetworkWorld} from '../../../examples/studio-authored-network-world-v03/project.mjs';
+import {buildProject, verifyBuild, verifyTarget} from '../src/builder.mjs';
+import {readJson, seal, writeJson} from '../src/canonical.mjs';
+import {RCL_SPATIAL_LOWERING_FILE} from '../src/rcl-spatial-replay.mjs';
+
+const cli = fileURLToPath(new URL('../src/cli.mjs', import.meta.url));
+
+test('the Build CLI binds native RCL to the Studio world and carries it into offline replay', t => {
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'reality-build-rcl-'));
+  t.after(() => fs.rmSync(workspace, {recursive:true, force:true}));
+  const {session} = createStudioNetworkWorld();
+  const project = path.join(workspace, 'project.json');
+  const source = path.join(workspace, 'commands.rcl');
+  const loweringPath = path.join(workspace, 'lowering.json');
+  const out = path.join(workspace, 'build');
+  writeJson(project, session.project);
+  fs.writeFileSync(source, `reality BuildTeleport {
+    facet rncs.world.world_id : Text = "world:studio-embodied"
+    facet rncs.spatial.command.place.id : Text = "command:build-place"
+    facet rncs.spatial.command.place.type : Text = "teleport"
+    facet rncs.spatial.command.place.tick : Number = 3
+    facet rncs.spatial.command.place.body_id : Text = "pillar"
+    facet rncs.spatial.command.place.position_x : Number = -1500
+    facet rncs.spatial.command.place.position_y : Number = 1200
+    facet rncs.spatial.command.place.position_z : Number = 850
+  }`);
+  const options = {cwd:workspace, env:{...process.env, NODE_PATH:''}, encoding:'utf8'};
+  const lowering = JSON.parse(execFileSync(process.execPath, [cli, 'compile-rcl-spatial', '--project', project, '--source', source], options));
+  assert.equal(lowering.profile.version, '0.1.3');
+  writeJson(loweringPath, lowering);
+  const build = JSON.parse(execFileSync(process.execPath, [cli, 'build', '--project', project, '--out', out,
+    '--targets', 'headless-server,replay-bundle', '--rcl-spatial-lowering', loweringPath], options));
+  assert.equal(build.verification.valid, true);
+  const evidence = readJson(path.join(out, 'runtime-evidence.json'));
+  const bundle = readJson(path.join(out, 'spatial-replay-bundle.json'));
+  assert.equal(evidence.rcl_spatial_lowering.lowering_root, lowering.lowering_root);
+  assert.equal(bundle.metadata.rcl_spatial_lowering.kernel_command_batch_root, lowering.kernel_command_batch.batch_root);
+  assert.deepEqual(evidence.spatial_frames.map(frame => [frame.tick, frame.command_count]), [[1,0],[2,0],[3,1]]);
+  assert.deepEqual(bundle.final_snapshot.bodies.find(body => body.id === 'pillar').position, {x:-1500,y:1200,z:850});
+  assert.equal(readJson(path.join(out, 'build-receipt.json')).rcl_spatial_lowering_root, lowering.lowering_root);
+
+  for (const target of ['headless-server','replay-bundle']) {
+    const destination = path.join(workspace, target);
+    fs.cpSync(path.join(out, target), destination, {recursive:true});
+    assert.equal(fs.existsSync(path.join(destination, 'node_modules')), false);
+    assert.equal(verifyTarget(destination).valid, true);
+    const run = () => spawnSync(process.execPath, ['verify-replay.mjs'], {...options, cwd:destination});
+    let check = run();
+    assert.equal(check.status, 0, check.stderr || check.stdout);
+    assert.equal(JSON.parse(check.stdout).rcl_spatial_lowering_ok, true);
+    const packaged = path.join(destination, RCL_SPATIAL_LOWERING_FILE);
+    fs.appendFileSync(packaged, ' ');
+    check = run();
+    assert.equal(check.status, 1, check.stderr || check.stdout);
+    assert.equal(JSON.parse(check.stdout).rcl_spatial_lowering_ok, false);
+    fs.copyFileSync(loweringPath, packaged);
+    const receiptPath = path.join(destination, 'target-receipt.json');
+    const receipt = readJson(receiptPath);
+    writeJson(receiptPath, seal({...receipt,files:receipt.files.filter(item => item.path !== RCL_SPATIAL_LOWERING_FILE)}, 'target_root'));
+    assert.ok(verifyTarget(destination).errors.some(error => error.code === 'TARGET_ENTRYPOINT_NOT_LISTED' && error.path === RCL_SPATIAL_LOWERING_FILE));
+  }
+
+  const request = {project_file:project,output_dir:out,targets:['replay-bundle'],rcl_spatial_lowering:lowering};
+  assert.throws(() => buildProject({...request,spatial_trace:[[]]}), error => error.code === 'BUILD_REQUEST_INVALID'
+    && error.details.errors.some(issue => issue.code === 'RCL_SPATIAL_TRACE_CONFLICT'));
+  session.spatialPatchBody('pillar', {position:{x:5000,y:1500,z:1000}});
+  writeJson(project, session.project);
+  assert.throws(() => buildProject(request), error => error.code === 'BUILD_RCL_SPATIAL_TARGET_MISMATCH');
+  assert.equal(verifyBuild(out).valid, true);
+});
