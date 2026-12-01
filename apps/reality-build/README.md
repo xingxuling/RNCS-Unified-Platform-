@@ -68,6 +68,8 @@ node src/cli.mjs build --config examples/reality-build.json
 
 启用后，构建输出会生成 `asset-database.json`、变更计划、同步收据和缓存索引；`web-release`、Windows 便携包、Android 工程、无头服务和回放包会携带这些证据，单文件 Web 则将资源数据库根和缓存制品摘要内嵌到 HTML。
 
+Reality Build 在输出目录旁生成候选产物，通过自校验后才替换原输出。编译或资产烘焙失败时，可以继续使用上一份已验证的构建。项目源文件应位于输出目录之外。
+
 ## 空间运行时证据
 
 构建请求可以提供按帧组织的 RSR 空间命令。每个命令必须使用整数定点值，轨迹会进入语义构建键：

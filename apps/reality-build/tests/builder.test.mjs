@@ -25,3 +25,56 @@ test('请求根可因路径不同而不同',()=>{const a=req(dir()),b=req(dir())
 test('语义请求根不受路径影响',()=>{const a=buildProject(req(dir())),b=buildProject(req(dir()));assert.equal(a.semantic_request_root,b.semantic_request_root)});
 test('构建指标不进入确定性根',()=>{const out=dir(),b=buildProject(req(out));const before=b.receipt_root;const m=path.join(out,'build-metrics.json');fs.writeFileSync(m,'{}');assert.equal(verifyBuild(out).receipt.receipt_root,before)});
 test('项目不存在时拒绝',()=>{const r=normalizeBuildRequest({project_file:path.join(dir(),'missing.json'),output_dir:dir(),targets:['web-single'],app:{app_id:'com.taowind.x',title:'x'}});assert.throws(()=>buildProject(r),/PROJECT_FILE_NOT_FOUND/)});
+
+test('a failed asset bake preserves the last verified build and a successful retry replaces it', t => {
+  const directory = dir();
+  t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
+  const output = path.join(directory, 'output');
+  const request = req(output, ['web-release', 'replay-bundle']);
+  const original = buildProject(request);
+  const receipt = fs.readFileSync(path.join(output, 'build-receipt.json'));
+  const projectWithoutAssets = path.join(directory, 'project.json');
+  fs.copyFileSync(projectFile, projectWithoutAssets);
+  const bad = normalizeBuildRequest({...request, project_file: projectWithoutAssets, policy: {...request.policy, missing_asset: 'error'}});
+  assert.throws(() => buildProject(bad), /ASSET_BAKE_FAILED/);
+  assert.deepEqual(fs.readFileSync(path.join(output, 'build-receipt.json')), receipt);
+  assert.equal(verifyBuild(output).valid, true);
+  assert.equal(buildProject(request).cache_hit, true);
+
+  const next = buildProject(req(output, ['web-single']));
+  assert.equal(next.output_dir, output);
+  assert.notEqual(next.receipt_root, original.receipt_root);
+  assert.equal(verifyBuild(output).valid, true);
+  assert.equal(fs.existsSync(path.join(output, 'web-release')), false);
+  assert.deepEqual(fs.readdirSync(directory).sort(), ['output', 'project.json']);
+});
+
+test('failed installation restores the previous verified output', t => {
+  const directory = dir();
+  t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
+  const output = path.join(directory, 'output');
+  const original = buildProject(req(output));
+  const rename = fs.renameSync;
+  t.mock.method(fs, 'renameSync', (source, destination) => {
+    if (destination === output && path.basename(source) === 'staged') {
+      throw Object.assign(new Error('fixture refused replacement rename'), {code: 'EACCES'});
+    }
+    return rename(source, destination);
+  });
+  assert.throws(() => buildProject(req(output, ['web-release'])), {code: 'EACCES'});
+  const verified = verifyBuild(output);
+  assert.equal(verified.valid, true);
+  assert.equal(verified.receipt.receipt_root, original.receipt_root);
+  assert.deepEqual(fs.readdirSync(directory), ['output']);
+});
+
+test('the project file cannot be inside the replacement output', t => {
+  const directory = dir();
+  t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
+  const source = path.join(directory, 'project.json');
+  fs.copyFileSync(projectFile, source);
+  const original = fs.readFileSync(source);
+  const request = normalizeBuildRequest({...req(directory), project_file: source});
+  assert.throws(() => buildProject(request), {code: 'BUILD_OUTPUT_CONTAINS_SOURCE'});
+  assert.deepEqual(fs.readFileSync(source), original);
+});

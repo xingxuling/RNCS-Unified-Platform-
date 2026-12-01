@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {performance} from 'node:perf_hooks';
-import {readJson,writeJson,emptyDir,ensureDir,fileManifest,seal,verifySeal,sha256File,BuildError,rootHash,clone} from './canonical.mjs';
+import {readJson,writeJson,ensureDir,seal,verifySeal,sha256File,BuildError,clone} from './canonical.mjs';
 import {normalizeBuildRequest,assertRequest,assertProject,validateBuildRequest,validateUnifiedProject,createBuildIdentity,TARGET_PROFILES} from './contracts.mjs';
 import {bakeAssets,syncAssetDatabase,writeAssetDatabaseEvidence,publicAssetManifest as createPublicAssetManifest} from './assets.mjs';
 import {TARGET_BUILDERS} from './targets.mjs';
@@ -77,16 +77,60 @@ export function verifyBuild(outRoot){
   return{valid:errors.length===0,errors,receipt,target_results:targetResults};
 }
 
+function containsPath(directory, file) {
+  const relative = path.relative(directory, file);
+  return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+}
+
 export function buildProject(input={}){
   const request=assertRequest(input?.format?input:normalizeBuildRequest(input));
   if(!fs.existsSync(request.project_file))throw new BuildError('PROJECT_FILE_NOT_FOUND',request.project_file);
+  const output = path.resolve(request.output_dir);
+  const source = path.resolve(request.project_file);
+  if (output === path.parse(output).root || containsPath(output, source)
+    || (fs.existsSync(output) && containsPath(fs.realpathSync(output), fs.realpathSync(source)))) {
+    throw new BuildError('BUILD_OUTPUT_CONTAINS_SOURCE', output);
+  }
   const sourceProject=assertProject(readJson(request.project_file)),assetDatabase=syncAssetDatabase({project:sourceProject,request}),project=assertProject(assetDatabase.project);
   const networkCompilation=compileNetworkBuild(project);
   const candidateProjectRoot=request.presentation_candidate?.presentation?.project_root;
   if(candidateProjectRoot!==undefined&&candidateProjectRoot!==project.project_root)throw new BuildError('PRESENTATION_CANDIDATE_PROJECT_ROOT_MISMATCH','', {expected:project.project_root,actual:candidateProjectRoot});
-  const identity=createBuildIdentity(request,project,{asset_database_root:assetDatabase.evidence?.database_root??null,network_compilation_root:networkCompilation?.compilation_root??null}),outRoot=request.output_dir;
-  if(fs.existsSync(path.join(outRoot,'build-receipt.json'))){const existing=verifyBuild(outRoot);if(existing.valid&&existing.receipt.build_key===identity.build_key)return{...existing.receipt,cache_hit:true,asset_cache_summary:assetDatabase.observation?.summary??null,output_dir:outRoot,verification:existing};}
-  emptyDir(outRoot);const graph=createBuildGraph(request,project,identity);writeJson(path.join(outRoot,'build-graph.json'),graph);if(networkCompilation)writeJson(path.join(outRoot,'network-world-compilation.json'),networkCompilation);
+  const identity=createBuildIdentity(request,project,{asset_database_root:assetDatabase.evidence?.database_root??null,network_compilation_root:networkCompilation?.compilation_root??null});
+  if(fs.existsSync(path.join(output,'build-receipt.json'))){const existing=verifyBuild(output);if(existing.valid&&existing.receipt.build_key===identity.build_key)return{...existing.receipt,cache_hit:true,asset_cache_summary:assetDatabase.observation?.summary??null,output_dir:output,verification:existing};}
+  const workspace = fs.mkdtempSync(path.join(ensureDir(path.dirname(output)), '.reality-build-'));
+  const stage = path.join(workspace, 'staged');
+  const previous = path.join(workspace, 'previous');
+  let preserveBackup = false;
+  try {
+    const result = buildInto(stage, {request, project, identity, assetDatabase, networkCompilation});
+    let hasPrevious = false;
+    try {
+      fs.renameSync(output, previous);
+      hasPrevious = true;
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+    try {
+      fs.renameSync(stage, output);
+    } catch (error) {
+      if (hasPrevious) {
+        try {
+          fs.renameSync(previous, output);
+        } catch (rollbackError) {
+          preserveBackup = true;
+          throw new BuildError('BUILD_OUTPUT_RESTORE_FAILED', rollbackError.message, {output_dir: output, previous_output_dir: previous, installation_error: error.message});
+        }
+      }
+      throw error;
+    }
+    return {...result, output_dir: output};
+  } finally {
+    if (!preserveBackup) fs.rmSync(workspace, {recursive: true, force: true, maxRetries: 3});
+  }
+}
+
+function buildInto(outRoot, {request, project, identity, assetDatabase, networkCompilation}) {
+  const graph=createBuildGraph(request,project,identity);writeJson(path.join(outRoot,'build-graph.json'),graph);if(networkCompilation)writeJson(path.join(outRoot,'network-world-compilation.json'),networkCompilation);
   const started=performance.now(),metrics=[];
   const mark=(phase,t0,extra={})=>metrics.push({phase,duration_ms:Number((performance.now()-t0).toFixed(3)),...extra});
   let t=performance.now();const requestValidation=validateBuildRequest(request),projectValidation=validateUnifiedProject(project);writeJson(path.join(outRoot,'validation.json'),{request:requestValidation,project:projectValidation});mark('validate',t,{warnings:requestValidation.warnings.length+projectValidation.warnings.length});
@@ -102,7 +146,7 @@ export function buildProject(input={}){
   const receipt=seal({format:'reality-build.receipt.v0.2',version:'0.2.0-alpha.1',build_id:identity.build_id,build_key:identity.build_key,project_id:project.identity.project_id,project_root:identity.project_root,request_root:request.request_root,semantic_request_root:identity.semantic_request_root,graph_root:graph.graph_root,asset_database_root:assetDatabase.evidence?.database_root??null,network_compilation_root:networkCompilation?.compilation_root??null,asset_plan_root:assetDatabase.plan?.plan_root??null,asset_sync_root:assetDatabase.sync_receipt?.sync_root??null,asset_cache_index_root:assetDatabase.cache_index?.index_root??null,asset_manifest_root:sealedPublicAssetManifest.manifest_root,preflight_root:preflight.preflight_root,runtime_evidence_root:runtimeEvidence.evidence.evidence_root,runtime_timeline_root:runtimeEvidence.timeline.timeline_root,runtime_replay_root:runtimeEvidence.replay.replay_root,runtime_deterministic:runtimeEvidence.replay.deterministic,spatial_initial_snapshot_root:runtimeEvidence.spatial_initial_snapshot?.stateRoot??null,spatial_snapshot_root:runtimeEvidence.spatial_snapshot?.stateRoot??null,spatial_world_id:runtimeEvidence.spatial_world?.worldId??null,spatial_frame_plan_root:runtimeEvidence.spatial_frame_plan?.frameRoot??null,spatial_final_frame_root:runtimeEvidence.evidence.spatial_final_frame_root??null,spatial_causal_delta_root:runtimeEvidence.spatial_causal_delta?.deltaRoot??null,spatial_runtime_manifest_root:runtimeEvidence.spatial_runtime_manifest?.manifest_root??null,spatial_replay_bundle_root:runtimeEvidence.evidence.spatial_replay_bundle_root??null,spatial_replay_result_root:runtimeEvidence.evidence.spatial_replay_result_root??null,spatial_replay_deterministic:runtimeEvidence.evidence.spatial_replay_deterministic??null,gpu_frame_plan_root:runtimeEvidence.evidence.gpu_frame_plan_root,gpu_resource_root:runtimeEvidence.evidence.gpu_resource_root,gpu_command_root:runtimeEvidence.evidence.gpu_command_root,gpu_frame_summary_root:runtimeEvidence.evidence.gpu_frame_summary_root,gpu_viewport_manifest_root:runtimeEvidence.evidence.gpu_viewport_manifest_root,navigation_manifest_root:runtimeEvidence.navigation_manifest?.manifest_root??null,navigation_receipt_root:runtimeEvidence.navigation_manifest?.receipt?.receipt_root??null,spatial_deterministic:runtimeEvidence.evidence.spatial_deterministic,mode:request.mode,quality_profile:request.quality_profile,app:clone(request.app),build_time:request.build_time,targets,core_files:coreFiles,integrity_root:integrity.integrity_root,deterministic_outputs:request.policy.deterministic,environment_evidence:true,status:'built'},'receipt_root');writeJson(path.join(outRoot,'build-receipt.json'),receipt);
   const verification=verifyBuild(outRoot);if(!verification.valid)throw new BuildError('BUILD_SELF_VERIFY_FAILED','',verification);
   writeJson(path.join(outRoot,'build-metrics.json'),{format:'reality-build.metrics.v0.2',build_id:identity.build_id,total_ms:Number((performance.now()-started).toFixed(3)),phases:metrics,not_part_of_deterministic_root:true});
-  return{...receipt,cache_hit:false,asset_cache_summary:assetDatabase.observation?.summary??null,output_dir:outRoot,verification};
+  return{...receipt,cache_hit:false,asset_cache_summary:assetDatabase.observation?.summary??null,verification};
 }
 
 export function inspectBuild(outRoot){const v=verifyBuild(outRoot);return{...v,output_dir:path.resolve(outRoot)};}
