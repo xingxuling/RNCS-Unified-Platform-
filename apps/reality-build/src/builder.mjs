@@ -59,6 +59,9 @@ export function createBuildGraph(request,project,identity){
 }
 
 function readVerificationArtifact(file) {
+  if (!fs.lstatSync(file).isFile()) {
+    throw new BuildError('BUILD_ARTIFACT_NOT_REGULAR_FILE', '', {path: file});
+  }
   let artifact;
   try {
     artifact = readJson(file);
@@ -76,19 +79,48 @@ function verifyArtifactSet(inspect) {
   try {
     return inspect();
   } catch (error) {
-    if (error.code !== 'BUILD_ARTIFACT_JSON_INVALID') throw error;
+    if (!['BUILD_ARTIFACT_JSON_INVALID', 'BUILD_ARTIFACT_NOT_REGULAR_FILE'].includes(error.code)) throw error;
     return {valid: false, errors: [{code: error.code, ...error.details}]};
   }
 }
 
+function verificationDirectory(directory) {
+  return fs.existsSync(directory) ? fs.realpathSync(directory) : path.resolve(directory);
+}
+
+function verifyListedFiles(directory, files, errors, prefix, requireSize = false) {
+  for (const entry of files) {
+    const relative = entry?.path;
+    if (typeof relative !== 'string' || /[\\<>:"|?*\x00-\x1f]/.test(relative)
+      || relative.split('/').some(segment => segment === '' || segment === '.' || segment === '..')) {
+      errors.push({code: `${prefix}_PATH_INVALID`, path: relative ?? null});
+      continue;
+    }
+    const file = path.join(directory, relative);
+    if (!fs.existsSync(file)) {
+      errors.push({code: `${prefix}_MISSING`, path: relative});
+      continue;
+    }
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || path.relative(file, fs.realpathSync(file)) !== '') {
+      errors.push({code: `${prefix}_NOT_REGULAR`, path: relative});
+      continue;
+    }
+    const actual = sha256File(file);
+    if (actual !== entry.sha256) errors.push({code: `${prefix}_HASH_MISMATCH`, path: relative, expected: entry.sha256, actual});
+    if ((requireSize || entry.size !== undefined) && stat.size !== entry.size) errors.push({code: `${prefix}_SIZE_MISMATCH`, path: relative});
+  }
+}
+
 export function verifyTarget(dir) {
-  return verifyArtifactSet(() => inspectTarget(dir));
+  return verifyArtifactSet(() => inspectTarget(verificationDirectory(dir)));
 }
 
 function inspectTarget(dir){
   const receiptFile=path.join(dir,'target-receipt.json');if(!fs.existsSync(receiptFile))return{valid:false,errors:[{code:'TARGET_RECEIPT_MISSING',path:receiptFile}]};
   const receipt=readVerificationArtifact(receiptFile),errors=[];if(!verifySeal(receipt,'target_root'))errors.push({code:'TARGET_ROOT_MISMATCH'});
-  for(const f of receipt.files??[]){const p=path.join(dir,f.path);if(!fs.existsSync(p)){errors.push({code:'FILE_MISSING',path:f.path});continue;}const actual=sha256File(p);if(actual!==f.sha256)errors.push({code:'FILE_HASH_MISMATCH',path:f.path,expected:f.sha256,actual});if(fs.statSync(p).size!==f.size)errors.push({code:'FILE_SIZE_MISMATCH',path:f.path});}
+  if (!Array.isArray(receipt.files)) errors.push({code: 'TARGET_RECEIPT_FILES_INVALID'});
+  else verifyListedFiles(dir, receipt.files, errors, 'FILE', true);
   return{valid:errors.length===0,errors,target:receipt.target,target_root:receipt.target_root,files:receipt.files?.length??0};
 }
 
@@ -115,7 +147,7 @@ function verifySpatialReplayEvidence(outRoot,receipt,runtimeEvidence,errors){
 }
 
 export function verifyBuild(outRoot) {
-  return verifyArtifactSet(() => inspectBuildArtifacts(outRoot));
+  return verifyArtifactSet(() => inspectBuildArtifacts(verificationDirectory(outRoot)));
 }
 
 function inspectBuildArtifacts(outRoot){
@@ -151,8 +183,17 @@ function inspectBuildArtifacts(outRoot){
   if(receipt.navigation_manifest_root){const navigationFile=path.join(outRoot,'tilemap-navigation.manifest.json');if(!fs.existsSync(navigationFile))errors.push({code:'NAVIGATION_MANIFEST_MISSING'});else{const navigation=readVerificationArtifact(navigationFile);if(!verifySeal(navigation,'manifest_root'))errors.push({code:'NAVIGATION_MANIFEST_ROOT_MISMATCH'});if(navigation.manifest_root!==receipt.navigation_manifest_root)errors.push({code:'NAVIGATION_MANIFEST_RECEIPT_MISMATCH'});}}
   if(receipt.asset_database_root){const databaseFile=path.join(outRoot,'asset-database.json');if(!fs.existsSync(databaseFile))errors.push({code:'ASSET_DATABASE_EVIDENCE_MISSING'});else{const database=readVerificationArtifact(databaseFile);if(!verifySeal(database,'database_root'))errors.push({code:'ASSET_DATABASE_ROOT_MISMATCH'});if(database.database_root!==receipt.asset_database_root)errors.push({code:'ASSET_DATABASE_RECEIPT_MISMATCH'});}}
   if(receipt.network_compilation_root){const networkFile=path.join(outRoot,'network-world-compilation.json');if(!fs.existsSync(networkFile))errors.push({code:'NETWORK_COMPILATION_MISSING'});else{const compilation=readVerificationArtifact(networkFile),verification=verifyNetworkBuild(compilation);if(!verification.valid)errors.push({code:'NETWORK_COMPILATION_INVALID',details:verification.errors});if(compilation.compilation_root!==receipt.network_compilation_root)errors.push({code:'NETWORK_COMPILATION_RECEIPT_MISMATCH'});if(compilation.project_root!==receipt.project_root)errors.push({code:'NETWORK_COMPILATION_PROJECT_ROOT_MISMATCH'});}}else if(fs.existsSync(path.join(outRoot,'network-world-compilation.json')))errors.push({code:'NETWORK_COMPILATION_UNEXPECTED_ARTIFACT'});
-  for(const f of receipt.core_files??[]){const p=path.join(outRoot,f.path);if(!fs.existsSync(p)){errors.push({code:'CORE_FILE_MISSING',path:f.path});continue;}const actual=sha256File(p);if(actual!==f.sha256)errors.push({code:'CORE_FILE_HASH_MISMATCH',path:f.path,expected:f.sha256,actual});}
-  const targetResults={};for(const t of receipt.targets??[]){const r=verifyTarget(path.join(outRoot,t.target));targetResults[t.target]=r;if(!r.valid)errors.push(...r.errors.map(e=>({...e,target:t.target})));if(r.target_root!==t.target_root)errors.push({code:'TARGET_ROOT_REFERENCE_MISMATCH',target:t.target});}
+  verifyListedFiles(outRoot, receipt.core_files, errors, 'CORE_FILE');
+  const targetResults = {};
+  for (const target of receipt.targets) {
+    const directory = path.join(outRoot, target.target);
+    const result = fs.existsSync(directory) && !fs.lstatSync(directory).isDirectory()
+      ? {valid: false, errors: [{code: 'TARGET_DIRECTORY_NOT_REGULAR', path: target.target}]}
+      : verifyTarget(directory);
+    targetResults[target.target] = result;
+    if (!result.valid) errors.push(...result.errors.map(error => ({...error, target: target.target})));
+    if (result.target_root !== target.target_root) errors.push({code: 'TARGET_ROOT_REFERENCE_MISMATCH', target: target.target});
+  }
   return{valid:errors.length===0,errors,receipt,target_results:targetResults};
 }
 

@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import path from 'node:path';import fs from 'node:fs';import os from 'node:os';import {fileURLToPath} from 'node:url';
-import {normalizeBuildRequest,buildProject,verifyBuild,createBuildGraph,readJson,createBuildIdentity,verifySeal} from '../src/index.mjs';
+import {normalizeBuildRequest,buildProject,verifyBuild,verifyTarget,createBuildGraph,readJson,createBuildIdentity,verifySeal} from '../src/index.mjs';
 import {seal, sha256File, writeJson} from '../src/canonical.mjs';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..'),projectFile=path.join(root,'examples','冰境试炼.unified-project.json'),project=readJson(projectFile);
 function dir(){return fs.mkdtempSync(path.join(os.tmpdir(),'reality-build-'));}
@@ -20,6 +20,50 @@ test('临时烘焙目录会清理',()=>{const out=dir();buildProject(req(out));a
 test('篡改目标文件会被发现',()=>{const out=dir();buildProject(req(out));const f=fs.readdirSync(path.join(out,'web-single')).find(x=>x.endsWith('.html'));fs.appendFileSync(path.join(out,'web-single',f),'tamper');assert.equal(verifyBuild(out).valid,false)});
 test('篡改核心文件会被发现',()=>{const out=dir();buildProject(req(out));fs.appendFileSync(path.join(out,'asset-manifest.json'),'x');assert.ok(verifyBuild(out).errors.some(x=>x.code==='CORE_FILE_HASH_MISMATCH'))});
 test('缺失收据会失败',()=>assert.equal(verifyBuild(dir()).valid,false));
+test('a verified export owns its files even when temporary external copies have matching bytes', t => {
+  const directory = dir();
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const output = path.join(directory, 'output');
+  buildProject(req(output, ['web-release']));
+  const checks = [
+    ['web-release/index.html', 'FILE_NOT_REGULAR'],
+    ['asset-manifest.json', 'CORE_FILE_NOT_REGULAR'],
+    ['build-receipt.json', 'BUILD_ARTIFACT_NOT_REGULAR_FILE'],
+  ];
+  for (const [relativePath, code] of checks) {
+    const file = path.join(output, relativePath);
+    const detached = path.join(directory, path.basename(file));
+    const link = `${file}.test-link`;
+    fs.copyFileSync(file, detached);
+    try { fs.symlinkSync(detached, link, 'file'); }
+    catch (error) {
+      if (process.platform === 'win32' && error.code === 'EPERM') return t.skip('Windows symbolic link privileges unavailable');
+      throw error;
+    }
+    fs.rmSync(file);
+    fs.renameSync(link, file);
+    const verification = verifyBuild(output);
+    assert.equal(verification.valid, false);
+    assert.ok(verification.errors.some(problem => problem.code === code));
+    fs.rmSync(file);
+    fs.copyFileSync(detached, file);
+  }
+  assert.equal(verifyBuild(output).valid, true);
+});
+
+test('target receipts use portable relative paths', t => {
+  const output = dir();
+  t.after(() => fs.rmSync(output, { recursive: true, force: true }));
+  buildProject(req(output, ['web-release']));
+  const target = path.join(output, 'web-release');
+  const receiptFile = path.join(target, 'target-receipt.json');
+  const receipt = readJson(receiptFile);
+  const entry = receipt.files.find(file => file.path === 'index.html');
+  entry.path = 'unused/../index.html';
+  writeJson(receiptFile, seal(receipt, 'target_root'));
+  assert.ok(verifyTarget(target).errors.some(problem => problem.code === 'FILE_PATH_INVALID'));
+});
+
 test('不同输出目录目标根一致',()=>{const a=buildProject(req(dir())),b=buildProject(req(dir()));assert.equal(a.targets[0].target_root,b.targets[0].target_root)});
 test('不同输出目录构建键一致',()=>{const a=buildProject(req(dir())),b=buildProject(req(dir()));assert.equal(a.build_key,b.build_key)});
 test('请求根可因路径不同而不同',()=>{const a=req(dir()),b=req(dir());assert.notEqual(a.request_root,b.request_root)});
