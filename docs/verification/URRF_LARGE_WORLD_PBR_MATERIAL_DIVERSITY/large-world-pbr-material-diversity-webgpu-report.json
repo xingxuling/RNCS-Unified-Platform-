@@ -1,15 +1,15 @@
 {
   "format": "urrf.large-world-pbr-material-diversity-webgpu-report.v0.1",
   "world_id": "world:urrf-large-world-pbr-material-diversity",
-  "source_scene_root": "004365b3f09df15635dba2f8d2071cd5b42a28e532330860e4262e30c80794ff",
-  "contact_source_reality_root": "7a7614b10e51ec8c43a6f45e7bed4e7310884d061d73d7038e904ebd75f1f0c2",
-  "selection_root": "ae8267e7026961687d6564d15f855cd78a6e1e5945b1317136cd42634ddf138f",
-  "bundle_root": "1d74e1ee05071baf389560e287485db7cd04d5c22fef3114d0c780a82b09d459",
+  "source_scene_root": "ed56658e124d71d0f2ad4495aedc6f84b6228c2be58ff108b17644e1054a938d",
+  "contact_source_reality_root": "e6742acd62cb85a758e28c9169690da92d2bae0752578468cc9de2e755508f0b",
+  "selection_root": "ce070fdb4d2e177d7cf13cc123bc3c28385df21a9315ab130d346521686f4841",
+  "bundle_root": "6ce3c38d07f359af7a57fa25f1b6944f925043d2a256437c9311b06499ecbff8",
   "selected_asset_count": 8,
   "texture_count": 32,
   "material_count": 8,
   "material_texture_bindings": 40,
-  "frame_root": "b16de7da5ef7fcc307ed0ee79cb824aad1c293ce5260ca7283d075c3319004fc",
+  "frame_root": "5999363ee4e54b7749df2b35afc7c841a7a29989fa4494ce9de33c4402126b93",
   "pixel_root": "7879a7fba41761f0c501f450c1188b17e1440aef59db0634e113e51e6078b871",
   "draw_calls": 8,
   "triangles": 466,
@@ -30,5 +30,5 @@
     "authoritative": false
   },
   "notes": "Candidate-only local Chromium WebGPU execution of the same multi-asset PBR contact scene. Browser receipt is host-specific and does not prove target-device performance, physical VRAM residency, BasisU supercompression, CDN delivery, or AAA art quality.",
-  "report_root": "712fdbc321b61f8e1fb92fce757a772e8cf920f19bb0e9228fddd2c66138b9a8"
+  "report_root": "79f6b1dacf7db0b79f69bbf4beaca89cf6b9b1ab13e4423a882c6829e3c6af5b"
 }

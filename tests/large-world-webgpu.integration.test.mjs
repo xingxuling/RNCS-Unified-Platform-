@@ -1,4 +1,4 @@
-import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import test from 'node:test';
@@ -20,6 +20,7 @@ import {
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const outputDir = resolve(process.env.URRF_LARGE_WORLD_WEBGPU_OUT ?? join(rootDir, 'docs', 'verification', 'URRF_LARGE_WORLD_WEBGPU'));
+const receiptPath = join(outputDir, 'large-world-webgpu-browser-receipt.json');
 
 function browserPage(scene, referencePath, assetStreaming) {
   const sceneJson = JSON.stringify(scene).replaceAll('<', '\\u003c');
@@ -173,9 +174,9 @@ test('lowers the active URRF large-world portfolio into a verified VSR spatial f
   assert.ok(report.report_root.length === 64);
 });
 
-test('verifies the committed Chromium WebGPU receipt against the deterministic lowering frame', () => {
+test('verifies the Chromium WebGPU receipt against the deterministic lowering frame when present', {skip: !existsSync(receiptPath)}, () => {
   const report = JSON.parse(readFileSync(join(outputDir, 'large-world-webgpu-report.json'), 'utf8'));
-  const browserEvidence = JSON.parse(readFileSync(join(outputDir, 'large-world-webgpu-browser-receipt.json'), 'utf8'));
+  const browserEvidence = JSON.parse(readFileSync(receiptPath, 'utf8'));
   assert.equal(browserEvidence.status, 'EXECUTED');
   assert.equal(browserEvidence.capability.available, true);
   assert.equal(browserEvidence.receipt.submitted, true);

@@ -23442,7 +23442,7 @@
     "worldId": "world:urrf-large-world-working-set-budget-webgpu",
     "generation": 1,
     "realityRoot": "67920bea18af06ea8883a9389f5caaf1d534f0da887b958b67bdac58d2553c60",
-    "evidenceRoot": "564d05e7d3adf432387a4364d08d7ca4b1fdf9a73ef5ffc705df0692a6d0cc0c"
+    "evidenceRoot": "2c8087f7ef99168729665ca403e780d023bdb93cea8cb782c32c8d7d32bda6a7"
   },
   "assets": [
     {
@@ -23588,7 +23588,7 @@
     "generation": 1,
     "region_root": "d226deae7ec65f5190241d95402869b229e88cbd7255ce427aa6ebc99de9e666",
     "world_root": "67920bea18af06ea8883a9389f5caaf1d534f0da887b958b67bdac58d2553c60",
-    "selection_root": "c3a56f4857a1f5a1a51d393bc2ec90ce476c61c78001558f2300552a880cca8e",
+    "selection_root": "ff48550f4cd09ce2ee29dba9f7b53d5275952afc4241726fec52d813621ce2a1",
     "resource_governor_plan_root": null,
     "resource_governor_power_mode": null,
     "resource_governor_load_shedding_level": null,
@@ -23705,5 +23705,5 @@
       "rncs_authority_required": true
     }
   },
-  "scene_root": "49879c9e48e28f62dddc6e30a5c23c4a0e9567f5a81314964608814755d6e384"
+  "scene_root": "893d5a09fcaa89ba6e3dcde0b767e31f98964790840b5b315837726562539e76"
 }

@@ -4,10 +4,10 @@
   "evidence_level": "LOCAL_RUNTIME_CPU_REFERENCE_AND_CHROMIUM_WEBGPU",
   "world_id": "world:urrf-large-world-working-set-budget-webgpu",
   "region_root": "d226deae7ec65f5190241d95402869b229e88cbd7255ce427aa6ebc99de9e666",
-  "stream_root": "c255f792f50c2122f2ff45b8532b6b5aadd6a66ffac5b9e0c7d627188096304a",
-  "selection_root": "c3a56f4857a1f5a1a51d393bc2ec90ce476c61c78001558f2300552a880cca8e",
-  "scene_root": "49879c9e48e28f62dddc6e30a5c23c4a0e9567f5a81314964608814755d6e384",
-  "frame_root": "0ff1611f5cc60373d8ad038f9a1bfadfa7ddf4ebcbc1fa966b2ec7d978e5af50",
+  "stream_root": "e724ddb997010de040760f7aa531c1e21eef5e3ea6b4516e019f59c238d46e02",
+  "selection_root": "ff48550f4cd09ce2ee29dba9f7b53d5275952afc4241726fec52d813621ce2a1",
+  "scene_root": "893d5a09fcaa89ba6e3dcde0b767e31f98964790840b5b315837726562539e76",
+  "frame_root": "f1e4397377e875f3871eda36cf9d1150e14ad58de93d5b64401aa1e5f5a5e60b",
   "geometry_root": "9921168c1098da3754ef9d8b81f193904d3475cf3f17f1ce6d06ce4a049954a2",
   "material_root": "a32c35a665fc4e50645894c0a5833ba1cdc01515ce3b5c04fba29248f2282d9a",
   "environment_root": "99ca6bd99b30d6a0f724a842c8fc2161a0354464b4158a42adf120063a333154",
@@ -62,16 +62,16 @@
     "height": 540,
     "triangles": 2336,
     "draw_calls": 23,
-    "frame_root": "0ff1611f5cc60373d8ad038f9a1bfadfa7ddf4ebcbc1fa966b2ec7d978e5af50",
+    "frame_root": "f1e4397377e875f3871eda36cf9d1150e14ad58de93d5b64401aa1e5f5a5e60b",
     "pixel_root": "5743c24c2bc226db26d4fc49550e6e7d3fb5ecd86c8791bdad4c9b6c08e09b74"
   },
   "browser_execution": "EXECUTED",
   "browser_receipt": {
     "path": "large-world-working-set-budget-webgpu-browser-receipt.json",
-    "frame_root": "0ff1611f5cc60373d8ad038f9a1bfadfa7ddf4ebcbc1fa966b2ec7d978e5af50",
+    "frame_root": "f1e4397377e875f3871eda36cf9d1150e14ad58de93d5b64401aa1e5f5a5e60b",
     "draw_calls": 23,
     "triangles": 2336,
-    "receipt_root": "bfda05a12b6980eed042cb9e0d32ac9800e9456b89e80f39b5e61cd684db653d",
+    "receipt_root": "98a36c923d181d8cfbe59b25949020587228a4838db59694c15f79af3f4a5db1",
     "submitted": true,
     "device_lost": false
   },
@@ -92,5 +92,5 @@
     "canonical_write_authorized": false
   },
   "notes": "The same rooted mixed-quality working-set selection is lowered to a VSR CPU reference and, when the committed local receipt is present, an actual Chromium WebGPU executor. This is machine-local execution evidence; it is not a target-device performance grade, distributed scheduler proof, AAA asset claim, or canonical-world write.",
-  "report_root": "19eadf3f943d912795780978bb75ce0d2c0c6194a7380c498c21b52a8f60297c"
+  "report_root": "82f078ecc6b4b3b1505d664deb5e2282165c3dddc85fe4a4624d6debae3a152a"
 }
