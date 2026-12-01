@@ -10,8 +10,10 @@ has completed:
 4. `commit()` performs the canonical RFE commit and only then invokes the
    optional world projector or network runtime adapter.
 
-`rollback()` withdraws a pre-commit candidate. A committed transition cannot
-be silently undone; it requires a compensating transition.
+`rollback()` withdraws a pre-commit candidate. Once the commit envelope is
+sealed, the session reports `committing` while its adapters run. A sealed
+commit requires a compensating transition to undo. A failed adapter leaves
+the sealed envelope available in `commit_partial` for reconciliation.
 
 The package intentionally accepts a `networkRuntime` adapter instead of
 embedding a particular transport. The adapter must expose

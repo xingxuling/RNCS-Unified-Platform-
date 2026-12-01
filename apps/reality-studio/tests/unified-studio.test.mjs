@@ -43,7 +43,10 @@ test('governed live update keeps runtime inert until explicit commit',async()=>{
   await assert.rejects(()=>s.commitLiveUpdate({candidateId:candidate.candidate_id,confirmed:true}),/LIVE_UPDATE_COMMIT_PHASE_INVALID/);
   const authorized=s.authorizeLiveUpdate({candidateId:candidate.candidate_id,resolver:'subject:test-editor',reason:'test approval'});assert.equal(authorized.phase,'authorized');
   await assert.rejects(()=>s.commitLiveUpdate({candidateId:candidate.candidate_id}),/LIVE_UPDATE_CONFIRMATION_REQUIRED/);
-  const committed=await s.commitLiveUpdate({candidateId:candidate.candidate_id,confirmed:true});
+  const pending=s.commitLiveUpdate({candidateId:candidate.candidate_id,confirmed:true});
+  assert.throws(()=>s.rollbackLiveUpdate({candidateId:candidate.candidate_id}),/LIVE_UPDATE_COMMITTED_REQUIRES_COMPENSATING_TRANSITION/);
+  await assert.rejects(()=>s.commitLiveUpdate({candidateId:candidate.candidate_id,confirmed:true}),/LIVE_UPDATE_COMMIT_PHASE_INVALID/);
+  const committed=await pending;
   assert.equal(committed.live_update.phase,'committed');assert.equal(committed.behavior.program.identity.title,'受控热更新');assert.equal(committed.behavior.runtime.tick,before.behavior.runtime.tick);assert.equal(committed.behavior.runtime.entities.player.variables.x,beforeX);assert.equal(committed.live_update.verification.valid,true);assert.equal(committed.live_update_commit.snapshot.generation,1);assert.equal(committed.live_update_manifest.manifest_root.length,64);
 });
 test('live update rejects a stale runtime base',()=>{const s=new UnifiedManufacturingSession(project());const candidate=s.proposeLiveUpdate({patches:[{op:'set',path:'identity.title',value:'过期候选'}]});s.step({move_right:true});assert.throws(()=>s.authorizeLiveUpdate({candidateId:candidate.candidate_id,resolver:'subject:test-editor'}),/LIVE_UPDATE_BASE_STALE/)});

@@ -110,6 +110,36 @@ test('engine session rejects commit before authority and supports rollback', asy
   assert.equal(rollback.rollback_root.length, 64);
 });
 
+test('a sealed commit fences concurrent commit and rollback while applying effects', async () => {
+  const session = createRealityEngineSession({ realityId: 'reality:test-engine-session', generationRoot: '6'.repeat(64) });
+  session.propose(proposalInput('6'.repeat(64)));
+  session.simulate({ afterStateRoot: targetRoot });
+  session.authorize({ resolver: 'subject:test-root' });
+
+  let releaseApply;
+  const gate = new Promise(resolve => { releaseApply = resolve; });
+  let applyCount = 0;
+  const pending = session.commit({ apply: async () => {
+    applyCount += 1;
+    await gate;
+    return { stateRoot: targetRoot };
+  } });
+  try {
+    assert.equal(session.snapshot().status, 'committing');
+    assert.equal(session.snapshot().envelope.phase, 'committed');
+    assert.throws(() => session.rollback(), { code: 'ENGINE_COMMITTED_REQUIRES_COMPENSATING_TRANSITION' });
+    await assert.rejects(() => session.commit(), { code: 'ENGINE_COMMIT_PHASE_INVALID' });
+  } finally {
+    releaseApply();
+    await pending;
+  }
+
+  assert.equal(applyCount, 1);
+  assert.equal(session.status, 'committed');
+  assert.equal(session.events.some(event => event.type === 'candidate.rolled-back'), false);
+  assert.equal(session.verify().valid, true);
+});
+
 test('session snapshot root is deterministic for fixed inputs', () => {
   const make = () => {
     const session = createRealityEngineSession({

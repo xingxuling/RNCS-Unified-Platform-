@@ -329,6 +329,7 @@ export class RealityEngineSession {
       throw error;
     }
     this.envelope = committed;
+    this.status = 'committing';
     try {
       const applied = typeof apply === 'function'
         ? await apply({
@@ -378,7 +379,7 @@ export class RealityEngineSession {
   }
 
   rollback({ reason = 'candidate-withdrawn' } = {}) {
-    requireCondition(this.status !== 'committed' && this.status !== 'commit_partial', 'ENGINE_COMMITTED_REQUIRES_COMPENSATING_TRANSITION');
+    requireCondition(this.envelope?.phase !== 'committed', 'ENGINE_COMMITTED_REQUIRES_COMPENSATING_TRANSITION');
     const rollback = {
       format: ENGINE_ROLLBACK_FORMAT,
       session_id: this.session_id,

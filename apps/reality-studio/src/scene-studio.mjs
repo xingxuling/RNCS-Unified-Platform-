@@ -531,7 +531,7 @@ export class UnifiedManufacturingSession{
   }
   rollbackLiveUpdate({candidateId,reason='candidate-withdrawn'}={}){
     const record=this._liveUpdateCandidate(candidateId);
-    if(record.engine.status==='committed'||record.engine.status==='commit_partial')throw new StudioError('LIVE_UPDATE_COMMITTED_REQUIRES_COMPENSATING_TRANSITION');
+    if(record.engine.envelope?.phase==='committed')throw new StudioError('LIVE_UPDATE_COMMITTED_REQUIRES_COMPENSATING_TRANSITION');
     const result=record.engine.rollback({reason});
     this.record('live-update.rolled-back',{candidate_id:record.candidate_id,reason});
     return{...liveUpdateView(record),rollback:result};
