@@ -330,6 +330,7 @@ function createDeclaration(project, options = {}) {
       id: requiredText(fixture.id, 'STUDIO_WB_FIXTURE_ID_INVALID', `Studio body ${body.id} has an invalid fixture id`),
       shape: mapShape(fixture.shape, body.id, fixture.id),
       ...(fixture.localPosition ? { localPositionMm: mapVector3(fixture.localPosition, 'STUDIO_WB_LOCAL_POSITION_INVALID', `Studio fixture ${fixture.id} has invalid local position`) } : {}),
+      ...(fixture.materialId == null ? {} : {materialId: fixture.materialId}),
       ...(fixture.sensor === undefined ? {} : { sensor: Boolean(fixture.sensor) }),
       ...(fixture.bodyZone === undefined ? {} : { bodyZone: String(fixture.bodyZone) }),
       ...(fixture.collisionFilter === undefined ? {} : { collisionFilter: clone(fixture.collisionFilter) }),
@@ -467,6 +468,7 @@ function createDeclaration(project, options = {}) {
     assets: declarationAssets,
     entities,
     ...(sourceWorld.joints?.length ? {joints: clone(sourceWorld.joints)} : {}),
+    ...(sourceWorld.materials?.length ? {materials: clone(sourceWorld.materials)} : {}),
     observers: [],
     events: authoredEvents,
     renderGraphs: [],
@@ -558,7 +560,7 @@ function requireStudioWorldBodyCandidate(bundle) {
 
 function aetherFixture(fixture, source) {
   const rsr = compileRsrFixture(fixture);
-  const materialId = fixture.materialId ?? source?.materialId ?? undefined;
+  const materialId = rsr.materialId ?? source?.materialId ?? undefined;
   return {
     fixture_id: rsr.id,
     shape: rsr.shape,
@@ -765,9 +767,10 @@ function aetherJointBindings(bundle) {
 
 function aetherWorldCollections(bundle) {
   const {material_count: materialCount = 0, materials, listener_count: listenerCount = 0, listeners} = bundle.sidecar.preserved_source_facets ?? {};
-  const anchor = bundle.worldBody.ir.physicalBodyState.bodies.map(body => body.entityId).sort()[0];
+  const state = bundle.worldBody.ir.physicalBodyState;
+  const anchor = state.bodies.map(body => body.entityId).sort()[0];
   const items = [
-    {fragmentId: 'spatial.materials', expected: materialCount, data: Array.isArray(materials) ? materials : [], gap: 'RCL_GAP_WB_AETHER_MATERIAL_FACETS'},
+    {fragmentId: 'spatial.materials', expected: state.materials?.length ?? materialCount, data: state.materials ?? (Array.isArray(materials) ? materials : []), gap: 'RCL_GAP_WB_AETHER_MATERIAL_FACETS'},
     {fragmentId: 'spatial.listeners', expected: listenerCount, data: Array.isArray(listeners) ? listeners : [], gap: 'RCL_GAP_WB_AETHER_LISTENER_FACETS'},
   ];
   const ready = item => item.expected === item.data.length && (item.data.length === 0 || Boolean(anchor));

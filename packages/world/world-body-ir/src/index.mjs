@@ -314,6 +314,25 @@ function validatePhysicalJoints(state, bodies, errors) {
   }
 }
 
+function validatePhysicalMaterials(state, errors) {
+  if (state.materials === undefined) return;
+  const path = '/physicalBodyState/materials';
+  const coefficients = ['densityQ', 'frictionQ', 'restitutionQ'];
+  const signals = ['impactSound', 'impactHaptic'];
+  const allowed = new Set(['id', ...coefficients, ...signals]);
+  for (const [id, material] of unique(state.materials, path, 'id', errors)) {
+    for (const field of Object.keys(material)) {
+      push(errors, allowed.has(field), 'WBIR_MATERIAL_FIELD_INVALID', `${path}/${id}/${field}`, 'field is not part of the RSR material contract');
+    }
+    for (const field of coefficients) {
+      if (material[field] !== undefined) push(errors, Number.isSafeInteger(material[field]), 'WBIR_MATERIAL_INTEGER_REQUIRED', `${path}/${id}/${field}`, 'expected a safe integer');
+    }
+    for (const field of signals) {
+      if (material[field] !== undefined) push(errors, typeof material[field] === 'string', 'WBIR_MATERIAL_SIGNAL_INVALID', `${path}/${id}/${field}`, 'expected a cue string');
+    }
+  }
+}
+
 function validatePhysical(ir, errors) {
   const state = ir.physicalBodyState;
   if (!isRecord(state)) return new Map();
@@ -383,6 +402,7 @@ function validatePhysical(ir, errors) {
         'WBIR_HEIGHTFIELD_BODY_INVALID', shapePath, 'RSR heightfields require an unrotated static body or a kinematic body with fixed rotation');
       }
       if (fixture.localPositionMm !== undefined) validateVector3(fixture.localPositionMm, `/physicalBodyState/bodies/${id}/fixtures/${fixtureId}/localPositionMm`, errors);
+      if (fixture.materialId !== undefined) validateId(fixture.materialId, `/physicalBodyState/bodies/${id}/fixtures/${fixtureId}/materialId`, errors);
       if (fixture.oneWay !== undefined) {
         const path = `/physicalBodyState/bodies/${id}/fixtures/${fixtureId}/oneWay`;
         const rule = fixture.oneWay;
@@ -401,6 +421,7 @@ function validatePhysical(ir, errors) {
     }
   }
   validatePhysicalJoints(state, bodies, errors);
+  validatePhysicalMaterials(state, errors);
   return bodies;
 }
 
@@ -658,9 +679,12 @@ function normalizeWorldCollections(value) {
     fixtures: sortBy(body.fixtures, item => item.id),
     ...(body.tags === undefined ? {} : { tags: sortBy(body.tags, item => item) }),
   }));
-  if (Array.isArray(output.physicalBodyState.joints)) {
-    if (output.physicalBodyState.joints.length === 0) delete output.physicalBodyState.joints;
-    else output.physicalBodyState.joints = sortBy(output.physicalBodyState.joints, item => item?.id);
+  for (const field of ['joints', 'materials']) {
+    const collection = output.physicalBodyState[field];
+    if (Array.isArray(collection)) {
+      if (collection.length === 0) delete output.physicalBodyState[field];
+      else output.physicalBodyState[field] = sortBy(collection, item => item?.id);
+    }
   }
   output.visualBodyState.bodies = sortBy(output.visualBodyState.bodies, item => item.id).map(body => ({
     ...body,

@@ -52,6 +52,7 @@ export function worldBodyToRsrReferenceState(ir) {
     tickHz: ir.temporalPresentationState.clock.tickHz,
     sourceAuthorityRoot: ir.authorityState.sourceRealityRoot,
     bodies: sortById(ir.physicalBodyState.bodies).map(body => canonicalClone(body)),
+    ...(ir.physicalBodyState.materials === undefined ? {} : {materials: sortById(ir.physicalBodyState.materials)}),
     eventKeys: ir.worldEventState.events.map(event => event.exactlyOnceKey).sort(),
   });
 }

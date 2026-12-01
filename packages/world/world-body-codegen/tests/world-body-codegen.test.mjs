@@ -133,6 +133,25 @@ test('generated body settings reach the RSR dynamics and snapshot', () => {
   assert.ok(baseline.velocity.y < 0);
 });
 
+test('an authored fixture material reaches the real RSR contact audio event', () => {
+  const input = structuredClone(declaration);
+  const hero = input.entities.find(entity => entity.physical?.bodyId === 'body:hero');
+  const floor = input.entities.find(entity => entity.physical?.bodyId === 'body:floor');
+  hero.physical.positionMm.y = 980;
+  hero.physical.linearVelocityMmPerSecond.y = -2500;
+  floor.physical.fixtures[0].materialId = 'material:stone';
+  input.materials = [{id: 'material:stone', frictionQ: 620_000, impactSound: 'impact.studio-surface'}];
+  const compilation = compileWorldDeclaration(input);
+  const config = compileRsrWorldConfig(compilation, input);
+  assert.deepEqual(config.materials, input.materials);
+  assert.equal(config.bodies.find(body => body.id === 'body:floor').fixtures[0].materialId, 'material:stone');
+  const snapshot = new SpatialEmbodimentWorld(config).step().snapshot;
+  assert.deepEqual(snapshot.materials, input.materials);
+  assert.ok(snapshot.events.some(event => event.kind === 'spatial-audio' && event.cue === 'impact.studio-surface'));
+  const control = new SpatialEmbodimentWorld({...config, materials: []}).step().snapshot;
+  assert.ok(control.events.some(event => event.kind === 'spatial-audio' && event.cue === 'impact.generic'));
+});
+
 test('generated RCL artifact compiles with the repository real RCL compiler', () => {
   const bundle = generateWorldBodyArtifacts(declaration);
   const source = bundle.artifacts.find(item => item.path.endsWith('.rcl')).content;

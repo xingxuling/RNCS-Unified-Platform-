@@ -45,6 +45,7 @@
       }
     },
     "joints": { "type": "array", "items": { "type": "object" } },
+    "materials": { "type": "array", "items": { "type": "object" } },
     "events": { "type": "array", "items": { "type": "object" } },
     "renderGraphs": { "type": "array", "items": { "type": "object" } }
   },

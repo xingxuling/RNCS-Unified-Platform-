@@ -36,6 +36,7 @@ function fixtureFromDeclaration(fixture) {
     id: fixture.id,
     shape: fixture.shape,
     ...(fixture.localPositionMm === undefined ? {} : { localPositionMm: fixture.localPositionMm }),
+    ...(fixture.materialId === undefined ? {} : {materialId: fixture.materialId}),
     ...(fixture.sensor === undefined ? {} : { sensor: fixture.sensor }),
     ...(fixture.bodyZone === undefined ? {} : { bodyZone: fixture.bodyZone }),
     ...(fixture.collisionFilter === undefined ? {} : { collisionFilter: fixture.collisionFilter }),
@@ -155,7 +156,11 @@ export function compileWorldDeclaration(declaration) {
       ...(world.proposalRoot === undefined ? {} : { proposalRoot: world.proposalRoot }),
       ...(world.commitRoot === undefined ? {} : { commitRoot: world.commitRoot }),
     },
-    physicalBodyState: { bodies: physicalBodies, ...(declaration.joints === undefined ? {} : {joints: declaration.joints}) },
+    physicalBodyState: {
+      bodies: physicalBodies,
+      ...(declaration.joints === undefined ? {} : {joints: declaration.joints}),
+      ...(declaration.materials === undefined ? {} : {materials: declaration.materials}),
+    },
     visualBodyState: { bodies: visualBodies },
     temporalPresentationState: { clock: { tick: world.tick, tickHz: world.tickHz }, policies },
     assetState: { assets: declaration.assets ?? [] },
@@ -194,6 +199,7 @@ export function compileRsrFixture(fixture) {
     id: fixture.id,
     shape: compileRsrFixtureShape(fixture.shape),
     ...(fixture.localPositionMm === undefined ? {} : {localPosition: fixture.localPositionMm}),
+    ...(fixture.materialId === undefined ? {} : {materialId: fixture.materialId}),
     ...(fixture.sensor === undefined ? {} : {sensor: fixture.sensor}),
     ...(fixture.collisionFilter === undefined ? {} : {categoryBits: fixture.collisionFilter.categoryBits, maskBits: fixture.collisionFilter.maskBits}),
     ...(fixture.bodyZone === undefined ? {} : {bodyZone: fixture.bodyZone}),
@@ -219,6 +225,7 @@ export function compileRsrWorldConfig(compilation, declaration) {
     ...(declaration.world.solver?.broadPhaseCellSize === undefined ? {} : {broadPhaseCellSize: declaration.world.solver.broadPhaseCellSize}),
     ...(declaration.world.solver?.contactPersistenceDistance === undefined ? {} : {contactPersistenceDistance: declaration.world.solver.contactPersistenceDistance}),
     ...(ir.physicalBodyState.joints === undefined ? {} : {joints: ir.physicalBodyState.joints}),
+    ...(ir.physicalBodyState.materials === undefined ? {} : {materials: ir.physicalBodyState.materials}),
     bodies: ir.physicalBodyState.bodies.map(body => ({
       id: body.id,
       kind: body.kind,
@@ -396,7 +403,8 @@ test('generated specialization roots and rollback/network runtime close', () => 
   assert.equal(visualBindings.length, ${ir.bodyMaps.length});
   assert.equal(temporalBindings.length, ${ir.bodyMaps.length});
   const authority = new SpatialEmbodimentWorld(rsrWorldConfig).snapshot();${ir.physicalBodyState.joints ? `
-  assert.deepEqual(authority.joints.map(({id}) => id).sort(), ${JSON.stringify(ir.physicalBodyState.joints.map(joint => joint.id).sort())});` : ''}
+  assert.deepEqual(authority.joints.map(({id}) => id).sort(), ${JSON.stringify(ir.physicalBodyState.joints.map(joint => joint.id).sort())});` : ''}${ir.physicalBodyState.materials ? `
+  assert.deepEqual(authority.materials.map(({id}) => id).sort(), ${JSON.stringify(ir.physicalBodyState.materials.map(material => material.id).sort())});` : ''}
   const frame = createAuthoritativeStateFrame(authority, { reason: 'generated-runtime-test' });
   const snapshot = createRollbackSnapshot(frame);
   const serialized = serializeNetworkSnapshot(frame);
@@ -453,6 +461,7 @@ export function generateWorldBodyArtifacts(declaration) {
       entityCount: ir.bodyMaps.length,
       physicalBodyCount: ir.physicalBodyState.bodies.length,
       ...(ir.physicalBodyState.joints === undefined ? {} : {physicalJointCount: ir.physicalBodyState.joints.length}),
+      ...(ir.physicalBodyState.materials === undefined ? {} : {physicalMaterialCount: ir.physicalBodyState.materials.length}),
       visualBodyCount: ir.visualBodyState.bodies.length,
       generatedBindingCount: bindings.length,
       eventRouteCount: ir.worldEventState.events.reduce((count, event) => count + event.routes.length, 0),

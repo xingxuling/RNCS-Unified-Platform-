@@ -160,6 +160,7 @@
         "id": { "$ref": "#/$defs/id" },
         "shape": { "$ref": "#/$defs/shape" },
         "localPositionMm": { "$ref": "#/$defs/vector3" },
+        "materialId": { "$ref": "#/$defs/id" },
         "sensor": { "type": "boolean" },
         "bodyZone": { "$ref": "#/$defs/id" },
         "oneWay": {
@@ -261,6 +262,19 @@
       ],
       "unevaluatedProperties": false
     },
+    "physicalMaterial": {
+      "type": "object",
+      "required": ["id"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "densityQ": { "type": "integer" },
+        "frictionQ": { "type": "integer" },
+        "restitutionQ": { "type": "integer" },
+        "impactSound": { "type": "string" },
+        "impactHaptic": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
     "physicalBodyState": {
       "type": "object",
       "required": ["format", "coordinateSystem", "positionUnit", "bodies"],
@@ -269,7 +283,8 @@
         "coordinateSystem": { "const": "right-handed-y-up" },
         "positionUnit": { "const": "millimetre" },
         "bodies": { "type": "array", "items": { "$ref": "#/$defs/physicalBody" } },
-        "joints": { "type": "array", "items": { "$ref": "#/$defs/physicalJoint" } }
+        "joints": { "type": "array", "items": { "$ref": "#/$defs/physicalJoint" } },
+        "materials": { "type": "array", "items": { "$ref": "#/$defs/physicalMaterial" } }
       },
       "additionalProperties": false
     },
