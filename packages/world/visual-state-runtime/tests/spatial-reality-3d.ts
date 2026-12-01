@@ -183,6 +183,7 @@ test('direct reference pixels match the PNG and preserve frame roots with tempor
   assert.deepEqual([direct.width,direct.height],[decoded.width,decoded.height]);
   assert.deepEqual(direct.pixels,Uint8Array.from(decoded.data));
   assert.equal(direct.pixelRoot,archive.pixelRoot);
+  assert.equal(direct.pixelRoot,cryptographicHash([...decoded.data]));
   assert.equal(direct.framePlan.frameRoot,archive.framePlan.frameRoot);
   assert.deepEqual(direct.depthRange,archive.depthRange);
 });
