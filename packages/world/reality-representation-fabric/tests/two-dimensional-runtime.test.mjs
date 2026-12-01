@@ -107,4 +107,12 @@ test('keeps partial materialization explicit when a 2D provider has no runtime a
   assert.equal(receipt.layers.find(layer => layer.representation_kind === URRF_2D_DVG_KIND).status, 'NOT_EXECUTED');
   assert.equal(receipt.layers.find(layer => layer.representation_kind === URRF_2D_PPD_KIND).status, 'EXECUTED');
   assert.equal(verifyUrrf2DCompositionReceipt(receipt).valid, true);
+
+  const {receipt_root, ...payload} = receipt;
+  const misstatedStatus = {...payload, status: 'EXECUTED'};
+  const statusVerification = verifyUrrf2DCompositionReceipt({...misstatedStatus, receipt_root: rootHash(misstatedStatus)});
+  assert.ok(statusVerification.errors.includes('URRF_2D_COMPOSITION_RECEIPT_LAYER_STATUS_MISMATCH'));
+  const staleOutput = {...payload, output_root: '0'.repeat(64)};
+  const outputVerification = verifyUrrf2DCompositionReceipt({...staleOutput, receipt_root: rootHash(staleOutput)});
+  assert.ok(outputVerification.errors.includes('URRF_2D_COMPOSITION_RECEIPT_OUTPUT_ROOT_MISMATCH'));
 });

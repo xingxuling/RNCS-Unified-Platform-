@@ -300,6 +300,19 @@ export function planUrrf2DWorkingSet(scene, input = {}) {
   return {...base, plan_root: rootHash(base)};
 }
 
+function summarizeComposition(sceneRoot, layers) {
+  const successful = layers.filter(layer => layer.status === 'EXECUTED');
+  const failed = layers.some(layer => layer.status === 'FAILED');
+  const outputRoot = successful.length ? rootHash({
+    scene_root: sceneRoot,
+    layers: successful.map(({layer_id, output_root, blend_mode, opacity_ppm}) => ({layer_id, output_root, blend_mode, opacity_ppm}))
+  }) : null;
+  return {
+    status: failed ? 'FAILED' : (successful.length === layers.length ? 'EXECUTED' : 'PARTIAL'),
+    output_root: outputRoot
+  };
+}
+
 export async function materializeUrrf2DScene(fabric, scene, input = {}) {
   fail(fabric && typeof fabric.materialize === 'function' && typeof fabric.getRealityObject === 'function', 'URRF_2D_FABRIC_RUNTIME_REQUIRED');
   const plan = planUrrf2DWorkingSet(scene, input);
@@ -338,9 +351,6 @@ export async function materializeUrrf2DScene(fabric, scene, input = {}) {
       failure: clone(receipt.failure)
     });
   }
-  const failed = receipts.filter(item => item.status === 'FAILED');
-  const executed = receipts.filter(item => item.status === 'EXECUTED');
-  const outputRoot = executed.length > 0 ? rootHash({scene_root: scene.scene_root, layers: executed.map(item => ({layer_id: item.layer_id, output_root: item.output_root, blend_mode: item.blend_mode, opacity_ppm: item.opacity_ppm}))}) : null;
   const base = {
     format: URRF_2D_COMPOSITION_RECEIPT_FORMAT,
     version: URRF_2D_RUNTIME_VERSION,
@@ -350,8 +360,7 @@ export async function materializeUrrf2DScene(fabric, scene, input = {}) {
     active_object_ids: [...plan.active_object_ids],
     deferred_object_ids: [...plan.deferred_object_ids],
     layers: receipts,
-    status: failed.length > 0 ? 'FAILED' : (executed.length === receipts.length ? 'EXECUTED' : 'PARTIAL'),
-    output_root: outputRoot,
+    ...summarizeComposition(scene.scene_root, receipts),
     authority: {
       provider_can_write_authoritative_world_state: false,
       rncs_authority_required: true,
@@ -377,7 +386,22 @@ export function verifyUrrf2DCompositionReceipt(receipt) {
     check(hex64(receipt.working_set_plan_root), 'URRF_2D_COMPOSITION_RECEIPT_PLAN_ROOT_INVALID');
     check(Array.isArray(receipt.layers), 'URRF_2D_COMPOSITION_RECEIPT_LAYERS_REQUIRED');
     check(['EXECUTED', 'PARTIAL', 'FAILED'].includes(receipt.status), 'URRF_2D_COMPOSITION_RECEIPT_STATUS_INVALID');
+    if (Array.isArray(receipt.layers)) {
+      const validLayers = receipt.layers.every(layer => layer && typeof layer.layer_id === 'string'
+        && hex64(layer.receipt_root)
+        && ['EXECUTED', 'FAILED', 'NOT_EXECUTED'].includes(layer.status)
+        && (layer.status === 'EXECUTED' ? hex64(layer.output_root) : layer.output_root === null)
+        && URRF_2D_BLEND_MODES.includes(layer.blend_mode)
+        && Number.isInteger(layer.opacity_ppm) && layer.opacity_ppm >= 0 && layer.opacity_ppm <= 1_000_000);
+      check(validLayers, 'URRF_2D_COMPOSITION_RECEIPT_LAYER_INVALID');
+      if (validLayers) {
+        const expected = summarizeComposition(receipt.scene_root, receipt.layers);
+        check(receipt.status === expected.status, 'URRF_2D_COMPOSITION_RECEIPT_LAYER_STATUS_MISMATCH');
+        check(receipt.output_root === expected.output_root, 'URRF_2D_COMPOSITION_RECEIPT_OUTPUT_ROOT_MISMATCH');
+      }
+    }
     check(receipt.authority?.provider_can_write_authoritative_world_state === false, 'URRF_2D_COMPOSITION_PROVIDER_AUTHORITY_ESCALATION');
+    check(receipt.authority?.rncs_authority_required === true, 'URRF_2D_COMPOSITION_RNCS_AUTHORITY_REQUIRED');
     check(receipt.authority?.canonical_state_mutation_allowed === false, 'URRF_2D_COMPOSITION_CANONICAL_MUTATION_ALLOWED');
     check(receipt.canonical_state_mutated === false, 'URRF_2D_COMPOSITION_CANONICAL_STATE_MUTATED');
     check(receipt.candidate_only === true && receipt.authoritative === false && receipt.commit_status === 'NOT_COMMITTED', 'URRF_2D_COMPOSITION_STATUS_INVALID');
