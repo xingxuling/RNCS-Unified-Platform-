@@ -112,6 +112,48 @@ function verifyListedFiles(directory, files, errors, prefix, requireSize = false
   }
 }
 
+const targetEntryFiles = {
+  'web-release': ['index.html', 'manifest.webmanifest', 'service-worker.js', 'build-data.js', 'runtime.js', 'rsr-runtime.js', 'spatial3d-runtime.js', 'vsr-runtime.js', 'ui-input-runtime.js', 'game.js'],
+  'web-single': [],
+  'windows-portable': ['app-manifest.json', '启动游戏.bat'],
+  'windows-native': ['app-manifest.json'],
+  'android-project': ['android-build-manifest.json', 'settings.gradle', 'build.gradle', 'app/build.gradle', 'app/src/main/AndroidManifest.xml', 'app/src/main/assets/index.html'],
+  'android-apk': ['android-build-manifest.json'],
+  'headless-server': ['server-manifest.json', 'package.json', 'server.mjs', 'verify-replay.mjs', 'project.json', 'runtime-evidence.json'],
+  'replay-bundle': ['replay-manifest.json', 'verify-replay.mjs', 'project.json', 'runtime-evidence.json'],
+};
+const targetManifestEntries = {
+  'windows-portable': {file: 'app-manifest.json', property: 'entry', suffix: '.html'},
+  'windows-native': {file: 'app-manifest.json', property: 'entry', suffix: '.exe'},
+  'android-apk': {file: 'android-build-manifest.json', property: 'artifact', suffix: '.apk'},
+};
+
+function verifyTargetEntrypoints(directory, receipt, errors) {
+  const { target } = receipt;
+  if (!Object.hasOwn(targetEntryFiles, target)) {
+    errors.push({code: 'TARGET_RECEIPT_TARGET_INVALID'});
+    return;
+  }
+  const listed = new Set(receipt.files.map(file => file?.path));
+  const missing = entry => errors.push({code: 'TARGET_ENTRYPOINT_NOT_LISTED', path: entry});
+  for (const required of targetEntryFiles[target]) if (!listed.has(required)) missing(required);
+  if (target === 'web-single' && !receipt.files.some(file => typeof file?.path === 'string' && file.path.endsWith('.html'))) missing('*.html');
+
+  const manifestEntry = targetManifestEntries[target];
+  if (manifestEntry && listed.has(manifestEntry.file)) {
+    const file = path.join(directory, manifestEntry.file);
+    if (fs.existsSync(file)) {
+      const manifest = readVerificationArtifact(file);
+      const entry = manifest[manifestEntry.property];
+      if (typeof entry !== 'string' || !entry.endsWith(manifestEntry.suffix) || !listed.has(entry)) missing(typeof entry === 'string' ? entry : manifestEntry.file);
+    }
+  }
+  if (target === 'headless-server' && listed.has('server-manifest.json')) {
+    const file = path.join(directory, 'server-manifest.json');
+    if (fs.existsSync(file) && readVerificationArtifact(file).network_compilation_root && !listed.has('network-world-compilation.json')) missing('network-world-compilation.json');
+  }
+}
+
 export function verifyTarget(dir) {
   return verifyArtifactSet(() => inspectTarget(verificationDirectory(dir)));
 }
@@ -120,7 +162,10 @@ function inspectTarget(dir){
   const receiptFile=path.join(dir,'target-receipt.json');if(!fs.existsSync(receiptFile))return{valid:false,errors:[{code:'TARGET_RECEIPT_MISSING',path:receiptFile}]};
   const receipt=readVerificationArtifact(receiptFile),errors=[];if(!verifySeal(receipt,'target_root'))errors.push({code:'TARGET_ROOT_MISMATCH'});
   if (!Array.isArray(receipt.files)) errors.push({code: 'TARGET_RECEIPT_FILES_INVALID'});
-  else verifyListedFiles(dir, receipt.files, errors, 'FILE', true);
+  else {
+    verifyListedFiles(dir, receipt.files, errors, 'FILE', true);
+    verifyTargetEntrypoints(dir, receipt, errors);
+  }
   return{valid:errors.length===0,errors,target:receipt.target,target_root:receipt.target_root,files:receipt.files?.length??0};
 }
 
@@ -192,6 +237,7 @@ function inspectBuildArtifacts(outRoot){
       : verifyTarget(directory);
     targetResults[target.target] = result;
     if (!result.valid) errors.push(...result.errors.map(error => ({...error, target: target.target})));
+    if (result.target !== undefined && result.target !== target.target) errors.push({code: 'TARGET_NAME_REFERENCE_MISMATCH', target: target.target});
     if (result.target_root !== target.target_root) errors.push({code: 'TARGET_ROOT_REFERENCE_MISMATCH', target: target.target});
   }
   return{valid:errors.length===0,errors,receipt,target_results:targetResults};

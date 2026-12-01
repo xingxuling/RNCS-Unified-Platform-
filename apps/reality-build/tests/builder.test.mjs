@@ -64,6 +64,21 @@ test('target receipts use portable relative paths', t => {
   assert.ok(verifyTarget(target).errors.some(problem => problem.code === 'FILE_PATH_INVALID'));
 });
 
+test('a target receipt must include the packaged entry point even after a manifest refresh', t => {
+  const output = dir();
+  t.after(() => fs.rmSync(output, { recursive: true, force: true }));
+  buildProject(req(output, ['web-release']));
+  const target = path.join(output, 'web-release');
+  const receiptFile = path.join(target, 'target-receipt.json');
+  const receipt = readJson(receiptFile);
+  receipt.files = receipt.files.filter(file => file.path !== 'index.html');
+  fs.rmSync(path.join(target, 'index.html'));
+  writeJson(receiptFile, seal(receipt, 'target_root'));
+  const verification = verifyTarget(target);
+  assert.equal(verification.valid, false);
+  assert.ok(verification.errors.some(problem => problem.code === 'TARGET_ENTRYPOINT_NOT_LISTED' && problem.path === 'index.html'));
+});
+
 test('不同输出目录目标根一致',()=>{const a=buildProject(req(dir())),b=buildProject(req(dir()));assert.equal(a.targets[0].target_root,b.targets[0].target_root)});
 test('不同输出目录构建键一致',()=>{const a=buildProject(req(dir())),b=buildProject(req(dir()));assert.equal(a.build_key,b.build_key)});
 test('请求根可因路径不同而不同',()=>{const a=req(dir()),b=req(dir());assert.notEqual(a.request_root,b.request_root)});
