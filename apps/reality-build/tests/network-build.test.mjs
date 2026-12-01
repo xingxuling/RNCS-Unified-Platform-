@@ -75,6 +75,18 @@ function readSnapshotEvents(reader) {
   };
 }
 
+async function firstAuthorityRevision(baseUrl) {
+  const response = await fetch(baseUrl + AUTHORITY_OBSERVER_EVENTS_ENDPOINT, {signal: AbortSignal.timeout(15_000)});
+  assert.equal(response.status, 200);
+  const reader = response.body.getReader();
+  try {
+    const nextRevision = readSnapshotEvents(reader);
+    return await nextRevision();
+  } finally {
+    await reader.cancel();
+  }
+}
+
 function requestPeer(child, operation, fields = {}) {
   return new Promise((resolve, reject) => {
     const complete = (error, result) => {
@@ -203,11 +215,13 @@ test('Reality Build boots a bundled headless target outside the workspace and re
     assert.equal(targetManifest.network_runtime_mode, 'loopback-local-candidate');
     assert.equal(targetManifest.network_checkpoint_mode, 'node-local-file-candidate');
     assert.equal(targetManifest.network_checkpoint_path_env, 'RNCS_NETWORK_CHECKPOINT_PATH');
+    assert.equal(targetManifest.network_checkpoint_auto_recover_env, 'RNCS_NETWORK_CHECKPOINT_AUTO_RECOVER');
 
     const checkpointFile = path.join(directory, 'network-session-checkpoint.json');
-    const spawnServer = () => spawn(process.execPath, ['server.mjs'], {
+    const spawnServer = (env = {}) => spawn(process.execPath, ['server.mjs'], {
       cwd: targetRoot,
-      env: { ...process.env, PORT: '0', NODE_PATH: '', RNCS_NETWORK_CHECKPOINT_PATH: checkpointFile },
+      env: { ...process.env, PORT: '0', NODE_PATH: '', RNCS_NETWORK_CHECKPOINT_PATH: checkpointFile,
+        RNCS_NETWORK_CHECKPOINT_AUTO_RECOVER: '0', ...env },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     child = spawnServer();
@@ -504,6 +518,37 @@ test('Reality Build boots a bundled headless target outside the workspace and re
     assert.equal(resumedClient.metrics().clientStateRoot, missingAck.snapshot.stateRoot);
     assert.equal(resumedClient.metrics().syncStatus, 'synchronized');
     assert.deepEqual(await resumedClient.retryPendingInputs(), []);
+
+    const startupCheckpoint = path.join(directory, 'startup-checkpoint.json');
+    const startupOptions = {RNCS_NETWORK_CHECKPOINT_PATH: startupCheckpoint, RNCS_NETWORK_CHECKPOINT_AUTO_RECOVER: '1'};
+    fs.writeFileSync(`${startupCheckpoint}.tmp`, JSON.stringify(savedCheckpoint));
+    contender = spawnServer(startupOptions);
+    const startupUrl = await waitForHeadlessAddress(contender);
+    const firstRevision = await firstAuthorityRevision(startupUrl);
+    assert.equal(firstRevision.tick, savedCheckpoint.tick);
+    assert.equal(firstRevision.stateRoot, savedCheckpoint.stateRoot);
+    assert.equal(firstRevision.etag, authoritySnapshotEtag(firstRevision));
+    assert.deepEqual(JSON.parse(fs.readFileSync(startupCheckpoint, 'utf8')), savedCheckpoint);
+    assert.equal(fs.existsSync(`${startupCheckpoint}.tmp`), false);
+    const startupClient = new HttpAuthorityClient({baseUrl: startupUrl});
+    const startupJoin = await startupClient.join({slotId: 'slot:blue', subjectId: 'subject:blue'});
+    assert.equal(startupJoin.resumed, true);
+    assert.equal(startupJoin.nextInputSequence, resumedJoin.nextInputSequence);
+    assert.equal(startupJoin.snapshot.serverReceiptRoot, firstRevision.serverReceiptRoot);
+
+    contender.kill('SIGKILL');
+    await new Promise(resolve => contender.once('exit', resolve));
+    const corruptCheckpoint = '{invalid json';
+    fs.writeFileSync(startupCheckpoint, corruptCheckpoint);
+    contender = spawnServer(startupOptions);
+    await assert.rejects(waitForHeadlessAddress(contender), /NETWORK_CHECKPOINT_STARTUP_CORRUPT.*JSON_PARSE/);
+    assert.equal(fs.readFileSync(startupCheckpoint, 'utf8'), corruptCheckpoint);
+    assert.equal(fs.existsSync(`${startupCheckpoint}.owner`), false);
+
+    fs.rmSync(startupCheckpoint);
+    contender = spawnServer(startupOptions);
+    const emptyStartupUrl = await waitForHeadlessAddress(contender);
+    assert.equal((await firstAuthorityRevision(emptyStartupUrl)).tick, 0);
 
     const networkFile = path.join(outputDir, 'network-world-compilation.json');
     const networkFileBytes = fs.readFileSync(networkFile);

@@ -18,6 +18,8 @@ import {materializeObserverAssets} from './authority-observer-assets.mjs';
 import {RCL_SPATIAL_LOWERING_FILE,verifyArchivedRclSpatialReplay} from './rcl-spatial-replay.mjs';
 import {authoritySnapshotEtag} from '@taowind/reality-network-runtime/authority-snapshot';
 
+const NETWORK_CHECKPOINT_AUTO_RECOVER_ENV = 'RNCS_NETWORK_CHECKPOINT_AUTO_RECOVER';
+
 function writeText(file,text){ensureDir(path.dirname(file));fs.writeFileSync(file,text);fs.utimesSync(file,new Date(0),new Date(0));return file;}
 function buildDataSource(payload){return `window.__REALITY_BUILD__=${JSON.stringify(payload).replaceAll('<','\\u003c')};\n`;}
 function manifestForTarget(dir,target,buildIdentity){
@@ -183,6 +185,8 @@ let networkReady=null;
 const ensureNetworkSession=async()=>{networkReady??=networkRuntime.createSessionFromCompilation({sessionId:networkSessionId,compilation:networkCompilation});await networkReady;return networkSessionId;};
 const networkAuthoritySessionId=${JSON.stringify(AUTHORITY_SESSION_PREFIX)}+evidence.build_id;
 const networkCheckpointPath=String(process.env.RNCS_NETWORK_CHECKPOINT_PATH??'').trim();
+const networkCheckpointStartup=process.env[${JSON.stringify(NETWORK_CHECKPOINT_AUTO_RECOVER_ENV)}]??'0';
+if(!['0','1'].includes(networkCheckpointStartup))throw new Error('NETWORK_CHECKPOINT_AUTO_RECOVER_INVALID');
 ${acquireHeadlessCheckpointLease.toString()}
 const networkCheckpointLease=networkCheckpointPath?acquireHeadlessCheckpointLease(networkCheckpointPath,hostname()):null;
 if(networkCheckpointLease)process.once('exit',()=>{try{networkCheckpointLease.release();}catch{}});
@@ -200,6 +204,11 @@ const networkAuthority=createHeadlessAuthorityLifecycle(
   },
 );
 const ensureNetworkAuthoritySession=()=>networkAuthority.ensure();
+if(networkCheckpointStartup==='1'){
+  const recovered=await networkAuthority.recover();
+  if(recovered.status==='EMPTY')await ensureNetworkAuthoritySession();
+  else if(recovered.status!=='RECOVERED')throw new Error('NETWORK_CHECKPOINT_STARTUP_'+recovered.status+':'+JSON.stringify(recovered.diagnostics));
+}
 ${authoritySnapshotEtag.toString()}
 ${createAuthorityObserverEvents.toString()}
 const observerEvents=createAuthorityObserverEvents();
@@ -365,8 +374,8 @@ export function buildHeadlessServer({project,request,identity,outRoot,runtimeEvi
   writeText(path.join(dir,'verify-replay.mjs'),replayVerifierSource());
   writeJson(path.join(dir,'package.json'),{name:`${safeName(request.app.title,'reality-app').toLowerCase().replace(/[^a-z0-9]+/g,'-')}-headless-server`,version:request.app.version_name,private:true,type:'module',engines:{node:'>=20'},scripts:{start:'node server.mjs',verify:'node verify-replay.mjs'}});
   const networkEndpoints=networkEnabled?['/network/health','/network/join','/network/input','/network/tick','/network/disconnect','/network/reconnect','/network/authority/health','/network/authority/join','/network/authority/input','/network/authority/tick','/network/authority/snapshot','/network/authority/delta','/network/authority/checkpoint','/network/authority/recover',AUTHORITY_OBSERVER_ENDPOINT,AUTHORITY_OBSERVER_EVENTS_ENDPOINT]:[];
-  writeJson(path.join(dir,'server-manifest.json'),seal({format:'reality-build.headless-server-manifest.v0.2',version:'0.2.0-alpha.1',build_id:identity.build_id,project_root:project.project_root,entry:'server.mjs',verification_entry:'verify-replay.mjs',runtime_bundle:{entry:HEADLESS_RUNTIME_FILE,sha256:headlessRuntime.sha256},health_endpoint:'/health',inspect_endpoint:'/inspect',spatial_inspect_endpoint:'/spatial-inspect',step_endpoint:'/step',spatial_step_endpoint:'/spatial-step',replay_endpoint:'/replay',network_runtime_mode:networkEnabled?'loopback-local-candidate':null,network_checkpoint_mode:networkEnabled?'node-local-file-candidate':null,network_checkpoint_path_env:networkEnabled?'RNCS_NETWORK_CHECKPOINT_PATH':null,network_compilation_root:networkCompilation?.compilation_root??null,network_endpoints:networkEndpoints,...(observer?{authority_observer:observer.manifest}:{}),runtime_evidence:runtimeEvidenceSummary(runtimeEvidence),spatial_runtime_manifest_root:runtimeEvidence.spatial_runtime_manifest?.manifest_root??null,gpu_frame_plan_root:runtimeEvidence.evidence.gpu_frame_plan_root,gpu_frame_summary_root:runtimeEvidence.evidence.gpu_frame_summary_root,gpu_viewport_manifest_root:runtimeEvidence.evidence.gpu_viewport_manifest_root,navigation_manifest_root:runtimeEvidence.navigation_manifest?.manifest_root??null,asset_database_root:assetDatabase?.evidence?.database_root??null},'manifest_root'));
-  const networkReadme=networkEnabled?` The /network/* endpoints use the deterministic Reality Network Runtime. The /network/authority/* endpoints expose the compiled authority session over local HTTP and accept verified network.input packets. Open ${AUTHORITY_OBSERVER_ENDPOINT} to view verified snapshots in a browser. RNCS_NETWORK_CHECKPOINT_PATH enables candidate file checkpoints and gives one process at a time ownership of that path on the local host. A replacement process can take ownership after the previous process exits.`:'';
+  writeJson(path.join(dir,'server-manifest.json'),seal({format:'reality-build.headless-server-manifest.v0.2',version:'0.2.0-alpha.1',build_id:identity.build_id,project_root:project.project_root,entry:'server.mjs',verification_entry:'verify-replay.mjs',runtime_bundle:{entry:HEADLESS_RUNTIME_FILE,sha256:headlessRuntime.sha256},health_endpoint:'/health',inspect_endpoint:'/inspect',spatial_inspect_endpoint:'/spatial-inspect',step_endpoint:'/step',spatial_step_endpoint:'/spatial-step',replay_endpoint:'/replay',network_runtime_mode:networkEnabled?'loopback-local-candidate':null,network_checkpoint_mode:networkEnabled?'node-local-file-candidate':null,network_checkpoint_path_env:networkEnabled?'RNCS_NETWORK_CHECKPOINT_PATH':null,network_checkpoint_auto_recover_env:networkEnabled?NETWORK_CHECKPOINT_AUTO_RECOVER_ENV:null,network_compilation_root:networkCompilation?.compilation_root??null,network_endpoints:networkEndpoints,...(observer?{authority_observer:observer.manifest}:{}),runtime_evidence:runtimeEvidenceSummary(runtimeEvidence),spatial_runtime_manifest_root:runtimeEvidence.spatial_runtime_manifest?.manifest_root??null,gpu_frame_plan_root:runtimeEvidence.evidence.gpu_frame_plan_root,gpu_frame_summary_root:runtimeEvidence.evidence.gpu_frame_summary_root,gpu_viewport_manifest_root:runtimeEvidence.evidence.gpu_viewport_manifest_root,navigation_manifest_root:runtimeEvidence.navigation_manifest?.manifest_root??null,asset_database_root:assetDatabase?.evidence?.database_root??null},'manifest_root'));
+  const networkReadme=networkEnabled?` The /network/* endpoints use the deterministic Reality Network Runtime. The /network/authority/* endpoints expose the compiled authority session over local HTTP and accept verified network.input packets. Open ${AUTHORITY_OBSERVER_ENDPOINT} to view verified snapshots in a browser. RNCS_NETWORK_CHECKPOINT_PATH enables candidate file checkpoints and gives one process at a time ownership of that path on the local host. A replacement process can take ownership after the previous process exits. Set ${NETWORK_CHECKPOINT_AUTO_RECOVER_ENV}=1 to restore the checkpoint before accepting requests. An empty store starts a fresh authority. Invalid checkpoints prevent startup.`:'';
   writeText(path.join(dir,'README.md'),`# ${request.app.title} Headless Server\n\nRun \`node server.mjs\` with Node.js 20 or later. The bundled RNCS runtime is ready to use offline. The server exposes /health, /inspect, /spatial-inspect, /step, /spatial-step, and /replay. Run \`node verify-replay.mjs\` to verify the replay.${networkReadme}\n`);
   return{dir,receipt:manifestForTarget(dir,'headless-server',identity)};
 }

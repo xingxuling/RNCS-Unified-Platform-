@@ -353,6 +353,8 @@ Unified Project.project.network
 
 配置 `RNCS_NETWORK_CHECKPOINT_PATH` 后，可用 `POST /network/authority/checkpoint` 保存本地候选检查点，并用 `POST /network/authority/recover` 恢复。检查点必须属于当前构建的网络会话。恢复期间到达的 authority 请求会等待，建立新会话时会先复用恢复出的状态。
 
+同时设置 `RNCS_NETWORK_CHECKPOINT_AUTO_RECOVER=1` 可在监听端口之前恢复检查点。检查点路径为空存储时，会建立新的权威会话。已有文件无法校验且没有有效候选时，进程会报告恢复错误并退出。
+
 `replay-bundle` 也带有独立的 Node 运行时。复制完整回放目录后，用 `node verify-replay.mjs` 校验行为与空间回放。
 
 无头服务的 `/network/authority/observer/` 会读取并验证权威快照。观察页通过 `/network/authority/observer/events` 接收版本变更通知，再独立读取并验证快照。事件连接不可用时会定时读取。快照接口支持 `ETag` 和 `If-None-Match`。状态和权威 tick 回执沿用同一版本时，接口返回 `304`，观察页继续显示已验证的画面。
