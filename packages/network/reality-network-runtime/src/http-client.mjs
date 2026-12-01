@@ -14,6 +14,8 @@ function normalizeTicks(value) {
 }
 
 export class HttpAuthorityClient {
+  #latestJoin = 0;
+
   constructor({baseUrl, fetchImpl = globalThis.fetch} = {}) {
     this.baseUrl = requireText(baseUrl, 'HTTP_AUTHORITY_BASE_URL_REQUIRED').replace(/\/+$/, '');
     if (typeof fetchImpl !== 'function') throw new Error('HTTP_AUTHORITY_FETCH_UNAVAILABLE');
@@ -62,9 +64,14 @@ export class HttpAuthorityClient {
   }
 
   async join({slotId, subjectId} = {}) {
+    const body = {
+      slot_id: requireText(slotId, 'HTTP_AUTHORITY_SLOT_ID_REQUIRED'),
+      ...(subjectId === undefined ? {} : {subject_id: requireText(subjectId, 'HTTP_AUTHORITY_SUBJECT_ID_REQUIRED')})
+    };
+    const sequence = ++this.#latestJoin;
     const joined = await this.request('/network/authority/join', {
       method: 'POST',
-      body: {slot_id: requireText(slotId, 'HTTP_AUTHORITY_SLOT_ID_REQUIRED'), ...(subjectId === undefined ? {} : {subject_id: requireText(subjectId, 'HTTP_AUTHORITY_SUBJECT_ID_REQUIRED')})}
+      body
     });
     const player = joined.player ?? {
       sessionId: joined.delegation?.constraints?.session_id,
@@ -78,6 +85,7 @@ export class HttpAuthorityClient {
     const nextInputSequence = joined.nextInputSequence ?? 1;
     if (!Number.isSafeInteger(nextInputSequence) || nextInputSequence < 1) throw new Error('HTTP_AUTHORITY_JOIN_SEQUENCE_INVALID');
     const prediction = await ClientPredictionRuntime.create({player, delegation: joined.delegation, initialSnapshot: joined.snapshot});
+    if (sequence !== this.#latestJoin) return clone(joined);
     prediction.nextSequence = nextInputSequence;
     this.player = clone(player);
     this.delegation = clone(joined.delegation);
@@ -123,6 +131,7 @@ export class HttpAuthorityClient {
   async tick(ticks = 1) {
     const prediction = this.requirePrediction();
     const result = await this.request('/network/authority/tick', {method: 'POST', body: {ticks: normalizeTicks(ticks)}});
+    if (this.prediction !== prediction) return {...clone(result), reconciliation: null};
     let acknowledgement = null;
     for (const frame of [...(result.intermediateAcknowledgements ?? []), result]) {
       for (const ack of frame.acks ?? []) {
@@ -150,24 +159,29 @@ export class HttpAuthorityClient {
   }
 
   async health() {
+    const prediction = this.prediction;
     const health = await this.request('/network/authority/health');
-    this.recordServerHead(health.server?.tick, health.server?.stateRoot);
+    if (this.prediction === prediction) this.recordServerHead(health.server?.tick, health.server?.stateRoot);
     return health;
   }
 
   async snapshot() {
+    const prediction = this.prediction;
     const packet = await this.request('/network/authority/snapshot');
-    const correction = this.prediction?.reconcile(packet) ?? null;
-    const head = this.prediction?.lastConfirmed ?? packet;
+    if (this.prediction !== prediction) return {packet: clone(packet), correction: null};
+    const correction = prediction?.reconcile(packet) ?? null;
+    const head = prediction?.lastConfirmed ?? packet;
     this.recordServerHead(head.tick, head.stateRoot);
     this.transportTick = Math.max(this.transportTick, Number(head.tick) || this.transportTick);
     return {packet: clone(packet), correction};
   }
 
   async delta() {
+    const prediction = this.prediction;
     const packet = await this.request('/network/authority/delta');
-    const applied = this.prediction?.receiveDelta(packet) ?? null;
-    const head = this.prediction?.lastConfirmed ?? packet;
+    if (this.prediction !== prediction) return {packet: clone(packet), applied: null};
+    const applied = prediction?.receiveDelta(packet) ?? null;
+    const head = prediction?.lastConfirmed ?? packet;
     this.recordServerHead(head.tick, head.stateRoot);
     this.transportTick = Math.max(this.transportTick, Number(head.tick) || this.transportTick);
     return {packet: clone(packet), applied};

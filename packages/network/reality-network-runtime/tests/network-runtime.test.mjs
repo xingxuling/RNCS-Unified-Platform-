@@ -321,6 +321,64 @@ test('HTTP authority metrics retain the newest head when responses complete out 
   assert.equal(client.metrics().syncStatus, 'synchronized');
 });
 
+test('a delayed HTTP join cannot replace the latest slot on the client', async () => {
+  const {ctx} = await setup({id: 'session:overlapping-joins'});
+  const joined = slot => {
+    const {player, delegation} = ctx.clients.get(slot);
+    return {player, delegation, snapshot: ctx.server.pullSnapshot()};
+  };
+  let release;
+  const delay = new Promise(resolve => { release = resolve; });
+  const client = new HttpAuthorityClient({baseUrl: 'http://localhost', fetchImpl: async (_url, options) => {
+    const {slot_id} = JSON.parse(options.body);
+    if (slot_id === 'a') await delay;
+    return {ok: true, json: async () => joined(slot_id)};
+  }});
+  const olderJoin = client.join({slotId: 'a'});
+  await client.join({slotId: 'b'});
+  release();
+  assert.equal((await olderJoin).player.playerId, 'a');
+  assert.equal(client.player.playerId, 'b');
+  assert.equal(client.prediction.player.playerId, 'b');
+});
+
+test('late HTTP operations from a previous join cannot advance a replacement session', async () => {
+  const {ctx: first} = await setup({id: 'session:http-before-join', joinB: false});
+  const {ctx: replacement} = await setup({id: 'session:http-after-join', joinB: false});
+  const results = new Map();
+  let release;
+  const delay = new Promise(resolve => { release = resolve; });
+  const client = new HttpAuthorityClient({baseUrl: 'http://localhost', fetchImpl: async (url, options) => {
+    const route = new URL(url).pathname.split('/').at(-1);
+    if (route === 'join') {
+      const context = JSON.parse(options.body).slot_id === 'before' ? first : replacement;
+      const {player, delegation} = context.clients.get('a');
+      return {ok: true, json: async () => ({player, delegation, snapshot: context.server.pullSnapshot()})};
+    }
+    const response = results.get(route);
+    await delay;
+    return {ok: true, json: async () => response};
+  }});
+  await client.join({slotId: 'before'});
+  const earlier = first.server.advanceTick();
+  results.set('tick', earlier);
+  results.set('snapshot', earlier.snapshot);
+  results.set('delta', earlier.delta);
+  results.set('health', {server: {tick: earlier.tick, stateRoot: earlier.snapshot.stateRoot}});
+  const pending = [client.tick(), client.snapshot(), client.delta(), client.health()];
+  await client.join({slotId: 'after'});
+  const expected = client.lastServerStateRoot;
+  release();
+  const [tick, snapshot, delta] = await Promise.all(pending);
+  assert.equal(tick.reconciliation, null);
+  assert.equal(snapshot.correction, null);
+  assert.equal(delta.applied, null);
+  assert.equal(client.lastServerTick, 0);
+  assert.equal(client.transportTick, 0);
+  assert.equal(client.lastServerStateRoot, expected);
+  assert.equal(client.metrics().syncStatus, 'synchronized');
+});
+
 test('client verifies received RSR state before adopting a snapshot or acknowledging input', async () => {
   const {ctx} = await setup({id: 'session:authority-state-integrity', joinB: false});
   const client = ctx.clients.get('a');
