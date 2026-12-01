@@ -308,7 +308,7 @@ function summarizeComposition(sceneRoot, layers) {
     layers: successful.map(({layer_id, output_root, blend_mode, opacity_ppm}) => ({layer_id, output_root, blend_mode, opacity_ppm}))
   }) : null;
   return {
-    status: failed ? 'FAILED' : (successful.length === layers.length ? 'EXECUTED' : 'PARTIAL'),
+    status: failed ? 'FAILED' : (successful.length > 0 && successful.length === layers.length ? 'EXECUTED' : 'PARTIAL'),
     output_root: outputRoot
   };
 }
@@ -396,7 +396,10 @@ export function verifyUrrf2DCompositionReceipt(receipt) {
       check(validLayers, 'URRF_2D_COMPOSITION_RECEIPT_LAYER_INVALID');
       if (validLayers) {
         const expected = summarizeComposition(receipt.scene_root, receipt.layers);
-        check(receipt.status === expected.status, 'URRF_2D_COMPOSITION_RECEIPT_LAYER_STATUS_MISMATCH');
+        // Earlier v0.1 receipts marked an empty working set as executed.
+        const legacyEmpty = receipt.layers.length === 0 && receipt.status === 'EXECUTED' && receipt.output_root === null
+          && Array.isArray(receipt.active_object_ids) && receipt.active_object_ids.length === 0;
+        check(receipt.status === expected.status || legacyEmpty, 'URRF_2D_COMPOSITION_RECEIPT_LAYER_STATUS_MISMATCH');
         check(receipt.output_root === expected.output_root, 'URRF_2D_COMPOSITION_RECEIPT_OUTPUT_ROOT_MISMATCH');
       }
     }

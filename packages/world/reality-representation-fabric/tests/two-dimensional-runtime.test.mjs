@@ -115,4 +115,10 @@ test('keeps partial materialization explicit when a 2D provider has no runtime a
   const staleOutput = {...payload, output_root: '0'.repeat(64)};
   const outputVerification = verifyUrrf2DCompositionReceipt({...staleOutput, receipt_root: rootHash(staleOutput)});
   assert.ok(outputVerification.errors.includes('URRF_2D_COMPOSITION_RECEIPT_OUTPUT_ROOT_MISMATCH'));
+
+  const deferred = await materializeUrrf2DScene(fabric, scene, {viewport: [11, 11, 12, 12]});
+  assert.equal(deferred.status, 'PARTIAL');
+  const legacy = {...deferred, status: 'EXECUTED'};
+  delete legacy.receipt_root;
+  assert.equal(verifyUrrf2DCompositionReceipt({...legacy, receipt_root: rootHash(legacy)}).valid, true);
 });

@@ -77,6 +77,9 @@ test('keeps an unbound provider partial and defers objects outside the viewport'
   assert.equal(partial.receipt.status, 'PARTIAL');
   assert.deepEqual(partial.receipt.layers.map(layer => layer.status), ['EXECUTED', 'NOT_EXECUTED']);
   const deferred = await materializeMorphogenesis2D(candidate, {...options, viewport: [2, 2, 3, 3]});
+  assert.equal(deferred.receipt.status, 'PARTIAL');
+  assert.equal(deferred.receipt.output_root, null);
+  assert.equal(verifyUrrf2DCompositionReceipt(deferred.receipt).valid, true);
   assert.deepEqual(deferred.receipt.deferred_object_ids, [candidate.projection.object_id]);
   assert.deepEqual(deferred.receipt.layers, []);
   assert.equal(calls, 1);
