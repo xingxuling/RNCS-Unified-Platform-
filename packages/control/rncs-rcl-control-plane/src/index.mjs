@@ -579,6 +579,23 @@ const RCL_HINGE_COMMAND_PROFILE = Object.freeze({
   root: rclJsonRoot(RCL_HINGE_COMMAND_PROFILE_PAYLOAD),
 });
 
+const RCL_IMPULSE_COMMAND_PROFILE_PAYLOAD = {
+  ...RCL_HINGE_COMMAND_PROFILE_PAYLOAD,
+  version: '0.1.2',
+  command_families: [...RCL_HINGE_COMMAND_PROFILE_PAYLOAD.command_families, {id: 'body-actuation', command_types: ['apply-impulse']}],
+  command_types: [...RCL_HINGE_COMMAND_PROFILE_PAYLOAD.command_types, {
+    type: 'apply-impulse', root_bound: true, candidate_only: true,
+    required_fields: ['id', 'tick', 'body_id', 'impulse_x', 'impulse_y', 'impulse_z'],
+  }],
+};
+const RCL_IMPULSE_COMMAND_PROFILE = Object.freeze({
+  ...RCL_IMPULSE_COMMAND_PROFILE_PAYLOAD,
+  root: rclJsonRoot(RCL_IMPULSE_COMMAND_PROFILE_PAYLOAD),
+});
+const spatialCommandProfiles = new Map([RCL_PHYSICAL_COMMAND_PROFILE, RCL_HINGE_COMMAND_PROFILE, RCL_IMPULSE_COMMAND_PROFILE]
+  .map(profile => [profile.version, profile]));
+const spatialVectorFields = new Map([['set-velocity', 'velocity'], ['apply-impulse', 'impulse']]);
+
 export function rclPhysicalCommandProfileRoot(profile = RCL_PHYSICAL_COMMAND_PROFILE) {
   const payload = { ...profile };
   delete payload.root;
@@ -586,8 +603,8 @@ export function rclPhysicalCommandProfileRoot(profile = RCL_PHYSICAL_COMMAND_PRO
 }
 
 export function assertRclPhysicalCommandProfile(profile) {
-  const expected = profile?.version === RCL_HINGE_COMMAND_PROFILE.version ? RCL_HINGE_COMMAND_PROFILE : RCL_PHYSICAL_COMMAND_PROFILE;
-  if (!profile || profile.format !== expected.format || profile.version !== expected.version) throw new Error('RCL_PHYSICAL_COMMAND_PROFILE_FORMAT_INVALID');
+  const expected = spatialCommandProfiles.get(profile?.version);
+  if (!expected || profile.format !== expected.format) throw new Error('RCL_PHYSICAL_COMMAND_PROFILE_FORMAT_INVALID');
   if (profile.root !== rclPhysicalCommandProfileRoot(profile)) throw new Error('RCL_PHYSICAL_COMMAND_PROFILE_ROOT_MISMATCH');
   if (profile.profile_id !== expected.profile_id || profile.domain !== 'spatial' || profile.candidate_only !== true) throw new Error('RCL_PHYSICAL_COMMAND_PROFILE_IDENTITY_INVALID');
   if (JSON.stringify(profile.command_families) !== JSON.stringify(expected.command_families)) throw new Error('RCL_PHYSICAL_COMMAND_PROFILE_FAMILIES_INVALID');
@@ -663,15 +680,14 @@ function normalizeRclSpatialCommandDeclaration(command, alias) {
     if (command.expected_heightfield_root !== undefined) normalized.expectedHeightfieldRoot = requireSpatialText(command.expected_heightfield_root, `RCL_RNCS_SPATIAL_COMMAND_EXPECTED_ROOT_INVALID:${alias}`);
     return normalized;
   }
-  if (type === 'set-velocity') {
-    const allowed = new Set(['id', 'type', 'tick', 'body_id', 'velocity_x', 'velocity_y', 'velocity_z']);
+  const field = spatialVectorFields.get(type);
+  if (field) {
+    const allowed = new Set(['id', 'type', 'tick', 'body_id', `${field}_x`, `${field}_y`, `${field}_z`]);
     for (const key of Object.keys(command)) if (!allowed.has(key)) throw new Error(`RCL_RNCS_SPATIAL_COMMAND_FIELD_UNSUPPORTED:${alias}:${key}`);
-    const velocity = {
-      x: requireSpatialSafeInteger(command.velocity_x, `RCL_RNCS_SPATIAL_COMMAND_VELOCITY_X_INVALID:${alias}`),
-      y: requireSpatialSafeInteger(command.velocity_y, `RCL_RNCS_SPATIAL_COMMAND_VELOCITY_Y_INVALID:${alias}`),
-      z: requireSpatialSafeInteger(command.velocity_z, `RCL_RNCS_SPATIAL_COMMAND_VELOCITY_Z_INVALID:${alias}`),
-    };
-    return { id, tick, type, bodyId, velocity };
+    const vector = Object.fromEntries(['x', 'y', 'z'].map(axis => [axis, requireSpatialSafeInteger(
+      command[`${field}_${axis}`], `RCL_RNCS_SPATIAL_COMMAND_${field.toUpperCase()}_${axis.toUpperCase()}_INVALID:${alias}`,
+    )]));
+    return {id, tick, type, bodyId, [field]: vector};
   }
   throw new Error(`RCL_RNCS_SPATIAL_COMMAND_TYPE_UNSUPPORTED:${type}`);
 }
@@ -681,6 +697,7 @@ function validateRclSpatialCommand(command) {
   const id = requireSpatialText(command.id, 'RCL_SPATIAL_COMMAND_PLAN_ID_REQUIRED');
   const type = requireSpatialText(command.type, 'RCL_SPATIAL_COMMAND_PLAN_TYPE_REQUIRED');
   const tick = requireSpatialSafeInteger(command.tick, 'RCL_SPATIAL_COMMAND_PLAN_TICK_INVALID', 1);
+  const field = spatialVectorFields.get(type);
   let normalized;
   if (type === 'patch-heightfield') {
     const bodyId = requireSpatialText(command.bodyId, 'RCL_SPATIAL_COMMAND_PLAN_BODY_REQUIRED');
@@ -694,13 +711,15 @@ function validateRclSpatialCommand(command) {
     });
     normalized = { id, tick, type, bodyId, fixtureId, samples };
     if (command.expectedHeightfieldRoot !== undefined) normalized.expectedHeightfieldRoot = requireSpatialText(command.expectedHeightfieldRoot, 'RCL_SPATIAL_COMMAND_PLAN_EXPECTED_ROOT_INVALID');
-  } else if (type === 'set-velocity') {
+  } else if (field) {
     const bodyId = requireSpatialText(command.bodyId, 'RCL_SPATIAL_COMMAND_PLAN_BODY_REQUIRED');
-    const allowed = new Set(['id', 'tick', 'type', 'bodyId', 'velocity']);
+    const allowed = new Set(['id', 'tick', 'type', 'bodyId', field]);
     for (const key of Object.keys(command)) if (!allowed.has(key)) throw new Error(`RCL_SPATIAL_COMMAND_PLAN_FIELD_UNSUPPORTED:${key}`);
-    const velocity = command.velocity;
-    if (!velocity || typeof velocity !== 'object' || Array.isArray(velocity) || !Number.isSafeInteger(velocity.x) || !Number.isSafeInteger(velocity.y) || !Number.isSafeInteger(velocity.z)) throw new Error('RCL_SPATIAL_COMMAND_PLAN_VELOCITY_INVALID');
-    normalized = { id, tick, type, bodyId, velocity: { x: velocity.x, y: velocity.y, z: velocity.z } };
+    const vector = command[field];
+    if (!vector || typeof vector !== 'object' || Array.isArray(vector) || !['x', 'y', 'z'].every(axis => Number.isSafeInteger(vector[axis]))) {
+      throw new Error(`RCL_SPATIAL_COMMAND_PLAN_${field.toUpperCase()}_INVALID`);
+    }
+    normalized = {id, tick, type, bodyId, [field]: {x: vector.x, y: vector.y, z: vector.z}};
   } else if (type === 'set-joint-motor') {
     const jointId = requireSpatialText(command.jointId, 'RCL_SPATIAL_COMMAND_PLAN_JOINT_REQUIRED');
     const motorSpeedDeg = requireSpatialSafeInteger(command.motorSpeedDeg, 'RCL_SPATIAL_COMMAND_PLAN_MOTOR_SPEED_INVALID');
@@ -906,10 +925,13 @@ export async function compileRclAuthorityPlan(source, options = {}) {
   }
   const worldModel = rclWorldChanges(execution.native?.state);
   const spatialCommandPlan = collectRclSpatialCommandPlan(execution.native?.state);
-  const physicalCommandProfile = spatialCommandPlan
-    ? (spatialCommandPlan.commands.some(command => command.type === 'set-joint-motor') ? RCL_HINGE_COMMAND_PROFILE : RCL_PHYSICAL_COMMAND_PROFILE)
-    : null;
-  if (spatialCommandPlan) assertRclSpatialCommandPlan(spatialCommandPlan, physicalCommandProfile);
+  let physicalCommandProfile = null;
+  if (spatialCommandPlan) {
+    const types = new Set(spatialCommandPlan.commands.map(command => command.type));
+    physicalCommandProfile = types.has('apply-impulse') ? RCL_IMPULSE_COMMAND_PROFILE
+      : types.has('set-joint-motor') ? RCL_HINGE_COMMAND_PROFILE : RCL_PHYSICAL_COMMAND_PROFILE;
+    assertRclSpatialCommandPlan(spatialCommandPlan, physicalCommandProfile);
+  }
   const changes = worldModel.changes;
   if (!changes.length && !spatialCommandPlan) throw new Error('RCL_RNCS_WORLD_CHANGE_REQUIRED');
   const sourceRoot = execution.bytecodeHash;

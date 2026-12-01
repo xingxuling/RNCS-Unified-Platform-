@@ -160,6 +160,16 @@ function targetFromRuntime({ snapshot = null, spatialConfig = null } = {}) {
   };
 }
 
+function assertImpulseTargets(commands, bodies) {
+  const impulses = commands.filter(command => command.type === 'apply-impulse');
+  if (!impulses.length) return;
+  const byId = new Map((bodies ?? []).map(body => [body.id, body.kind]));
+  for (const {bodyId} of impulses) {
+    if (!byId.has(bodyId)) throw new Error(`RCL_RSR_SPATIAL_IMPULSE_BODY_MISSING:${bodyId}`);
+    if (byId.get(bodyId) !== 'dynamic') throw new Error(`RCL_RSR_SPATIAL_IMPULSE_BODY_NOT_DYNAMIC:${bodyId}`);
+  }
+}
+
 function loweringEvidence(lowering) {
   return {
     format: lowering.format,
@@ -206,6 +216,7 @@ export function createRclSpatialRealityEngineSession({ authorityPlan, spatialTic
   const beforeSnapshot = options.spatialWorld?.snapshot() ?? options.spatialSnapshot ?? options.initialSnapshot ?? null;
   const spatialConfig = options.spatialConfig ?? options.worldConfig;
   const lowering = lowerRclSpatialCommandPlan(authorityPlan, { target: targetFromRuntime({ snapshot: beforeSnapshot, spatialConfig }) });
+  assertImpulseTargets(lowering.commands, beforeSnapshot?.bodies ?? spatialConfig?.bodies);
   const ticks = spatialTicks ?? ticksForCommands(beforeSnapshot, lowering.commands);
   const session = new RclSpatialRealityEngineSession({
     ...options,
@@ -233,6 +244,7 @@ export function createRclSpatialEngineProposalInput({
 } = {}) {
   const parts = authorityPlanParts(authorityPlan);
   const lowering = lowerRclSpatialCommandPlan(authorityPlan, { target: targetFromRuntime({ snapshot }) });
+  assertImpulseTargets(lowering.commands, snapshot?.bodies);
   const sourcePlan = parts.plan;
   const resolvedTicks = ticks ?? ticksForCommands(snapshot, lowering.commands);
   return createSpatialEngineProposalInput({

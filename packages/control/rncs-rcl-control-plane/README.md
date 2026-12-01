@@ -6,6 +6,8 @@ RCL native self-host compiler 现在是该控制平面的生产编译权威；Ja
 
 空间命令通过 `rncs.spatial.command.<alias>.*` facet 声明，由 native RCL 提取为 `rncs.rcl-spatial-command-plan.v0.1`，并绑定 `rcl.physical-command-profile.v0.1` 根。Profile `0.1.0` 支持 `patch-heightfield` 和 `set-velocity`。包含 `set-joint-motor` 的计划使用 profile `0.1.1`，提供 `joint_id`、以毫度每秒表示的有符号整数 `motor_speed_mdeg_per_second`，以及可选的非负整数 `max_motor_torque`（RSR 求解器参数）。`@taowind/rcl-rsr-spatial-bridge` 把来源、profile 和目标根写入 `rncs.entity-command-batch.v0.1`，交给 RSR 执行候选仿真与回放。
 
+包含 `apply-impulse` 的计划使用 profile `0.1.2`。命令通过 `body_id` 选择动态刚体，以 `impulse_x`、`impulse_y`、`impulse_z` 提供三个有符号整数分量，由 RSR 在命令 tick 按物体质量计算速度变化。
+
 ```bash
 npm test
 npm run demo

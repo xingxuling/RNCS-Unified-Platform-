@@ -217,3 +217,48 @@ test('native RCL drives a bounded RSR hinge through the candidate command batch 
   legacy.plan.source.rcl_physical_command_profile_root = RCL_PHYSICAL_COMMAND_PROFILE.root;
   assert.throws(() => lowerRclSpatialCommandPlan(legacy), /RCL_SPATIAL_COMMAND_PLAN_PROFILE_COMMAND_UNSUPPORTED:set-joint-motor/);
 });
+
+test('native RCL applies the same linear impulse to different RSR masses and replays the result', async () => {
+  const declarations = ['light', 'heavy'].map(body => `
+    facet rncs.spatial.command.${body}.type : Text = "apply-impulse"
+    facet rncs.spatial.command.${body}.id : Text = "command:impulse-${body}"
+    facet rncs.spatial.command.${body}.tick : Number = 2
+    facet rncs.spatial.command.${body}.body_id : Text = "${body}"
+    facet rncs.spatial.command.${body}.impulse_x : Number = 1200
+    facet rncs.spatial.command.${body}.impulse_y : Number = 600
+    facet rncs.spatial.command.${body}.impulse_z : Number = -600`
+  ).join('\n');
+  const plan = await compileRclAuthorityPlan(`reality RclImpulseCandidate {
+    facet rncs.world.world_id : Text = "world:rcl-rsr-spatial-bridge"
+    ${declarations}
+  }`);
+  assert.equal(plan.physicalCommandProfile.version, '0.1.2');
+  assert.equal(plan.plan.source.rcl_physical_command_profile_root, plan.physicalCommandProfile.root);
+  const config = spatialConfig();
+  config.gravity = {x: 0, y: 0, z: 0};
+  config.floorY = -100_000;
+  config.bodies = [['light', 1_000_000, 0], ['heavy', 2_000_000, 3000]].map(([id, massQ, x]) => ({
+    id, kind: 'dynamic', massQ, linearDampingQ: 0, position: {x, y: 2000, z: 0},
+    fixtures: [{id: id + ':shape', maskBits: 0, shape: {type: 'sphere', radius: 100}}],
+  }));
+  const {session, lowering} = createRclSpatialRealityEngineSession({authorityPlan: plan, spatialConfig: config, spatialTicks: 4});
+  assert.equal(verifyRclRsrSpatialLowering(JSON.parse(JSON.stringify(lowering))), true);
+  assert.equal(verifyEntityCommandBatch(lowering.kernel_command_batch), true);
+  assert.deepEqual(lowering.commands.map(command => command.impulse), [{x: 1200, y: 600, z: -600}, {x: 1200, y: 600, z: -600}]);
+  const before = session.spatialSnapshot();
+  session.propose(createRclSpatialEngineProposalInput({authorityPlan: plan, snapshot: before, ticks: 4}));
+  const simulated = session.simulate();
+  const byId = new Map(simulated.spatial.snapshot.bodies.map(body => [body.id, body]));
+  assert.deepEqual(byId.get('light').velocity, {x: 1200, y: 600, z: -600});
+  assert.deepEqual(byId.get('heavy').velocity, {x: 600, y: 300, z: -300});
+  assert.deepEqual(byId.get('light').position, {x: 60, y: 2030, z: -30});
+  assert.deepEqual(byId.get('heavy').position, {x: 3030, y: 2015, z: -15});
+  assert.equal(simulated.spatial.frameVerification.ok, true);
+  assert.equal(session.spatialSnapshot().stateRoot, before.stateRoot);
+  const replay = session.createReplayBundle({commands: lowering.commands, ticks: 4, checkpointEvery: 1});
+  assert.equal(verifySpatialReplayBundle(replay).valid, true);
+  assert.equal(replaySpatialReplayBundle(replay).final_state_root, simulated.spatial.rsrAfterStateRoot);
+  const staticTarget = structuredClone(config);
+  staticTarget.bodies[0].kind = 'static';
+  assert.throws(() => createRclSpatialRealityEngineSession({authorityPlan: plan, spatialConfig: staticTarget}), /RCL_RSR_SPATIAL_IMPULSE_BODY_NOT_DYNAMIC:light/);
+});

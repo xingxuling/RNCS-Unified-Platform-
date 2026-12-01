@@ -15,6 +15,8 @@ RCL native self-host execution
 
 Profile `0.1.0` covers `patch-heightfield` and `set-velocity`. Plans containing `set-joint-motor` use `0.1.1` and bind its profile root in the RCL source evidence. The motor command names the RSR hinge with `joint_id`, takes a signed integer `motor_speed_mdeg_per_second`, and accepts an optional nonnegative integer `max_motor_torque` in native solver units. RSR applies the command and the authored hinge limits. VSR presents the resulting candidate state. Canonical commits require explicit RNCS authority.
 
+Plans containing `apply-impulse` use profile `0.1.2`. Each command names a dynamic RSR body with `body_id` and supplies the signed integer components `impulse_x`, `impulse_y` and `impulse_z`. RSR applies the linear impulse at the body's center on the declared tick and computes the velocity change using the body's inverse mass.
+
 ```bash
 npm test --workspace @taowind/rcl-rsr-spatial-bridge
 ```
