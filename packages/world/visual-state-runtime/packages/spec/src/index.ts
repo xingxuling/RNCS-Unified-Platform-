@@ -271,6 +271,9 @@ export function sha256Hex(text: string): string { return sha256Bytes(new TextEnc
 
 export function cryptographicHash(value: unknown): string { return sha256Hex(canonicalize(value)); }
 
+/** Hash bytes as a canonical JSON array of unsigned integers. */
+export function cryptographicHashByteArray(bytes: Uint8Array): string { return sha256Hex(`[${bytes.join(',')}]`); }
+
 export function semanticHash(value: unknown): string { return `fnv1a64:${fnv1a64(canonicalize(value))}`; }
 
 export function documentSemanticView(doc: VSRDocument): unknown {

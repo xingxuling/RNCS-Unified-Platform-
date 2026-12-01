@@ -1,4 +1,4 @@
-import { cryptographicHash } from '../../spec/src/index.js';
+import { cryptographicHash, cryptographicHashByteArray } from '../../spec/src/index.js';
 import {
   VSR_SPATIAL_SCENE_FORMAT,
   compileSpatialFrame,
@@ -535,9 +535,41 @@ export function importGltfToSpatialScene(gltf:Json,options:VSRGltfImportOptions=
   const sourceRoot=options.sourceRoot??cryptographicHash(gltf),sceneId=options.sceneId??`gltf:${sourceRoot.slice(0,16)}`,scene:VSRSpatialScene3D={format:VSR_SPATIAL_SCENE_FORMAT,sceneId,title:options.title??gltf.scene?.name??'glTF 2.0 Asset',activeCameraId:cameras[0]!.id,meshes,materials,textures,animations,skins,nodes,cameras,lights,reality:{worldId:`world:${sceneId}`,realityRoot:cryptographicHash({asset:gltf.asset,scene:gltf.scene,nodes:gltf.nodes,sourceRoot})}};
   const materialTextureBindingCount=materials.reduce((sum,material)=>sum+[material.baseColorTextureId,material.metallicRoughnessTextureId,material.normalTextureId,material.occlusionTextureId,material.emissiveTextureId].filter(Boolean).length,0),morphTargetCount=meshes.reduce((sum,mesh)=>sum+(mesh.morphTargets?.length??0),0),base={format:VSR_GLTF_IMPORT_FORMAT,assetVersion:VSR_GLTF_ASSET_VERSION,sceneId,meshCount:meshes.length,nodeCount:nodes.length,materialCount:materials.length,textureCount:textures.length,materialTextureBindingCount,animationCount:animations.length,skinCount:skins.length,morphTargetCount,sourceRoot,sceneRoot:cryptographicHash(scene),warnings};return{scene,receipt:{...base,receiptRoot:cryptographicHash(base)}};
 }
-export function importGlbToSpatialScene(input:ArrayBuffer|Uint8Array,options:VSRGltfImportOptions={}):VSRGltfImportResult{const parsed=parseGlb(input),buffers={...(options.buffers??{})};if(parsed.binaryChunk&&!buffers['buffer:0'])buffers['buffer:0']=parsed.binaryChunk;const binaryRoot=parsed.binaryChunk?cryptographicHash([...parsed.binaryChunk]):cryptographicHash([]),sourceRoot=options.sourceRoot??cryptographicHash({gltf:parsed.gltf,binaryRoot});return importGltfToSpatialScene(parsed.gltf,{...options,buffers,sourceRoot})}
-export async function importGltfToSpatialSceneAsync(gltf:Json,options:VSRGltfImportOptions={}):Promise<VSRGltfImportResult>{const buffers=loadBuffers(gltf,options),decoded=new Map<number,VSRSpatialTexture>(),imageRoots:[number,string][]=[];if(options.imageDecoder)for(const texture of gltf.textures??[]){const source=resolveGltfTextureSource(texture);if(!source||!Number.isInteger(source.imageIndex)||decoded.has(source.imageIndex))continue;const imageIndex=source.imageIndex,image=gltf.images?.[imageIndex],bytes=imageBytes(gltf,imageIndex,buffers,options);if(!image||!bytes)continue;const id=`texture:gltf:${imageIndex}`,sampler=gltf.samplers?.[texture.sampler]??{},resolved=await options.imageDecoder({imageIndex,image,id,sampler,bytes,mimeType:image.mimeType});if(resolved){decoded.set(imageIndex,resolved);imageRoots.push([imageIndex,cryptographicHash([...bytes])])}}const sourceRoot=options.sourceRoot??(imageRoots.length?cryptographicHash({gltf,imageRoots}):cryptographicHash(gltf));return importGltfToSpatialScene(gltf,{...options,sourceRoot,imageResolver:input=>decoded.get(input.imageIndex)??options.imageResolver?.(input)})}
-export async function importGlbToSpatialSceneAsync(input:ArrayBuffer|Uint8Array,options:VSRGltfImportOptions={}):Promise<VSRGltfImportResult>{const parsed=parseGlb(input),buffers={...(options.buffers??{})};if(parsed.binaryChunk&&!buffers['buffer:0'])buffers['buffer:0']=parsed.binaryChunk;const binaryRoot=parsed.binaryChunk?cryptographicHash([...parsed.binaryChunk]):cryptographicHash([]),sourceRoot=options.sourceRoot??cryptographicHash({gltf:parsed.gltf,binaryRoot});return importGltfToSpatialSceneAsync(parsed.gltf,{...options,buffers,sourceRoot})}
+function prepareGlbImport(input:ArrayBuffer|Uint8Array,options:VSRGltfImportOptions){
+  const {gltf,binaryChunk}=parseGlb(input);
+  const buffers={...options.buffers};
+  if(binaryChunk&&!buffers['buffer:0'])buffers['buffer:0']=binaryChunk;
+  const sourceRoot=options.sourceRoot??cryptographicHash({gltf,binaryRoot:cryptographicHashByteArray(binaryChunk??new Uint8Array())});
+  return {gltf,options:{...options,buffers,sourceRoot}};
+}
+
+export function importGlbToSpatialScene(input:ArrayBuffer|Uint8Array,options:VSRGltfImportOptions={}):VSRGltfImportResult{
+  const prepared=prepareGlbImport(input,options);
+  return importGltfToSpatialScene(prepared.gltf,prepared.options);
+}
+
+export async function importGltfToSpatialSceneAsync(gltf:Json,options:VSRGltfImportOptions={}):Promise<VSRGltfImportResult>{
+  const buffers=loadBuffers(gltf,options);
+  const decoded=new Map<number,VSRSpatialTexture>(),imageRoots:[number,string][]=[];
+  if(options.imageDecoder)for(const texture of gltf.textures??[]){
+    const source=resolveGltfTextureSource(texture);
+    if(!source||!Number.isInteger(source.imageIndex)||decoded.has(source.imageIndex))continue;
+    const imageIndex=source.imageIndex,image=gltf.images?.[imageIndex],bytes=imageBytes(gltf,imageIndex,buffers,options);
+    if(!image||!bytes)continue;
+    const id=`texture:gltf:${imageIndex}`,sampler=gltf.samplers?.[texture.sampler]??{};
+    const resolved=await options.imageDecoder({imageIndex,image,id,sampler,bytes,mimeType:image.mimeType});
+    if(!resolved)continue;
+    decoded.set(imageIndex,resolved);
+    if(options.sourceRoot===undefined||options.sourceRoot===null)imageRoots.push([imageIndex,cryptographicHashByteArray(bytes)]);
+  }
+  const sourceRoot=options.sourceRoot??(imageRoots.length?cryptographicHash({gltf,imageRoots}):cryptographicHash(gltf));
+  return importGltfToSpatialScene(gltf,{...options,sourceRoot,imageResolver:input=>decoded.get(input.imageIndex)??options.imageResolver?.(input)});
+}
+
+export async function importGlbToSpatialSceneAsync(input:ArrayBuffer|Uint8Array,options:VSRGltfImportOptions={}):Promise<VSRGltfImportResult>{
+  const prepared=prepareGlbImport(input,options);
+  return importGltfToSpatialSceneAsync(prepared.gltf,prepared.options);
+}
 export function verifyGltfImportReceipt(receipt:VSRGltfImportReceipt):boolean{const {receiptRoot,...base}=receipt;return cryptographicHash(base)===receiptRoot}
 
 export type VSRSpatialAssetComposeMode='append'|'replace-mesh';

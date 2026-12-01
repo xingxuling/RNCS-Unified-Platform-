@@ -1,4 +1,4 @@
-import { cryptographicHash, sha256Hex } from '../../spec/src/index.js';
+import { cryptographicHash, cryptographicHashByteArray } from '../../spec/src/index.js';
 import type { VSRSpatialAssetStreamingResolution } from './asset-streaming.js';
 import { sampleSpatialIrradianceVolume, sanitizeSpatialIrradianceVolume } from './irradiance-volume.js';
 import type { VSRSpatialIrradianceVolume } from './irradiance-volume.js';
@@ -1186,8 +1186,7 @@ function rasterizeSpatialReference(scene:VSRSpatialScene3D,options:VSRSpatialCom
   if(oitAccumulation&&oitRevealage&&oitVelocity)for(let i=0;i<width*height;i++){const alpha=clamp(1-oitRevealage[i]!,0,1),weight=oitAccumulation[i*4+3]!,weighted:[number,number,number]=weight>EPS?[oitAccumulation[i*4]!/weight,oitAccumulation[i*4+1]!/weight,oitAccumulation[i*4+2]!/weight]:[0,0,0],weightedVelocity:[number,number,number]=weight>EPS?[oitVelocity[i*4]!/weight,oitVelocity[i*4+1]!/weight,oitVelocity[i*4+2]!/weight]:[0,0,0],opaqueVelocity:[number,number,number]=[velocity[i*4]!,velocity[i*4+1]!,velocity[i*4+2]!];color[i*4]=weighted[0]*alpha+color[i*4]!*(1-alpha);color[i*4+1]=weighted[1]*alpha+color[i*4+1]!*(1-alpha);color[i*4+2]=weighted[2]*alpha+color[i*4+2]!*(1-alpha);velocity[i*4]=weightedVelocity[0]*alpha+opaqueVelocity[0]*(1-alpha);velocity[i*4+1]=weightedVelocity[1]*alpha+opaqueVelocity[1]*(1-alpha);velocity[i*4+2]=weightedVelocity[2]*alpha+opaqueVelocity[2]*(1-alpha);velocity[i*4+3]=Math.max(velocity[i*4+3]!,alpha)}
   const postProcess=plan.postProcess,ambientColor=applySpatialAmbientOcclusion(color,depth,width,height,postProcess),indirectColor=applySpatialScreenSpaceGlobalIllumination(ambientColor,depth,width,height,postProcess),temporalColor=resolveSpatialTemporalColor(indirectColor,depth,plan.camera.viewProjectionMatrix,postProcess,options.temporalHistory,width,height,reactiveMask,velocity),surface=new PixelSurface(width,height);let minDepth=Infinity,maxDepth=-Infinity;for(let i=0;i<width*height;i++){const d=depth[i]!,x=i%width,y=Math.floor(i/width),defocused=sampleSpatialDepthOfField(temporalColor,depth,width,height,x,y,postProcess),bloom=sampleSpatialBloom(temporalColor,width,height,x,y,postProcess),graded=applySpatialPostProcess(defocused,postProcess,x,y,width,height,bloom);if(Number.isFinite(d)){minDepth=Math.min(minDepth,d);maxDepth=Math.max(maxDepth,d)}surface.data[i*4]=Math.round(clamp(linearToSrgb(graded[0]),0,1)*255);surface.data[i*4+1]=Math.round(clamp(linearToSrgb(graded[1]),0,1)*255);surface.data[i*4+2]=Math.round(clamp(linearToSrgb(graded[2]),0,1)*255);surface.data[i*4+3]=255}
   const depthRange={min:Number.isFinite(minDepth)?minDepth:1,max:Number.isFinite(maxDepth)?maxDepth:1};
-  // Byte values already have their canonical decimal spelling, so hash the same JSON array without boxing each byte.
-  const pixelRoot=sha256Hex(`[${surface.data.join(',')}]`);
+  const pixelRoot=cryptographicHashByteArray(surface.data);
   return {surface,depth,velocity,temporalColor,framePlan:plan,depthRange,pixelRoot};
 }
 
