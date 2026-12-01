@@ -86,7 +86,7 @@ function serveAuthorityObserver(req,res,url){
     'content-type':type,
     'cache-control':'no-store',
     'x-content-type-options':'nosniff',
-    'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+    'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; worker-src 'self'; img-src blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
   });
   res.end(bytes);return true;
 }

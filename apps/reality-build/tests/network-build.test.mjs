@@ -239,6 +239,7 @@ test('Reality Build boots a bundled headless target outside the workspace and re
       assert.equal(asset.headers.get('content-type'), mediaType);
       assert.equal(asset.headers.get('cache-control'), 'no-store');
       assert.match(asset.headers.get('content-security-policy'), /connect-src 'self'/);
+      assert.match(asset.headers.get('content-security-policy'), /worker-src 'self'/);
       assert.equal(await asset.text(), fs.readFileSync(path.join(targetRoot, file), 'utf8'));
     }
     const planResponse = await requestJson(new URL('asset-placement.json', observerUrl));
