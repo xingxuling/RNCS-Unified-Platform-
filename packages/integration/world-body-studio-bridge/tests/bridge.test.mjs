@@ -43,7 +43,8 @@ function fixture({ secondaryFixture = false, authoredJoints = false } = {}) {
       created.session.spatialAddJoint({id: `joint:studio:${type}`, type, bodyA, bodyB, restLength: 25, axis: {x: 1000000, y: 0, z: 0}});
       if (type !== 'distance') created.session.spatialPatchJoint(`joint:studio:${type}`, {enabled: false});
     }
-    created.session.spatialPatchBody(bodyA, {massQ: 1234567, frictionQ: 410000, gravityScaleQ: 800000, allowSleep: false});
+    created.session.spatialPatchBody(bodyA, {massQ: 1234567, frictionQ: 410000, gravityScaleQ: 800000, allowSleep: false,
+      inertiaQ: {x: 1040000, y: 1360000, z: 400000}});
   }
   return { project: created.session.project, networkCompilation: secondaryFixture || authoredJoints ? created.session.networkCompile() : created.compilation };
 }
@@ -176,6 +177,7 @@ test('Aether projection lowers verified Studio assets, joint constraints and net
   assert.equal(generatedBlue.frictionQ, 410_000);
   assert.equal(generatedBlue.gravityScaleQ, 800_000);
   assert.equal(generatedBlue.allowSleep, false);
+  assert.deepEqual(generatedBlue.inertiaQ, {x: 1040000, y: 1360000, z: 400000});
   assert.deepEqual(generatedRsr.materials, bundle.worldBody.ir.physicalBodyState.materials);
   assert.equal(generatedRsr.materials.find(item => item.id === generatedBlue.fixtures[0].materialId).impactSound, 'impact.object');
   assert.deepEqual(generatedRsr.characters, bundle.worldBody.ir.physicalBodyState.characters);
@@ -236,12 +238,16 @@ test('Aether projection lowers verified Studio assets, joint constraints and net
   assert.equal(body.gravityScaleQ, 800000);
   assert.equal(body.fixedRotation, true);
   assert.equal(body.allowSleep, false);
+  assert.deepEqual(result.batch.rows.find(row => row.entity_id === body.id).fragments['spatial.body'].inertia_q, generatedBlue.inertiaQ);
+  assert.deepEqual(body.inertiaQ, generatedBlue.inertiaQ);
   const material = result.runtime.snapshot.materials.find(item => item.id === body.fixtures[0].materialId);
   assert.equal(material.frictionQ, 620000);
   assert.equal(material.impactSound, 'impact.object');
   assert.deepEqual(result.runtime.snapshot.listeners.find(listener => listener.id === 'listener:player').position, {x: 50, y: 1600, z: 20});
   assert.equal(result.receipt.losses.length, 0);
   assert.equal(verifyStudioWorldBodyAetherProjection(result), true);
+  const editedBodies = result.runtime.snapshot.bodies.map(item => item.id === body.id ? {...item, inertiaQ: {...item.inertiaQ, x: 1}} : item);
+  assert.equal(verifyStudioWorldBodyAetherProjection({...result, runtime: {...result.runtime, snapshot: {...result.runtime.snapshot, bodies: editedBodies}}}), false);
   const editedJoints = joints.map(joint => joint.type === 'distance' ? {...joint, restLength: joint.restLength + 1} : joint);
   assert.equal(verifyStudioWorldBodyAetherProjection({...result, runtime: {...result.runtime, snapshot: {...result.runtime.snapshot, joints: editedJoints}}}), false);
   const editedMaterials = result.runtime.snapshot.materials.map(item => item.id === material.id ? {...item, frictionQ: item.frictionQ + 1} : item);

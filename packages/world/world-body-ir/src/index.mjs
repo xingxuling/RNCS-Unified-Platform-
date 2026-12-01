@@ -81,8 +81,11 @@ function isRecord(value) {
 }
 
 export function rsrBodySettings(body) {
-  return Object.fromEntries([...RSR_BODY_INTEGER_FIELDS, ...RSR_BODY_BOOLEAN_FIELDS]
-    .filter(field => body[field] !== undefined).map(field => [field, body[field]]));
+  return {
+    ...Object.fromEntries([...RSR_BODY_INTEGER_FIELDS, ...RSR_BODY_BOOLEAN_FIELDS]
+      .filter(field => body[field] !== undefined).map(field => [field, body[field]])),
+    ...(body.inertiaQ === undefined ? {} : {inertiaQ: canonicalClone(body.inertiaQ)}),
+  };
 }
 
 export function rsrCharacterSpec(character) {
@@ -443,6 +446,12 @@ function validatePhysical(ir, errors) {
     if (body.massQ !== undefined) {
       const validMass = Number.isSafeInteger(body.massQ) && (body.kind === 'dynamic' ? body.massQ > 0 : body.massQ >= 0);
       push(errors, validMass, 'WBIR_FIXED_POINT_MASS_INVALID', `/physicalBodyState/bodies/${id}/massQ`, 'massQ must match the RSR integer mass contract');
+    }
+    const inertia = body.inertiaQ;
+    if (inertia !== undefined) {
+      const validInertia = isRecord(inertia) && Object.keys(inertia).length === 3
+        && ['x', 'y', 'z'].every(axis => Number.isSafeInteger(inertia[axis]) && inertia[axis] > 0);
+      push(errors, validInertia, 'WBIR_BODY_INERTIA_INVALID', `/physicalBodyState/bodies/${id}/inertiaQ`, 'inertiaQ requires three positive safe integers');
     }
     const fixtures = unique(body.fixtures, `/physicalBodyState/bodies/${id}/fixtures`, 'id', errors);
     push(errors, fixtures.size > 0, 'WBIR_BODY_FIXTURE_REQUIRED', `/physicalBodyState/bodies/${id}/fixtures`, 'at least one fixture is required');

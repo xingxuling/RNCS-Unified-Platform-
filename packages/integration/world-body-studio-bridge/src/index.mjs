@@ -46,7 +46,7 @@ const ASSET_KIND_MAP = Object.freeze({
   audio: 'audio',
 });
 const BODY_RUNTIME_FIELDS = Object.freeze({
-  massQ: 'mass_q', inverseMassQ: 'inverse_mass_q', gravityScaleQ: 'gravity_scale_q', linearDampingQ: 'linear_damping_q',
+  massQ: 'mass_q', inverseMassQ: 'inverse_mass_q', inertiaQ: 'inertia_q', gravityScaleQ: 'gravity_scale_q', linearDampingQ: 'linear_damping_q',
   angularDampingQ: 'angular_damping_q', frictionQ: 'friction_q', restitutionQ: 'restitution_q',
   fixedRotation: 'fixed_rotation', enabled: 'enabled', allowSleep: 'allow_sleep', sleepSpeedThreshold: 'sleep_speed_threshold',
   sleepTicks: 'sleep_ticks', bullet: 'bullet',
@@ -264,7 +264,7 @@ function sourceFacetSummary(body, sceneNode, characters) {
       bullet: body.bullet ?? null,
       fixedRotation: body.fixedRotation ?? null,
       tags: clone(body.tags ?? []),
-      ...Object.fromEntries(Object.keys(BODY_RUNTIME_FIELDS).filter(field => body[field] !== undefined).map(field => [field, body[field]])),
+      ...clone(Object.fromEntries(Object.keys(BODY_RUNTIME_FIELDS).filter(field => body[field] !== undefined).map(field => [field, body[field]]))),
     },
     source_fixture_facets: (body.fixtures ?? []).map(fixture => ({
       id: fixture.id,
@@ -845,6 +845,17 @@ function verifyRuntimeWorldSettings(expected, runtime) {
   return rootHash(expected) === rootHash(worldSettingsReceipt(actual));
 }
 
+function verifyRuntimeBodyInertia(batch, runtime) {
+  const rows = batch.rows.filter(row => row.fragments['spatial.body']?.inertia_q !== undefined);
+  if (!rows.length) return true;
+  const configured = new Map(runtime?.binding?.config?.bodies?.map(body => [body.id, body.inertiaQ]));
+  const simulated = new Map(runtime?.snapshot?.bodies?.map(body => [body.id, body.inertiaQ]));
+  return rows.every(row => {
+    const inertia = row.fragments['spatial.body'].inertia_q;
+    return isDeepStrictEqual(configured.get(row.entity_id), inertia) && isDeepStrictEqual(simulated.get(row.entity_id), inertia);
+  });
+}
+
 function aetherProjectionLosses(bundle, { assetBindingReady = false, networkBindingReady = false, jointBindings = aetherJointBindings(bundle), worldCollections = aetherWorldCollections(bundle) } = {}) {
   const ir = bundle.worldBody.ir;
   const losses = [];
@@ -1102,6 +1113,7 @@ export async function projectStudioWorldBodyCandidateToRealityCell(bundle, optio
   };
   const runtime = await projectKernelStateToRealityCell(projection.batch, runtimeOptionsWithBindings);
   if (!verifyRuntimeWorldSettings(projection.worldSettings, runtime)) fail('STUDIO_WB_AETHER_WORLD_SETTINGS_MISMATCH', 'Aether Reality Cell solver settings differ from the projection');
+  if (!verifyRuntimeBodyInertia(projection.batch, runtime)) fail('STUDIO_WB_AETHER_BODY_INERTIA_MISMATCH', 'Aether Reality Cell body inertia differs from the projection');
   if (!verifyRuntimeJointBindings(projection.batch, runtime)) fail('STUDIO_WB_AETHER_JOINT_BINDING_INCOMPLETE', 'Aether Reality Cell joint constraints differ from the projected batch');
   if (!verifyRuntimeWorldCollections(projection.batch, runtime)) fail('STUDIO_WB_AETHER_WORLD_COLLECTION_INCOMPLETE', 'Aether Reality Cell materials or listeners differ from the projected batch');
   const cellVerification = verifyRealityCellState(runtime.cellState);
@@ -1140,6 +1152,7 @@ export function verifyStudioWorldBodyAetherProjection(result) {
     const { projectionRoot, runtime, receipt, ...projectionBase } = result;
     if (rootHash(projectionBase) !== projectionRoot) return false;
     if (!verifyRuntimeWorldSettings(result.worldSettings, runtime)) return false;
+    if (!verifyRuntimeBodyInertia(result.batch, runtime)) return false;
     if (!verifyRuntimeJointBindings(result.batch, runtime)) return false;
     if (!verifyRuntimeWorldCollections(result.batch, runtime)) return false;
     if (result.assetBindingPlan && !verifyRuntimeAssetInstances(result.assetBindingPlan.instances, runtime)) return false;

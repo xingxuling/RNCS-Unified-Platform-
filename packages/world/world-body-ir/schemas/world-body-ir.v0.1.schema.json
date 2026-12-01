@@ -202,6 +202,17 @@
         "massGrams": { "type": "integer", "minimum": 0 },
         "massQ": { "type": "integer", "minimum": 0 },
         "inverseMassQ": { "type": "integer" },
+        "inertiaQ": {
+          "type": "object",
+          "description": "Body-local moment of inertia about position in kg·m² scaled by 1000000",
+          "required": ["x", "y", "z"],
+          "properties": {
+            "x": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+            "y": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+            "z": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
+          },
+          "additionalProperties": false
+        },
         "gravityScaleQ": { "type": "integer" },
         "linearDampingQ": { "type": "integer" },
         "angularDampingQ": { "type": "integer" },

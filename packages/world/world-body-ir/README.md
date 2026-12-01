@@ -45,6 +45,8 @@ The optional `physicalBodyState.joints` collection uses the RSR distance, ball, 
 Hinge limits use signed millidegrees. If both bounds are provided, the lower bound must be at or below the upper bound.
 
 Physical bodies can include native RSR `massQ` alongside the whole-gram field. Codegen uses the fixed-point value when supplied, and the reference impulse calculation preserves that precision.
+
+Physical bodies can include `inertiaQ` with three positive integer axes. The values are body-local moments of inertia in kg·m² scaled by 1,000,000. Generated RSR worlds and Studio’s Aether projection preserve the values for off-center impulses.
 World Body also carries the authored RSR gravity scale, damping, friction, restitution, activation, sleep, and bullet settings. The reference step reports explicit dynamics outside its free-motion scope.
 
 The optional `physicalBodyState.worldSettings` object binds world gravity, floor elevation and solver settings to the physical root. Gravity uses millimetres per second squared, and floor elevation, broad-phase cell size and contact persistence distance use millimetres. The clock rate remains in `temporalPresentationState.clock`. The free-motion reference accepts explicit zero gravity and reports nonzero world gravity as unsupported.
