@@ -6,8 +6,8 @@ import {
   RCL_SPATIAL_COMMAND_PLAN_VERSION,
 } from '@taowind/rncs-rcl-control-plane';
 import {
-  createSpatialRealityEngineSession,
   createSpatialEngineProposalInput,
+  SpatialRealityEngineSession,
 } from '@taowind/reality-engine-session/spatial';
 
 export const RCL_RSR_SPATIAL_LOWERING_FORMAT = 'rncs.rcl-rsr-spatial-lowering.v0.1';
@@ -154,18 +154,58 @@ function targetFromRuntime({ snapshot = null, spatialConfig = null } = {}) {
   };
 }
 
+function loweringEvidence(lowering) {
+  return {
+    format: lowering.format,
+    version: lowering.version,
+    lowering_root: lowering.lowering_root,
+    source_plan_id: lowering.source_plan_id,
+    source_state_root: lowering.source_state_root,
+    source_command_plan_root: lowering.source_command_plan_root,
+    target_command_root: lowering.target_command_root,
+    kernel_command_batch_root: lowering.kernel_command_batch.batch_root,
+  };
+}
+
+class RclSpatialRealityEngineSession extends SpatialRealityEngineSession {
+  #batch;
+  #evidence;
+
+  constructor(options, lowering) {
+    super(options);
+    this.#batch = clone(lowering.kernel_command_batch);
+    this.#evidence = loweringEvidence(lowering);
+  }
+
+  propose(input = {}) {
+    const extensions = input.extensions ?? {};
+    const commands = extensions.spatial?.commands ?? this.#batch.commands;
+    if (!Array.isArray(commands) || rootHash(commands) !== this.#batch.command_root) throw new Error('RCL_RSR_SPATIAL_PROPOSAL_COMMAND_ROOT_MISMATCH');
+    const evidence = extensions.rclSpatialCommandLowering;
+    if (evidence != null && rootHash(evidence) !== rootHash(this.#evidence)) throw new Error('RCL_RSR_SPATIAL_PROPOSAL_LOWERING_MISMATCH');
+    return super.propose({
+      ...input,
+      extensions: {
+        ...extensions,
+        spatial: { ...extensions.spatial, commands: clone(this.#batch.commands) },
+        rclSpatialCommandLowering: clone(this.#evidence),
+      },
+    });
+  }
+}
+
 export function createRclSpatialRealityEngineSession({ authorityPlan, spatialTicks = null, ...options } = {}) {
   if (options.spatialCommands !== undefined) throw new Error('RCL_RSR_SPATIAL_COMMANDS_OVERRIDE_FORBIDDEN');
   const sourcePlan = authorityPlan?.plan ?? authorityPlan;
   const beforeSnapshot = options.spatialSnapshot ?? options.initialSnapshot ?? null;
   const lowering = lowerRclSpatialCommandPlan(authorityPlan, { target: targetFromRuntime({ snapshot: beforeSnapshot, spatialConfig: options.spatialConfig }) });
   const ticks = spatialTicks ?? ticksForCommands(beforeSnapshot, lowering.commands);
-  const session = createSpatialRealityEngineSession({
+  const session = new RclSpatialRealityEngineSession({
     ...options,
     realityId: options.realityId ?? `reality:rcl:${sourcePlan.plan_id}`,
-    spatialCommands: clone(lowering.kernel_command_batch?.commands ?? lowering.commands),
+    spatialCommands: lowering.kernel_command_batch.commands,
     spatialTicks: ticks,
-  });
+  }, lowering);
   return { session, lowering };
 }
 
@@ -201,16 +241,7 @@ export function createRclSpatialEngineProposalInput({
     projectionOptions,
     extensions: {
       ...clone(extensions),
-      rclSpatialCommandLowering: clone({
-        format: lowering.format,
-        version: lowering.version,
-        lowering_root: lowering.lowering_root,
-        source_plan_id: lowering.source_plan_id,
-        source_state_root: lowering.source_state_root,
-        source_command_plan_root: lowering.source_command_plan_root,
-        target_command_root: lowering.target_command_root,
-        kernel_command_batch_root: lowering.kernel_command_batch?.batch_root ?? null,
-      }),
+      rclSpatialCommandLowering: loweringEvidence(lowering),
     },
   });
 }

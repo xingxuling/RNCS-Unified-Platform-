@@ -166,7 +166,18 @@ test('native RCL drives a bounded RSR hinge through the candidate command batch 
   delete unbound.plan.source.rcl_physical_command_profile_root;
   assert.throws(() => lowerRclSpatialCommandPlan(unbound), /RCL_RSR_SPATIAL_PROFILE_ROOT_MISMATCH/);
   const before = session.spatialSnapshot();
-  session.propose(createRclSpatialEngineProposalInput({authorityPlan: plan, snapshot: before, ticks: 8, baseGenerationRoot: GENERATION_ROOT}));
+  const proposal = createRclSpatialEngineProposalInput({authorityPlan: plan, snapshot: before, ticks: 8, baseGenerationRoot: GENERATION_ROOT});
+  const replacement = structuredClone(proposal);
+  replacement.extensions.spatial.commands[0].motorSpeedDeg = -90000;
+  assert.throws(() => session.propose(replacement), /RCL_RSR_SPATIAL_PROPOSAL_COMMAND_ROOT_MISMATCH/);
+  const unrelatedReceipt = structuredClone(proposal);
+  unrelatedReceipt.extensions.rclSpatialCommandLowering.kernel_command_batch_root = '9'.repeat(64);
+  assert.throws(() => session.propose(unrelatedReceipt), /RCL_RSR_SPATIAL_PROPOSAL_LOWERING_MISMATCH/);
+  assert.equal(session.status, 'draft');
+
+  delete proposal.extensions.rclSpatialCommandLowering;
+  const sealed = session.propose(proposal);
+  assert.equal(sealed.extensions.rclSpatialCommandLowering.kernel_command_batch_root, lowering.kernel_command_batch.batch_root);
   const simulation = session.simulate();
   assert.equal(simulation.spatial.snapshot.joints[0].hingeAngleDeg, 5000);
   assert.equal(simulation.spatial.snapshot.bodies.find(body => body.id === 'arm').rotationDeg.y, 5000);
