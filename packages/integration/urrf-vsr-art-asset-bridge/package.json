@@ -17,6 +17,8 @@
   },
   "dependencies": {
     "@taowind/large-world-runtime": "*",
+    "@taowind/reality-asset-genesis-fabric": "*",
+    "@taowind/rncs-core-contract": "*",
     "@taowind/visual-state-runtime": "*"
   },
   "engines": {

@@ -38,6 +38,8 @@ def run():
             raise RuntimeError(f'{active}: rendered effect did not change the offscreen output')
     if frames['flipbook-first']['pixelRoot'] == frames['flipbook-third']['pixelRoot']:
         raise RuntimeError('Flipbook playback did not change the rendered frame')
+    if frames['event-playing']['pixelRoot'] == frames['event-after-flipbook']['pixelRoot']:
+        raise RuntimeError('World time did not change the composed VFX frame')
 
     OUTPUT.mkdir(parents=True, exist_ok=True)
     for name, frame in frames.items():
@@ -57,6 +59,8 @@ def run():
         'browserVersion': capture['browserVersion'],
         'assetId': source['assetId'],
         'providerResultRoot': source['providerResultRoot'],
+        'effectGraphRoot': source['effectGraphRoot'],
+        'eventRoot': source['eventRoot'],
         'frames': frames,
     }
     canonical = json.dumps(evidence, sort_keys=True, separators=(',', ':'), ensure_ascii=False)

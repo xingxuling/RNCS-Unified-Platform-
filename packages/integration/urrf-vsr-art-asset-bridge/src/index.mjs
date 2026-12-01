@@ -4,6 +4,8 @@ import {
   executeUniversalArtAssetComponentRepresentationImport,
   verifyUniversalArtAssetComponentRepresentationImportRegistry
 } from '@taowind/large-world-runtime';
+import {verifyVfxReferenceBundle} from '@taowind/reality-asset-genesis-fabric';
+import {rootHash, verifyWorldEvent, verifyWorldTime} from '@taowind/rncs-core-contract';
 import {decodePng} from '@taowind/visual-state-runtime/backend-canvas';
 import {
   createVsrGltfPbrComponentImportHandler,
@@ -16,6 +18,7 @@ import {
   hasVsrPbrMaterialAssets
 } from '@taowind/visual-state-runtime/representation-provider';
 import {
+  composeSpatialSceneFragments,
   createVsrVfxCurveComponentImportHandler,
   createVsrVfxFlipbookComponentImportHandler,
   createVsrVfxVolumeComponentImportHandler,
@@ -56,6 +59,7 @@ export const URRF_VSR_ART_ASSET_REPRESENTATION_KINDS = Object.freeze([
 
 const record = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 const nonEmptyText = value => typeof value === 'string' && value.trim().length > 0;
+const VFX_EVENT_FRAME_FORMAT = 'urrf.vsr-vfx-event-frame.v0.1';
 
 function prefixOf(value) {
   const prefix = String(value ?? 'vsr.urrf.art-asset').trim();
@@ -352,4 +356,77 @@ export async function executeUrrfVsrArtAssetComponentRepresentationImport({impor
     ...input,
     importerRegistry: registry
   });
+}
+
+/** Project an already committed RNCS event through its verified reference VFX graph. */
+export async function projectUrrfVsrVfxEventFrame({providerResult, ...inputs} = {}) {
+  const {event, worldTime, sceneOptions = {}, transform} = structuredClone(inputs);
+  const bundle = verifyVfxReferenceBundle(providerResult);
+  if (!bundle.valid) throw new Error(`URRF VFX reference bundle is invalid: ${bundle.errors.join(',')}`);
+  if (!verifyWorldEvent(event).valid || !verifyWorldTime(worldTime).valid || !event.objects.includes(providerResult.asset_id)) throw new Error('URRF VFX requires a verified event that references the asset and a verified world clock.');
+  const start = event.world_time;
+  if (worldTime.world_id !== event.world_id || worldTime.epoch !== start.epoch || worldTime.simulation_rate !== start.simulation_rate
+    || worldTime.logical_clock < start.logical_clock || worldTime.simulation_tick < start.simulation_tick || worldTime.causal_sequence < start.causal_sequence) {
+    throw new Error('URRF VFX world time is incompatible with the event clock.');
+  }
+  const rate = /^(\d{1,9})(?:\.(\d{1,9}))?hz$/i.exec(start.simulation_rate);
+  if (!rate) throw new Error('URRF VFX requires a positive simulation rate in hertz.');
+  const fraction = rate[2] ?? '';
+  const rateNumerator = BigInt(`${rate[1]}${fraction}`);
+  if (rateNumerator === 0n) throw new Error('URRF VFX requires a positive simulation rate in hertz.');
+  const stepHz = Math.round(1 / bundle.effect_graph.simulation.step_seconds);
+  const ticks = BigInt(worldTime.simulation_tick - start.simulation_tick);
+  const stepIndex = Number(ticks * BigInt(stepHz) * 10n ** BigInt(fraction.length) / rateNumerator);
+  if (!Number.isSafeInteger(stepIndex)) throw new Error('URRF VFX elapsed step is outside the receipt integer range.');
+  const timeSeconds = stepIndex / stepHz;
+  const {asset_id: assetId, files, result_root: providerRoot} = providerResult;
+  const budget = structuredClone(providerResult.format_output.vfx_contract.simulation_budget);
+  if (!Number.isSafeInteger(budget.max_curve_points) || budget.max_curve_points < 2 || budget.max_curve_points > 64
+    || !Number.isSafeInteger(budget.max_flipbook_frames) || budget.max_flipbook_frames < 1 || budget.max_flipbook_frames > 4
+    || !Array.isArray(budget.max_volume_dimensions) || budget.max_volume_dimensions.length !== 3
+    || budget.max_volume_dimensions.some(size => !Number.isSafeInteger(size) || size < 1 || size > 16)) throw new Error('URRF VFX bundle projection budgets are invalid.');
+
+  const sceneId = sceneOptions.sceneId ?? `vfx:${event.event_root.slice(0, 24)}`;
+  const binding = createUrrfVsrArtAssetSpatialImportBinding({spatial: {
+    particle: {timeSeconds, maxParticles: budget.max_particles, seed: event.event_root},
+    curve: {maxPoints: budget.max_curve_points},
+    flipbook: {timeSeconds}
+  }});
+  const assets = files.map(file => ({id: file.path, role: file.role, format: file.format, sha256: file.sha256}));
+  const payloads = new Map(files.map(file => [file.path, Buffer.from(file.content, 'base64')]));
+  const kinds = providerResult.format_output.representation_kinds;
+  const projections = await Promise.all(kinds.map(async kind => {
+    const context = {entry: {component_id: kind, representation_kind: kind, asset_id: assetId}, assets, payloads};
+    const handler = binding.importers[kind];
+    const result = await handler.compile(context);
+    if (result.status !== 'EXECUTED' || !await handler.verify({...context, result})) throw new Error(`URRF VFX ${kind} projection failed: ${result.reason ?? 'verification failed'}`);
+    if ((kind === 'particle' && result.emitter.budget.max_particles > budget.max_particles)
+      || (kind === 'flipbook' && result.candidate.frameCount > budget.max_flipbook_frames)
+      || (kind === 'volume' && result.candidate.dimensions.some((size, axis) => size > budget.max_volume_dimensions[axis]))) {
+      throw new Error(`URRF VFX ${kind} exceeds the bundle projection budget.`);
+    }
+    return {
+      fragment: {id: kind, scene: result.spatial.scene, transform},
+      receipt: {kind, source_root: result.receipt.receiptRoot, output_root: result.output_root, renderables: result.spatial.renderableCount}
+    };
+  }));
+  const composition = composeSpatialSceneFragments(projections.map(item => item.fragment), {
+    ...sceneOptions, sceneId, worldId: event.world_id, realityRoot: event.next_state_root
+  });
+  const receipt = {
+    format: VFX_EVENT_FRAME_FORMAT, version: '0.1.0', status: 'EXECUTED', asset_id: assetId,
+    event_root: event.event_root, world_time_root: worldTime.time_root, effect_graph_root: bundle.effect_graph_root,
+    provider_result_root: providerRoot, step_index: stepIndex, step_hz: stepHz,
+    projections: projections.map(item => item.receipt), composition_root: composition.receipt.receiptRoot,
+    scene_root: composition.receipt.sceneRoot, candidate_only: true, authoritative: false
+  };
+  return {scene: composition.scene, receipt: {...receipt, receipt_root: rootHash(receipt)}};
+}
+
+export async function verifyUrrfVsrVfxEventFrame(frame, inputs) {
+  try {
+    return isDeepStrictEqual(frame, await projectUrrfVsrVfxEventFrame(inputs));
+  } catch {
+    return false;
+  }
 }

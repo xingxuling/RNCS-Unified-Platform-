@@ -46,3 +46,11 @@ Python Playwright and a WebGPU-capable Chromium. The command compares the
 browser receipts against the Node frame plans and verifies read-back pixels
 for all four RAGF VFX representations. It writes the receipts and PNGs to
 `artifacts/vfx-webgpu/`.
+
+`projectUrrfVsrVfxEventFrame({providerResult, event, worldTime})` verifies the
+reference bundle and projects every representation declared by its effect
+graph. The RNCS event must reference the asset, and the sampled world time
+must share its world, epoch, and simulation rate. The receipt binds the event,
+clock, graph, individual projections, and composed scene. It records elapsed
+time as an integer step index and frequency. Validation and projection failures
+leave the event and any previously delivered frame available to the caller.
