@@ -272,6 +272,10 @@ export class AuthoritativeStateHistory {
     return snapshot ? deepClone(snapshot) : undefined;
   }
 
+  stateRootAt(tick: number): string | undefined {
+    return this.snapshots.get(tick)?.stateRoot;
+  }
+
   latest(): SpatialEmbodimentSnapshot | undefined {
     const tick = [...this.snapshots.keys()].sort((a, b) => b - a)[0];
     return tick === undefined ? undefined : this.get(tick);

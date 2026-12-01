@@ -82,6 +82,11 @@ test('bounded authoritative history evicts oldest ticks and creates exact deltas
   for (let i = 0; i < 4; i++) snapshots.push(world.step().snapshot);
   for (const snapshot of snapshots) history.push(snapshot);
   assert.deepEqual(history.ticks(), [2, 3, 4]);
+  assert.equal(history.stateRootAt(0), undefined);
+  assert.equal(history.stateRootAt(2), snapshots[2]!.stateRoot);
+  const owned = history.get(2)!;
+  owned.stateRoot = 'tampered';
+  assert.equal(history.stateRootAt(2), snapshots[2]!.stateRoot);
   const delta = history.delta(2, 4);
   assert.equal(applyAuthoritativeStateDelta(history.get(2)!, delta).stateRoot, history.get(4)!.stateRoot);
   const persisted: SpatialEmbodimentSnapshot[] = JSON.parse(JSON.stringify(snapshots));
@@ -89,6 +94,7 @@ test('bounded authoritative history evicts oldest ticks and creates exact deltas
   for (const snapshot of persisted) expectedRestore.push(SpatialEmbodimentWorld.fromSnapshot(snapshot).snapshot());
   const restored = AuthoritativeStateHistory.fromSnapshots(persisted, 3);
   assert.deepEqual(restored.ticks(), history.ticks());
+  assert.equal(restored.stateRootAt(4), expectedRestore.stateRootAt(4));
   assert.deepEqual(restored.delta(2, 4), expectedRestore.delta(2, 4));
   persisted.at(-1)!.bodies[0]!.position.y += 1;
   assert.deepEqual(restored.latest(), expectedRestore.latest());

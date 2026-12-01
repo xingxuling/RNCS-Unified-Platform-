@@ -200,6 +200,7 @@ const networkAuthority=createHeadlessAuthorityLifecycle(
 );
 const ensureNetworkAuthoritySession=()=>networkAuthority.ensure();
 ${authoritySnapshotEtag.toString()}
+let latestAuthorityResponse=null;
 function serveAuthoritySnapshot(req,res){
   const etag=authoritySnapshotEtag(networkRuntime.getSnapshotRevision({sessionId:networkAuthoritySessionId}));
   const headers={'cache-control':'no-store',...(etag?{etag}:{})};
@@ -209,7 +210,11 @@ function serveAuthoritySnapshot(req,res){
   }))){
     res.writeHead(304,{...headers,'access-control-allow-origin':'*'});res.end();return;
   }
-  return send(res,200,networkRuntime.pullSnapshot({sessionId:networkAuthoritySessionId,reason:'http-authority-client'}),headers);
+  if(etag&&latestAuthorityResponse?.etag===etag)return sendJson(res,200,latestAuthorityResponse.bytes,headers);
+  const snapshot=networkRuntime.pullSnapshot({sessionId:networkAuthoritySessionId,reason:'http-authority-client'});
+  const bytes=Buffer.from(JSON.stringify(snapshot));
+  latestAuthorityResponse=etag?{etag,bytes}:null;
+  return sendJson(res,200,bytes,headers);
 }
 ${authorityObserverRoutes(observerProjection)}
 `:'';
@@ -240,7 +245,8 @@ const evidence=JSON.parse(fs.readFileSync(path.join(root,'runtime-evidence.json'
 const session=new UnifiedManufacturingSession(project,{sessionId:'build-runtime:'+evidence.build_id});
 session.createRuntimeCheckpoint('build-initial');
 for(const input of evidence.trace??[])session.step(input);
-${networkBootstrap}const send=(res,status,payload,headers={})=>{res.writeHead(status,{'content-type':'application/json; charset=utf-8','access-control-allow-origin':'*',...headers});res.end(JSON.stringify(payload));};
+${networkBootstrap}const sendJson=(res,status,body,headers={})=>{res.writeHead(status,{'content-type':'application/json; charset=utf-8','access-control-allow-origin':'*',...headers});res.end(body);};
+const send=(res,status,payload)=>sendJson(res,status,JSON.stringify(payload));
 const body=req=>new Promise((resolve,reject)=>{let data='';req.on('data',chunk=>data+=chunk);req.on('end',()=>{try{resolve(data?JSON.parse(data):{})}catch(error){reject(error)}});req.on('error',reject)});
 const server=createServer(async(req,res)=>{try{const u=new URL(req.url??'/', 'http://127.0.0.1');
 if(req.method==='GET'&&u.pathname==='/health')return send(res,200,{status:'healthy',format:'reality-build.headless-server.v0.2',build_id:evidence.build_id,project_root:project.project_root,replay_root:evidence.replay_root,deterministic:evidence.deterministic,spatial_state_root:session.spatial.lastSnapshot.stateRoot,spatial_deterministic:evidence.spatial_deterministic===true,tick:session.behavior.runtime.state.tick});
