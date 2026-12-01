@@ -8,6 +8,7 @@ import {
 import { createWorldBodyEventDeliveryPlan } from '@taowind/world-body-ir/event-runtime';
 import { rootHash } from '@taowind/rncs-core-contract';
 import {
+  compileRsrFixtureShape,
   compileWorldDeclaration,
   generateWorldBodyArtifacts,
   verifyGeneratedArtifactBundle,
@@ -138,6 +139,18 @@ function mapShape(shape, bodyId, fixtureId) {
     const halfExtents = mapVector3(shape.halfExtents, 'STUDIO_WB_SHAPE_INVALID', `Studio box ${fixtureId} has invalid half-extents`);
     if (halfExtents.x <= 0 || halfExtents.y <= 0 || halfExtents.z <= 0) fail('STUDIO_WB_SHAPE_INVALID', `Studio box ${fixtureId} has non-positive half-extents`, { bodyId, fixtureId, halfExtents });
     return { type: 'box', halfExtentsMm: halfExtents };
+  }
+  if (shape.type === 'convex') {
+    if (!Array.isArray(shape.vertices) || !Array.isArray(shape.indices)) fail('STUDIO_WB_SHAPE_INVALID', `Studio convex fixture ${fixtureId} requires vertices and indices`);
+    return {type: 'convex', verticesMm: shape.vertices.map(vertex => mapVector3(vertex, 'STUDIO_WB_SHAPE_INVALID', `Studio convex fixture ${fixtureId} requires integer vertices`)), indices: clone(shape.indices)};
+  }
+  if (shape.type === 'heightfield') {
+    if (!Array.isArray(shape.heights)) fail('STUDIO_WB_SHAPE_INVALID', `Studio heightfield ${fixtureId} requires height samples`);
+    return {
+      type: 'heightfield', columns: shape.columns, rows: shape.rows,
+      sampleSpacingMm: integer(shape.sampleSpacing, 'STUDIO_WB_SHAPE_INVALID', `Studio heightfield ${fixtureId} requires integer sample spacing`, {minimum: 1}),
+      heightsMm: clone(shape.heights),
+    };
   }
   fail('STUDIO_WB_SHAPE_UNSUPPORTED', `Studio fixture ${fixtureId} uses unsupported shape ${String(shape.type)}`, { bodyId, fixtureId, shapeType: shape.type });
 }
@@ -327,6 +340,7 @@ function createDeclaration(project, options = {}) {
         massGrams: body.kind === 'dynamic'
           ? integer(Math.round((integer(body.massQ, 'STUDIO_WB_DYNAMIC_MASS_INVALID', `Studio dynamic body ${body.id} has no valid massQ`, { minimum: 1 })) / 1000), 'STUDIO_WB_DYNAMIC_MASS_INVALID', `Studio dynamic body ${body.id} has an invalid gram mass`, { minimum: 1 })
           : 0,
+        ...(body.fixedRotation === undefined ? {} : { fixedRotation: body.fixedRotation }),
         fixtures,
         ...(body.tags === undefined ? {} : { tags: clone(body.tags) }),
       },
@@ -523,21 +537,11 @@ function requireStudioWorldBodyCandidate(bundle) {
   return bundle;
 }
 
-function aetherShape(shape, bodyId, fixtureId) {
-  if (shape?.type === 'sphere') return { type: 'sphere', radius: shape.radiusMm };
-  if (shape?.type === 'capsule') {
-    if (shape.halfHeightMm <= 0) fail('STUDIO_WB_AETHER_CAPSULE_UNSUPPORTED', `Capsule ${fixtureId} on ${bodyId} has no positive half-height`);
-    return { type: 'capsule', radius: shape.radiusMm, halfHeight: shape.halfHeightMm };
-  }
-  if (shape?.type === 'box') return { type: 'box', halfExtents: shape.halfExtentsMm };
-  fail('STUDIO_WB_AETHER_SHAPE_UNSUPPORTED', `Fixture ${fixtureId} on ${bodyId} cannot be lowered to the Kernel spatial fragment`);
-}
-
-function aetherFixture(fixture, bodyId, source) {
+function aetherFixture(fixture, source) {
   const materialId = fixture.materialId ?? source?.materialId ?? undefined;
   return {
     fixture_id: fixture.id,
-    shape: aetherShape(fixture.shape, bodyId, fixture.id),
+    shape: compileRsrFixtureShape(fixture.shape),
     local_position: fixture.localPositionMm ?? { x: 0, y: 0, z: 0 },
     sensor: fixture.sensor ?? false,
     ...(materialId === undefined ? {} : { material_id: materialId }),
@@ -855,9 +859,10 @@ function createAetherEntityStateProjection(bundle, options = {}) {
         angular_velocity: body.angularVelocityMilliDegPerSecond ?? { x: 0, y: 0, z: 0 },
         tags: body.tags ?? [],
         enabled: true,
+        ...(body.fixedRotation === undefined ? {} : { fixed_rotation: body.fixedRotation }),
         ...bodySettings,
       },
-      'spatial.fixtures': { items: body.fixtures.map(fixture => aetherFixture(fixture, body.id, fixtureFacets.get(fixture.id))) },
+      'spatial.fixtures': { items: body.fixtures.map(fixture => aetherFixture(fixture, fixtureFacets.get(fixture.id))) },
       ...(joints ? { 'spatial.joints': { items: joints } } : {}),
       ...(body.entityId === worldCollections.anchor ? worldCollections.fragments : {}),
       ...(character ? {

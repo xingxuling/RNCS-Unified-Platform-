@@ -48,7 +48,7 @@ const ROOT_COMPONENTS = Object.freeze([
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/;
 const AUTHORITY_CLASSES = new Set(['candidate', 'authoritative-snapshot', 'committed-generation']);
 const BODY_KINDS = new Set(['static', 'kinematic', 'dynamic']);
-const SHAPE_KINDS = new Set(['sphere', 'box', 'capsule']);
+const SHAPE_KINDS = new Set(['sphere', 'box', 'capsule', 'convex', 'heightfield']);
 const TEMPORAL_MODES = new Set(['hold', 'interpolate', 'extrapolate', 'snap']);
 const RESIDENCY = new Set(['unloaded', 'requested', 'resident', 'evicted']);
 const ASSET_KINDS = new Set(['mesh', 'material', 'texture', 'animation', 'shader', 'audio']);
@@ -294,11 +294,13 @@ function validatePhysical(ir, errors) {
     }
     if (body.linearVelocityMmPerSecond !== undefined) validateVector3(body.linearVelocityMmPerSecond, `/physicalBodyState/bodies/${id}/linearVelocityMmPerSecond`, errors);
     if (body.angularVelocityMilliDegPerSecond !== undefined) validateVector3(body.angularVelocityMilliDegPerSecond, `/physicalBodyState/bodies/${id}/angularVelocityMilliDegPerSecond`, errors);
+    if (body.fixedRotation !== undefined) push(errors, typeof body.fixedRotation === 'boolean', 'WBIR_FIXED_ROTATION_INVALID', `/physicalBodyState/bodies/${id}/fixedRotation`, 'fixedRotation must be a boolean');
     if (body.kind === 'dynamic') push(errors, Number.isSafeInteger(body.massGrams) && body.massGrams > 0 && body.massGrams <= Math.floor(Number.MAX_SAFE_INTEGER / 1000), 'WBIR_DYNAMIC_MASS_INVALID', `/physicalBodyState/bodies/${id}/massGrams`, 'dynamic body mass must be positive and safely convertible to RSR massQ');
     const fixtures = unique(body.fixtures, `/physicalBodyState/bodies/${id}/fixtures`, 'id', errors);
     push(errors, fixtures.size > 0, 'WBIR_BODY_FIXTURE_REQUIRED', `/physicalBodyState/bodies/${id}/fixtures`, 'at least one fixture is required');
     for (const [fixtureId, fixture] of fixtures) {
-      push(errors, isRecord(fixture.shape) && SHAPE_KINDS.has(fixture.shape?.type), 'WBIR_SHAPE_INVALID', `/physicalBodyState/bodies/${id}/fixtures/${fixtureId}/shape`, 'shape must be sphere, box, or capsule');
+      const shapePath = `/physicalBodyState/bodies/${id}/fixtures/${fixtureId}/shape`;
+      push(errors, isRecord(fixture.shape) && SHAPE_KINDS.has(fixture.shape?.type), 'WBIR_SHAPE_INVALID', shapePath, 'shape must be sphere, box, capsule, convex, or heightfield');
       if (fixture.shape?.type === 'sphere') push(errors, Number.isSafeInteger(fixture.shape.radiusMm) && fixture.shape.radiusMm > 0, 'WBIR_SHAPE_RADIUS_INVALID', `/physicalBodyState/bodies/${id}/fixtures/${fixtureId}/shape/radiusMm`, 'radiusMm must be positive');
       if (fixture.shape?.type === 'box') {
         validateVector3(fixture.shape.halfExtentsMm, `/physicalBodyState/bodies/${id}/fixtures/${fixtureId}/shape/halfExtentsMm`, errors);
@@ -309,6 +311,26 @@ function validatePhysical(ir, errors) {
       if (fixture.shape?.type === 'capsule') {
         push(errors, Number.isSafeInteger(fixture.shape.radiusMm) && fixture.shape.radiusMm > 0, 'WBIR_SHAPE_RADIUS_INVALID', `/physicalBodyState/bodies/${id}/fixtures/${fixtureId}/shape/radiusMm`, 'radiusMm must be positive');
         push(errors, Number.isSafeInteger(fixture.shape.halfHeightMm) && fixture.shape.halfHeightMm >= 0, 'WBIR_SHAPE_HALF_HEIGHT_INVALID', `/physicalBodyState/bodies/${id}/fixtures/${fixtureId}/shape/halfHeightMm`, 'halfHeightMm must be non-negative');
+      }
+      if (fixture.shape?.type === 'convex') {
+        const {verticesMm, indices} = fixture.shape;
+        const validVertices = Array.isArray(verticesMm) && verticesMm.length >= 4;
+        push(errors, validVertices, 'WBIR_CONVEX_VERTICES_INVALID', `${shapePath}/verticesMm`, 'a convex fixture requires at least four vertices');
+        if (validVertices) verticesMm.forEach((vertex, index) => validateVector3(vertex, `${shapePath}/verticesMm/${index}`, errors));
+        push(errors, validVertices && Array.isArray(indices) && indices.length >= 12 && indices.length % 3 === 0
+          && indices.every(index => Number.isSafeInteger(index) && index >= 0 && index < verticesMm.length),
+        'WBIR_CONVEX_INDICES_INVALID', `${shapePath}/indices`, 'convex indices must form triangles with valid vertex references');
+      }
+      if (fixture.shape?.type === 'heightfield') {
+        const {columns, rows, sampleSpacingMm, heightsMm} = fixture.shape;
+        const validDimensions = [columns, rows].every(value => Number.isSafeInteger(value) && value >= 2 && value <= 4096) && columns * rows <= 1_000_000;
+        push(errors, validDimensions && Number.isSafeInteger(sampleSpacingMm) && sampleSpacingMm > 0, 'WBIR_HEIGHTFIELD_DIMENSIONS_INVALID', shapePath, 'heightfield grid and sample spacing must be within the RSR bounds');
+        push(errors, validDimensions && Array.isArray(heightsMm) && heightsMm.length === columns * rows && heightsMm.every(Number.isSafeInteger), 'WBIR_HEIGHTFIELD_SAMPLES_INVALID', `${shapePath}/heightsMm`, 'heightfield requires one integer height per grid point');
+        const rotation = body.transform?.rotation;
+        const euler = isRecord(rotation) && ['x', 'y', 'z', 'w', 'scale'].every(axis => Number.isSafeInteger(rotation[axis])) && rotation.scale > 0
+          ? quaternionToEulerMilliDegrees(rotation) : null;
+        push(errors, (body.kind === 'static' || body.kind === 'kinematic' && body.fixedRotation === true) && euler && Object.values(euler).every(angle => angle === 0),
+        'WBIR_HEIGHTFIELD_BODY_INVALID', shapePath, 'RSR heightfields require an unrotated static body or a kinematic body with fixed rotation');
       }
       if (fixture.localPositionMm !== undefined) validateVector3(fixture.localPositionMm, `/physicalBodyState/bodies/${id}/fixtures/${fixtureId}/localPositionMm`, errors);
       if (fixture.collisionFilter !== undefined) {

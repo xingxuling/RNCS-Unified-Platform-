@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createRealityCellAssetRuntime } from '@taowind/aether-rncs-bridge';
 import { compileRsrWorldConfig } from '@taowind/world-body-codegen';
+import { validateWorldBodyIR } from '@taowind/world-body-ir';
 import { sealUnifiedProject } from '../../../../apps/reality-studio/src/scene-studio.mjs';
 import { createStudioNetworkWorld } from '../../../../examples/studio-authored-network-world-v03/project.mjs';
 import {
@@ -269,6 +270,46 @@ test('Studio clock and solver settings reach both generated RSR and Aether', asy
   const explicit = compileStudioWorldBodyAetherProjection(bundle, {allowLossyProjection: true, step_hz: 59.94});
   assert.equal(explicit.worldSettings.step_hz, '59.94');
   assert.notEqual(explicit.projectionRoot, projection.projectionRoot);
+});
+
+test('Studio convex, heightfield and zero-length capsule fixtures remain executable through World Body', async () => {
+  const {project} = fixture();
+  const world = project.spatial3d.worlds[project.spatial3d.active_world_id];
+  const convex = {
+    type: 'convex', vertices: [{x: -350, y: -250, z: -350}, {x: 350, y: -250, z: -350}, {x: 0, y: -250, z: 350}, {x: 0, y: 450, z: 0}],
+    indices: [0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3],
+  };
+  const heightfield = {type: 'heightfield', columns: 2, rows: 3, sampleSpacing: 500, heights: [0, 0, 100, 100, 200, 200]};
+  const capsule = {type: 'capsule', radius: 300, halfHeight: 0};
+  const shapes = {'crate-a': convex, pillar: heightfield, avatar: capsule};
+  for (const [id, shape] of Object.entries(shapes)) world.bodies.find(body => body.id === id).fixtures[0].shape = shape;
+  const pillar = world.bodies.find(body => body.id === 'pillar');
+  pillar.kind = 'kinematic';
+  pillar.fixedRotation = true;
+  const bundle = compileStudioWorldBodyCandidate(sealUnifiedProject(project));
+  assert.equal(verifyStudioWorldBodyCandidate(bundle), true);
+  const generated = compileRsrWorldConfig({ir: bundle.worldBody.ir}, bundle.declaration);
+  const projection = compileStudioWorldBodyAetherProjection(bundle, {allowLossyProjection: true});
+  const result = await projectStudioWorldBodyCandidateToRealityCell(bundle, {
+    allowLossyProjection: true, advance_ticks: 1,
+    cellCatalog: [{id: 'cell:studio-world', center: [0, 0, 0], radius: 1000000, bodyIds: projection.batch.entity_ids}],
+    maxObjects: projection.batch.entity_ids.length, width: 160, height: 96,
+  });
+  for (const [id, shape] of Object.entries(shapes)) {
+    assert.deepEqual(generated.bodies.find(body => body.id === id).fixtures[0].shape, shape);
+    assert.deepEqual(result.runtime.snapshot.bodies.find(body => body.id === `entity:studio:${id}`).fixtures[0].shape, shape);
+  }
+  assert.equal(generated.bodies.find(body => body.id === 'pillar').fixedRotation, true);
+  assert.equal(result.runtime.snapshot.tick, 1);
+  assert.equal(result.runtime.projection.frameVerified, true);
+  assert.equal(verifyStudioWorldBodyAetherProjection(result), true);
+
+  const damaged = structuredClone(bundle.worldBody.ir);
+  damaged.physicalBodyState.bodies.find(body => body.id === 'pillar').fixtures[0].shape.heightsMm.pop();
+  damaged.physicalBodyState.bodies.find(body => body.id === 'crate-a').fixtures[0].shape.indices[0] = 99;
+  const errors = validateWorldBodyIR(damaged).errors.map(error => error.code);
+  assert.ok(errors.includes('WBIR_HEIGHTFIELD_SAMPLES_INVALID'));
+  assert.ok(errors.includes('WBIR_CONVEX_INDICES_INVALID'));
 });
 
 test('closed asset-kind lowering and 2D transform preservation are explicit', () => {

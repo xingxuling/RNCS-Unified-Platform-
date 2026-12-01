@@ -211,7 +211,7 @@ function shape(value: unknown, path: string): SpatialShape {
   }
   if (type === 'capsule') {
     const radius = integer(item.radius, `${path}.radius`), halfHeight = integer(item.halfHeight ?? item.half_height, `${path}.halfHeight`);
-    fail(radius > 0 && halfHeight > 0, 'KERNEL_BINDING_SHAPE_DIMENSION_INVALID', path);
+    fail(radius > 0 && halfHeight >= 0, 'KERNEL_BINDING_SHAPE_DIMENSION_INVALID', path);
     return { type, radius, halfHeight };
   }
   if (type === 'heightfield') {

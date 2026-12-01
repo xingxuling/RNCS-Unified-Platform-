@@ -54,6 +54,7 @@ function physicalBody(entity) {
     ...(entity.physical.linearVelocityMmPerSecond === undefined ? {} : { linearVelocityMmPerSecond: entity.physical.linearVelocityMmPerSecond }),
     ...(entity.physical.angularVelocityMilliDegPerSecond === undefined ? {} : { angularVelocityMilliDegPerSecond: entity.physical.angularVelocityMilliDegPerSecond }),
     massGrams: entity.physical.massGrams ?? 0,
+    ...(entity.physical.fixedRotation === undefined ? {} : { fixedRotation: entity.physical.fixedRotation }),
     fixtures: (entity.physical.fixtures ?? []).map(fixtureFromDeclaration),
     ...(entity.physical.tags === undefined ? {} : { tags: entity.physical.tags }),
   });
@@ -172,10 +173,13 @@ export function compileWorldDeclaration(declaration) {
   };
 }
 
-function rsrShape(shape) {
+export function compileRsrFixtureShape(shape) {
   if (shape.type === 'sphere') return { type: 'sphere', radius: shape.radiusMm };
   if (shape.type === 'capsule') return { type: 'capsule', radius: shape.radiusMm, halfHeight: shape.halfHeightMm };
-  return { type: 'box', halfExtents: shape.halfExtentsMm };
+  if (shape.type === 'box') return { type: 'box', halfExtents: shape.halfExtentsMm };
+  if (shape.type === 'convex') return {type: 'convex', vertices: shape.verticesMm, indices: shape.indices};
+  if (shape.type === 'heightfield') return {type: 'heightfield', columns: shape.columns, rows: shape.rows, sampleSpacing: shape.sampleSpacingMm, heights: shape.heightsMm};
+  throw new Error(`WORLD_BODY_RSR_SHAPE_UNSUPPORTED:${String(shape.type)}`);
 }
 
 export function compileRsrWorldConfig(compilation, declaration) {
@@ -199,9 +203,10 @@ export function compileRsrWorldConfig(compilation, declaration) {
       ...(body.linearVelocityMmPerSecond === undefined ? {} : { velocity: body.linearVelocityMmPerSecond }),
       ...(body.angularVelocityMilliDegPerSecond === undefined ? {} : { angularVelocityDeg: body.angularVelocityMilliDegPerSecond }),
       ...(body.kind !== 'dynamic' ? {} : { massQ: Math.round(body.massGrams * 1_000_000 / 1000) }),
+      ...(body.fixedRotation === undefined ? {} : { fixedRotation: body.fixedRotation }),
       fixtures: body.fixtures.map(fixture => ({
         id: fixture.id,
-        shape: rsrShape(fixture.shape),
+        shape: compileRsrFixtureShape(fixture.shape),
         ...(fixture.localPositionMm === undefined ? {} : { localPosition: fixture.localPositionMm }),
         ...(fixture.sensor === undefined ? {} : { sensor: fixture.sensor }),
         ...(fixture.collisionFilter === undefined ? {} : {
