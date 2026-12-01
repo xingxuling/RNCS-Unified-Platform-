@@ -10,6 +10,7 @@ import {
   createTwoPlayerWorldConfig, hash, NETWORK_PROTOCOL, OBSERVER_RELEVANCE_FORMAT, verifyNetworkWorldCompilationEnvelope, verifyNetworkSessionCheckpoint
 } from '../src/index.mjs';
 import {NetworkSessionCheckpointStore, verifyNetworkCheckpointStoreReceipt} from '../src/node.mjs';
+import {HttpAuthorityClient} from '../src/http-client.mjs';
 import {RealityOneGateway} from '../../../control/reality-one-gateway/src/index.mjs';
 import {createStudioNetworkWorld} from '../../../../examples/studio-authored-network-world-v03/project.mjs';
 
@@ -220,6 +221,59 @@ test('delta with unavailable base is isolated until a full snapshot arrives',asy
   assert.equal(client.deltaBaseMismatchCount,1);
   client.reconcile(second.snapshot);
   assert.equal(client.world.snapshot().stateRoot,second.snapshot.stateRoot);
+});
+
+test('late authority packets acknowledge input without rewinding the confirmed client state', async () => {
+  const {ctx, id} = await setup({id: 'session:late-authority', joinB: false});
+  const client = ctx.clients.get('a');
+  const input = client.createInput({type: 'move', x: 1000000, z: 0});
+  assert.equal(ctx.server.submitInput(input).accepted, true);
+  const first = ctx.server.advanceTick();
+  const second = ctx.server.advanceTick();
+  client.reconcile(second.snapshot);
+  assert.equal(client.lastConfirmed.tick, 2);
+
+  ctx.transport.send(`server:${id}`, 'client:a', 'snapshot', first.snapshot);
+  ctx.transport.send(`server:${id}`, 'client:a', 'delta', first.delta);
+  ctx.transport.advance(1);
+  assert.equal(client.lastConfirmed.tick, 2);
+  assert.equal(client.unacknowledged.length, 1);
+  const applied = client.receiveAck(first.acks[0], first.snapshot);
+  assert.equal(applied.converged, true);
+  assert.equal(client.unacknowledged.length, 0);
+  assert.equal(client.lastConfirmed.tick, 2);
+  assert.equal(client.currentSnapshot().stateRoot, second.snapshot.stateRoot);
+  assert.equal(client.receiveDelta(first.delta), null);
+  assert.equal(client.reconcile(first.snapshot), null);
+  assert.equal(ctx.server.lastSnapshot.stateRoot, second.snapshot.stateRoot);
+});
+
+test('HTTP authority metrics retain the newest head when responses complete out of order', async () => {
+  const {ctx} = await setup({id: 'session:late-http-authority', joinB: false});
+  const player = ctx.clients.get('a');
+  const joined = {player: player.player, delegation: player.delegation, snapshot: ctx.server.pullSnapshot()};
+  const first = ctx.server.advanceTick();
+  const second = ctx.server.advanceTick();
+  let releaseFirst;
+  const pending = new Promise(resolve => { releaseFirst = resolve; });
+  let snapshotRequests = 0;
+  const respond = payload => ({ok: true, json: async () => payload});
+  const client = new HttpAuthorityClient({baseUrl: 'http://localhost', fetchImpl: async url => {
+    if (url.endsWith('/join')) return respond(joined);
+    if (snapshotRequests++ === 0) {
+      await pending;
+      return respond(first.snapshot);
+    }
+    return respond(second.snapshot);
+  }});
+  await client.join({slotId: 'slot:a'});
+  const late = client.snapshot();
+  await client.snapshot();
+  releaseFirst();
+  await late;
+  assert.equal(client.metrics().clientTick, 2);
+  assert.equal(client.metrics().clientStateRoot, second.snapshot.stateRoot);
+  assert.equal(client.metrics().syncStatus, 'synchronized');
 });
 
 // 23
