@@ -185,6 +185,8 @@ Reality Studio evaluateSequence()
 
 该 candidate 现在覆盖 active animation 和 camera presentation entries；Build 做规范化根校验和 fail-closed binding 检查，camera binding 只选择现有 VSR camera 并 lower 为 `activeCameraId`，浏览器仍只消费 evaluated time/selection，不重新计算 Sequence。实际 web-release 构建通过 `verifyBuild()`，Chromium/WebGPU camera+animation 运行报告 `camera:alternate`、`selection=sequence-frame`、`mode=evaluated-frame`、`time=0.25`、`verified=true`、4 draw calls、806 triangles，并观察到 `submitted=true`、`deviceLost=false`。完整收据见 `evidence/BUILD_SEQUENCE_CAMERA_FRAME_PROJECTION_CANDIDATE_v0.1.json`；动画-only projection 的收据仍见 `evidence/BUILD_SEQUENCE_FRAME_PROJECTION_CANDIDATE_v0.1.json`。
 
+Studio 动画片段与 VSR 动画名称不同时，绑定可用 `sequence_clip_id` 引用时间线片段，用 `clip_id` 引用目标场景中的 VSR 动画。只填写 `clip_id` 时，两者使用同一个名称。
+
 ### 固定 tick 镜头切换
 
 Studio camera clip 通过 `payload.camera_id` 绑定场景中已有的镜头。Build 根据候选包内的 Studio 序列重新计算切换表并校验每个切换点，目标运行时收到的切换表只包含镜头绑定和对应的 Studio 帧哈希。片段间隙和序列结束后使用场景的默认镜头。重叠镜头在同一 tick 生效时构建报错，`stepHz` 须与目标 RSR 时钟一致。

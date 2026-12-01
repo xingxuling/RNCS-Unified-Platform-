@@ -166,6 +166,28 @@ test('Reality Build rejects ambiguous Sequence ownership and missing explicit VS
   assert.throws(()=>createSpatialPresentationCandidate({projectRoot:'project-root:sequence-conflict',scene,source:{kind:'sequence-conflict'},animationPolicy:{clip_id:'candidate:walk'},sequenceFrameProjection:projection}),error=>error?.code==='REALITY_BUILD_PRESENTATION_ANIMATION_OWNER_CONFLICT');
 });
 
+test('a Studio animation clip can bind a differently named VSR animation', () => {
+  const scene = createSpatialShowcaseScene();
+  const node = scene.nodes.find(entry => entry.meshId);
+  scene.animations = [{id: 'vsr:walk', duration: 1, channels: [{
+    nodeId: node.id, path: 'translation', times: [0, 1], values: [[0, 0, 0], [.5, 0, 0]],
+  }]}];
+  const sequence = normalizeSequence({sequence_id: 'sequence:cast', duration: 1, tracks: [{
+    track_id: 'track:cast', type: 'animation', clips: [{clip_id: 'actor:enter', start: .25, duration: .5}],
+  }]});
+  const frame = evaluateSequence(sequence, .5);
+  const projection = createSpatialSequenceFrameProjection({scene, sequence, frame, animationBindings: [{
+    track_id: 'track:cast', sequence_clip_id: 'actor:enter', clip_id: 'vsr:walk', node_ids: [node.id],
+  }]});
+  const candidate = createSpatialPresentationCandidate({projectRoot: 'project:cast', scene, source: {kind: 'studio-sequence'}, sequenceFrameProjection: projection});
+  const compiled = compileBoundPresentationScene({}, {tick: 0, bodies: []}, null, null, candidate);
+  assert.equal(compiled.animation_options.animationLayers[0].clipId, 'vsr:walk');
+  assert.equal(compiled.animation_options.animationLayers[0].timeSeconds, .25);
+  assert.equal(projection.animation_layers[0].sequence_clip_id, 'actor:enter');
+  const wrongClip = {...projection.animation_layers[0], sequence_clip_id: 'actor:exit'};
+  assert.equal(verifySpatialSequenceFrameProjection(seal({...projection, animation_layers: [wrongClip]}, 'projection_root'), scene), false);
+});
+
 test('Reality Build lowers a Studio camera cut through an explicit VSR camera binding',()=>{
   const scene=structuredClone(createSpatialShowcaseScene());
   scene.cameras.push({id:'camera:alternate',projection:'perspective',fovYDeg:42,near:.1,far:100,transform:{translation:[2,2,4],rotationEulerDeg:[-10,18,0]}});

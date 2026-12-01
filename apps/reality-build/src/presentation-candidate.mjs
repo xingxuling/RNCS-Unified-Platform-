@@ -215,18 +215,19 @@ function normalizeSequenceAnimationLayers(layers, scene, {allowEmpty = false} = 
     if (!isRecord(layer)) fail('REALITY_BUILD_SEQUENCE_FRAME_ANIMATION_LAYER_INVALID', `Sequence frame animation layer ${index} must be an object`);
     const clipId = String(layer.clip_id ?? layer.clipId ?? '').trim();
     const trackId = String(layer.track_id ?? layer.trackId ?? '').trim();
+    const sequenceClipId = String(layer.sequence_clip_id ?? clipId).trim();
     const timeSeconds = Number(layer.time_seconds ?? layer.timeSeconds ?? 0);
     const weight = Number(layer.weight ?? 1);
     const loop = layer.loop !== false;
     const mode = String(layer.mode ?? 'override');
     if (!clipId || !animationIds.has(clipId)) fail('REALITY_BUILD_SEQUENCE_FRAME_ANIMATION_CLIP_MISSING', `Sequence frame animation clip ${clipId || index} is missing from the scene`);
-    if (!trackId) fail('REALITY_BUILD_SEQUENCE_ANIMATION_TRACK_REQUIRED', `Sequence frame animation layer ${index} needs track_id`);
+    if (!trackId || !sequenceClipId) fail('REALITY_BUILD_SEQUENCE_ANIMATION_TRACK_REQUIRED', `Sequence frame animation layer ${index} needs track_id and a Sequence clip id`);
     if (!Number.isFinite(timeSeconds) || timeSeconds < 0) fail('REALITY_BUILD_SEQUENCE_FRAME_ANIMATION_TIME_INVALID', `Sequence frame animation layer ${index} time_seconds must be finite and non-negative`);
     if (!Number.isFinite(weight) || weight < 0 || weight > 1) fail('REALITY_BUILD_SEQUENCE_FRAME_ANIMATION_WEIGHT_INVALID', `Sequence frame animation layer ${index} weight must be between 0 and 1`);
     if (typeof layer.loop !== 'undefined' && typeof layer.loop !== 'boolean') fail('REALITY_BUILD_SEQUENCE_FRAME_ANIMATION_LOOP_INVALID', `Sequence frame animation layer ${index} loop must be boolean`);
     if (!['override', 'additive'].includes(mode)) fail('REALITY_BUILD_SEQUENCE_FRAME_ANIMATION_MODE_INVALID', `Sequence frame animation layer ${index} mode is unsupported`);
     const nodeIds = normalizeAnimationNodeIds(layer.node_ids ?? layer.nodeIds, scene, 'REALITY_BUILD_SEQUENCE_FRAME_ANIMATION_NODES_INVALID');
-    return {track_id: trackId, clip_id: clipId, time_seconds: timeSeconds, weight, loop, mode, ...(nodeIds ? {node_ids: nodeIds} : {})};
+    return {track_id: trackId, clip_id: clipId, ...(sequenceClipId !== clipId ? {sequence_clip_id: sequenceClipId} : {}), time_seconds: timeSeconds, weight, loop, mode, ...(nodeIds ? {node_ids: nodeIds} : {})};
   });
 }
 
@@ -270,10 +271,12 @@ function normalizeSequenceFrameProjection(value, scene) {
   if (activeAnimation.length !== animationLayers.length) fail('REALITY_BUILD_SEQUENCE_FRAME_ANIMATION_COUNT_MISMATCH', 'Sequence frame animation layers must cover every active Studio animation clip exactly once');
   for (const [index, entry] of activeAnimation.entries()) {
     const layer = animationLayers[index];
-    if (layer.track_id !== String(entry.track_id ?? '') || layer.clip_id !== String(entry.clip_id ?? '')) fail('REALITY_BUILD_SEQUENCE_FRAME_ANIMATION_ORDER_MISMATCH', `Sequence frame animation layer ${index} does not match the active Studio presentation state`);
+    if (layer.track_id !== String(entry.track_id ?? '') || (layer.sequence_clip_id ?? layer.clip_id) !== String(entry.clip_id ?? '')) fail('REALITY_BUILD_SEQUENCE_FRAME_ANIMATION_ORDER_MISMATCH', `Sequence frame animation layer ${index} does not match the active Studio presentation state`);
   }
   return {...base, animation_layers: animationLayers, ...(cameraBinding ? {camera_binding: cameraBinding} : {}), projection_root: projectionRoot};
 }
+
+const sequenceClipKey = (trackId, clipId) => JSON.stringify([trackId, clipId]);
 
 /**
  * Convert a Studio-owned evaluated Sequence frame into an explicit Build
@@ -292,23 +295,24 @@ export function createSpatialSequenceFrameProjection({scene, sequence, frame, an
     if (!isRecord(binding)) fail('REALITY_BUILD_SEQUENCE_ANIMATION_BINDING_INVALID', `Sequence animation binding ${index} must be an object`);
     const clipId = String(binding.clip_id ?? binding.clipId ?? '').trim();
     const trackId = String(binding.track_id ?? binding.trackId ?? '').trim();
-    if (!clipId || !trackId) fail('REALITY_BUILD_SEQUENCE_ANIMATION_BINDING_REQUIRED', `Sequence animation binding ${index} needs track_id and clip_id`);
+    const sequenceClipId = String(binding.sequence_clip_id ?? clipId).trim();
+    if (!clipId || !trackId || !sequenceClipId) fail('REALITY_BUILD_SEQUENCE_ANIMATION_BINDING_REQUIRED', `Sequence animation binding ${index} needs track_id and clip_id`);
     const nodeIds = normalizeAnimationNodeIds(binding.node_ids ?? binding.nodeIds, normalizedScene, 'REALITY_BUILD_SEQUENCE_ANIMATION_BINDING_NODES_INVALID');
-    return {track_id: trackId, clip_id: clipId, weight: Number(binding.weight ?? 1), loop: binding.loop !== false, mode: String(binding.mode ?? 'override'), ...(nodeIds ? {node_ids: nodeIds} : {})};
+    return {track_id: trackId, clip_id: clipId, ...(sequenceClipId !== clipId ? {sequence_clip_id: sequenceClipId} : {}), weight: Number(binding.weight ?? 1), loop: binding.loop !== false, mode: String(binding.mode ?? 'override'), ...(nodeIds ? {node_ids: nodeIds} : {})};
   });
   const bindingByKey = new Map();
   for (const binding of bindings) {
-    const key = `${binding.track_id}:${binding.clip_id}`;
+    const key = sequenceClipKey(binding.track_id, binding.sequence_clip_id ?? binding.clip_id);
     if (bindingByKey.has(key)) fail('REALITY_BUILD_SEQUENCE_ANIMATION_BINDING_DUPLICATE', `Sequence animation binding ${key} is duplicated`);
     bindingByKey.set(key, binding);
   }
   const activeAnimation = frame.presentation_state.filter(entry => entry?.track_type === 'animation');
-  const animationLayers = activeAnimation.map((entry, index) => {
-    const key = `${String(entry.track_id ?? '')}:${String(entry.clip_id ?? '')}`;
+  const animationLayers = activeAnimation.map(entry => {
+    const key = sequenceClipKey(String(entry.track_id ?? ''), String(entry.clip_id ?? ''));
     const binding = bindingByKey.get(key);
     if (!binding) fail('REALITY_BUILD_SEQUENCE_ANIMATION_BINDING_MISSING', `Sequence animation binding ${key} is missing`);
     const timeSeconds = Number(entry.local_time ?? 0);
-    return {track_id: binding.track_id, clip_id: binding.clip_id, time_seconds: timeSeconds, weight: binding.weight, loop: binding.loop, mode: binding.mode, ...(binding.node_ids ? {node_ids: binding.node_ids} : {})};
+    return {...binding, time_seconds: timeSeconds};
   });
   const activeCamera = frame.presentation_state.filter(entry => entry?.track_type === 'camera');
   if (activeCamera.length > 1) fail('REALITY_BUILD_SEQUENCE_FRAME_CAMERA_AMBIGUOUS', 'Sequence frame projection supports at most one active camera presentation clip');
@@ -316,8 +320,8 @@ export function createSpatialSequenceFrameProjection({scene, sequence, frame, an
   let cameraBinding = null;
   if (activeCamera.length === 1) {
     const entry = activeCamera[0];
-    const key = `${String(entry.track_id ?? '')}:${String(entry.clip_id ?? '')}`;
-    const matches = normalizedCameraBindings.filter(binding => `${binding.track_id}:${binding.clip_id}` === key);
+    const key = sequenceClipKey(String(entry.track_id ?? ''), String(entry.clip_id ?? ''));
+    const matches = normalizedCameraBindings.filter(binding => sequenceClipKey(binding.track_id, binding.clip_id) === key);
     if (matches.length !== 1) fail('REALITY_BUILD_SEQUENCE_CAMERA_BINDING_MISSING', `Sequence camera binding ${key} is missing or duplicated`);
     cameraBinding = matches[0];
   } else if (normalizedCameraBindings.length) {
