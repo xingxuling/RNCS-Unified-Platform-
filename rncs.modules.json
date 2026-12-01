@@ -156,7 +156,7 @@
     {
       "id": "ragf",
       "name": "Reality Asset Genesis Fabric",
-      "version": "0.5.0-alpha.1",
+      "version": "0.8.0-alpha.1",
       "path": "packages/world/reality-asset-genesis-fabric",
       "layer": "world",
       "runtime": "rncs.ragf",
