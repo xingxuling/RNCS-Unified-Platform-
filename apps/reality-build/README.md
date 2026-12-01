@@ -248,6 +248,12 @@ Build 现在从已 bound 的 `cue_id → asset_id → file_role → asset_sha256
 
 这只关闭了“显式音频目标文件 → 既有 VSR asset residency → Web Audio decode”的浏览器与 Android WebView candidate seam。它不宣称 target-side voice cap、mixer/bus lowering、连续/分段音频 streaming、音频缓存预算、Android 原生音频、跨设备 latency、扬声器输出、物理设备或人工听感；不新增 K400 PASS。`RCL_GAP_RNCS_AUDIO_TARGET_LOWERING` 仍保持开放，Android WebView 的同一 VSR receipt 已单独复验；下一步应决定是否有独立的 provider cache/stream policy 缺口。
 
+## World Body 事件音频
+
+宿主可以用 `window.__RNCS_GAME__.setWorldBodyAudioCueBindings([{target, cueId}])` 注册音频路由。`target` 是构建内 World Body 事件计划中的 `audio` 目标，`cueId` 必须对应音频目标计划中已经绑定的 cue。页面需要提供 Web Crypto 的安全上下文，例如 HTTPS 或 localhost。调用 `reset()` 会清理本轮路由注册和待完成的音频调度。宿主可在新一轮运行中重新注册。
+
+World Body 收据在 Web Audio 完成调度后记录 `delivered`，并把对应音频收据的 SHA-256 写入 `output_root`。`audioSnapshot()` 中的音频收据包含同一事件 ID、tick、cue 和资产读取收据根。已交付的路由重试时返回 `duplicate-suppressed`。
+
 ## Audio target VSR cache reuse candidate
 
 本轮没有新增音频缓存语义或第二套资源系统。Build 复用既有 `createVSRBrowserAssetCache()` 和 `asset_cache` policy，把显式 `kind: audio` target bytes 放入与 3D payload 相同的 CacheStorage/VSR contract；`audioSnapshot().provider_diagnostics.asset_streaming.cache` 暴露 revision root、容量、命中/未命中、驱逐、manifest root 和诊断。缓存仍只负责内容驻留，Web Audio 仍负责 decode/provider lifecycle，RSR/Experience Fabric 的 voice、bus、cue concurrency ownership 不变。

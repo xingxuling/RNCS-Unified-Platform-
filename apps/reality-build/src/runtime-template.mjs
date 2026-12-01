@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {canonicalJson} from './canonical.mjs';
-import {createBrowserWorldBodyEvents} from './browser-world-body-events.mjs';
+import {createBrowserWorldBodyAudioProvider,createBrowserWorldBodyEvents} from './browser-world-body-events.mjs';
 
 const here=path.dirname(fileURLToPath(import.meta.url));
 const vendor=path.dirname(fileURLToPath(import.meta.resolve('@taowind/reality-behavior-fabric')));
@@ -72,6 +72,7 @@ const program=normalizeProgram(rawProgram);
 const canvas=document.querySelector('#game'),gpuCanvas=document.querySelector('#gpu-game'),ctx=canvas.getContext('2d',{alpha:false});canvas.width=scene.canvas.width;canvas.height=scene.canvas.height;
 const spatial3dPayload=DATA.spatial_3d_runtime??{},spatialCanvas=document.createElement('canvas');spatialCanvas.id='spatial-game';spatialCanvas.width=Number(spatial3dPayload.frame_plan?.viewport?.width??480);spatialCanvas.height=Number(spatial3dPayload.frame_plan?.viewport?.height??270);spatialCanvas.style.marginTop='10px';spatialCanvas.setAttribute('aria-label','3D spatial viewport');document.querySelector('.stage')?.append(spatialCanvas);
 ${createBrowserWorldBodyEvents.toString()}
+${createBrowserWorldBodyAudioProvider.toString()}
 const worldBodyEventPlan=spatial3dPayload.world_body_event_delivery_plan??null,audioTargetPlan=DATA.project.audio_target_plan??null;let worldBodyEvents=createBrowserWorldBodyEvents(worldBodyEventPlan),audioReceipts=[],audioBufferCache=new Map(),audioBufferLoads=new Map(),audioActiveSources=new Set(),audioAssetStreamer=null,audioAssetCache=null,audioAssetCacheInitialized=false,audioAssetPending=new Map(),audioAssetReceiptRoots=new Map(),audioAssetBatchScheduled=false,audioAssetGeneration=0,audioAssetStreamReceipt=null,audioProviderStats={context_create_count:0,resume_attempts:0,resume_succeeded:0,resume_failed:0,decode_requests:0,decode_completed:0,decode_failed:0,decode_latency_ms_last:null,decode_latency_ms_total:0,asset_stream_requests:0,asset_stream_loaded:0,asset_stream_failed:0,asset_stream_blocked:0,asset_stream_bytes_loaded:0,scheduled_voice_count:0,active_voice_count:0,peak_active_voice_count:0,ended_voice_count:0,stopped_voice_count:0,provider_error_count:0,last_error:null};
 const keys=new Set(),images={},particles=[];let audioCtx=null,runtime=null,spatialRuntime=null,spatialSnapshot=null,spatialEvents=[],spatialError='',spatialRoot='',lastTick=0,acc=0,last=performance.now(),paused=false,gpuExecutor=null,gpuReceipt=null,gpuReady=false,gpuRenderInFlight=false,gpuError='',gpuPlan=null,gpuPlanTick=-1,gpuDynamicRoot='';
 const statusEl=document.querySelector('#status'),rootEl=document.querySelector('#root'),messageEl=document.querySelector('#message');
@@ -137,7 +138,74 @@ function audioResolveSpatialContext(context={}){if(!context.position||typeof con
 function audioTargetReceipt(status,cue,binding={},context={},extra={}){const base={format:'taowind.audio-target-browser-receipt.v0.1',version:'0.1.0-alpha.1',plan_root:audioTargetPlan?.plan_root??null,status,cue_id:String(cue),binding_id:binding.binding_id??null,asset_id:binding.asset_id??null,asset_sha256:binding.asset_sha256??null,file_role:binding.file_role??null,tick:context.tick??runtime?.state?.tick??null,source_event_id:context.source_event_id??null,provider_id:extra.provider_id??null,reason:extra.reason??null,asset_stream_receipt_root:extra.asset_stream_receipt_root??context.asset_stream_receipt_root??null,spatial_parameters:context.position?{source_position:context.position,gainQ:context.gainQ??null,pitchQ:context.pitchQ??null,minDistance:context.minDistance??null,maxDistance:context.maxDistance??null,occlusionQ:context.occlusionQ??null,source_body_id:context.source_body_id??null,source:context.spatial_source??null}:null,spatial_parameters_forwarded:extra.spatial_parameters_forwarded??false,spatial_listener_id:extra.spatial_listener_id??null,spatial_mapping:extra.spatial_mapping??null};const receipt={...base,receipt_root:audioHash(base)};audioReceipts.push(receipt);if(audioReceipts.length>256)audioReceipts.shift();return receipt;}
 function audioCueProcedural(cue='event'){try{audioEnsureContext();void audioRequestResume();const o=audioCtx.createOscillator(),g=audioCtx.createGain();const n=[...String(cue)].reduce((a,c)=>a+c.charCodeAt(0),0);o.frequency.value=180+(n%420);o.type=['sine','triangle','square'][n%3];g.gain.setValueAtTime(.05,audioCtx.currentTime);g.gain.exponentialRampToValueAtTime(.001,audioCtx.currentTime+.12);o.connect(g).connect(audioCtx.destination);audioTrackSource(o);o.start();o.stop(audioCtx.currentTime+.13);}catch(error){audioProviderError(error,'procedural');throw error;}}
 function audioScheduleBuffer(buffer,cue,binding,context){const source=audioCtx.createBufferSource(),gain=audioCtx.createGain();source.buffer=buffer;const spatial=context.spatial_context??null;let output=source,spatialApplied=false,spatialMapping=null;if(spatial?.ready){audioSetListener(spatial.listener,spatial.position_scale);const panner=audioCtx.createPanner();panner.panningModel='equalpower';panner.distanceModel='linear';panner.refDistance=Math.max(.001,Number(context.minDistance??1)/spatial.position_scale);panner.maxDistance=Math.max(panner.refDistance+.001,Number(context.maxDistance??context.minDistance??1000)/spatial.position_scale);panner.rolloffFactor=1;const position=audioSpatialVector(context.position,spatial.position_scale);if(panner.positionX){audioSetParam(panner.positionX,position.x);audioSetParam(panner.positionY,position.y);audioSetParam(panner.positionZ,position.z);}else panner.setPosition?.(position.x,position.y,position.z);if(spatial.occlusion_mode==='lowpass'){const filter=audioCtx.createBiquadFilter();filter.type='lowpass';audioSetParam(filter.frequency,20000-18000*Math.max(0,Math.min(1,Number(context.occlusionQ??0)/1000000)));audioSetParam(filter.Q,.0001);output.connect(filter);output=filter;}output.connect(panner);output=panner;spatialApplied=true;spatialMapping={panning_model:'equalpower',distance_model:'linear',position_scale:spatial.position_scale,occlusion_mode:spatial.occlusion_mode};}output.connect(gain);gain.gain.value=Math.max(0,Math.min(2,Number(context.gain??(context.gainQ==null?1:Number(context.gainQ)/1000000))));if(Number.isFinite(Number(context.pitchQ)))source.playbackRate.value=Math.max(.01,Math.min(8,Number(context.pitchQ)/1000000));gain.connect(audioCtx.destination);audioTrackSource(source);source.start();return audioTargetReceipt('scheduled',cue,binding,context,{provider_id:'reality-build.web-audio-buffer',spatial_parameters_forwarded:spatialApplied,spatial_listener_id:spatialApplied?spatial.listener_id:null,spatial_mapping:spatialMapping,reason:!spatialApplied&&context.position?'spatial-policy-not-applied':null});}
-function audioCue(cue='event',context={}){const key=String(cue);if(!audioTargetPlan){try{audioCueProcedural(key);return{status:'legacy-procedural-fallback',provider_id:'reality-build.procedural-oscillator'};}catch(error){return{status:'provider-error',provider_id:'reality-build.procedural-oscillator',reason:String(error?.message??error)}}}const binding=(audioTargetPlan.bindings??[]).find(item=>item.cue_id===key);if(!binding)return{status:'blocked-binding',receipt:audioTargetReceipt('blocked-binding',key,{},context,{reason:'no explicit cue binding'})};if(binding.status!=='bound')return{status:binding.status,receipt:audioTargetReceipt(binding.status,key,binding,context,{reason:'target plan is blocked'})};const spatial=audioResolveSpatialContext(context);if(spatial.requested&&audioTargetPlan.spatial_policy&&!spatial.ready)return{status:'blocked-spatial-listener',receipt:audioTargetReceipt('blocked-spatial-listener',key,binding,context,{reason:spatial.reason})};const resolvedContext=spatial.ready?{...context,spatial_context:spatial}:context;try{audioEnsureContext();void audioRequestResume();const cached=audioBufferCache.get(binding.asset_sha256);if(cached)return{status:'scheduled',receipt:audioScheduleBuffer(cached,key,binding,{...resolvedContext,asset_stream_receipt_root:audioAssetReceiptRoots.get(binding.asset_sha256)??null})};let pending=audioBufferLoads.get(binding.asset_sha256);if(!pending){const started=performance.now();audioProviderStats.decode_requests++;pending=audioAssetBytes(binding).then(result=>audioCtx.decodeAudioData(result.bytes.slice().buffer)).then(buffer=>{const elapsed=Math.max(0,performance.now()-started);audioProviderStats.decode_completed++;audioProviderStats.decode_latency_ms_last=elapsed;audioProviderStats.decode_latency_ms_total+=elapsed;audioBufferLoads.delete(binding.asset_sha256);return buffer}).catch(error=>{const elapsed=Math.max(0,performance.now()-started);audioProviderStats.decode_failed++;audioProviderStats.decode_latency_ms_last=elapsed;audioProviderStats.decode_latency_ms_total+=elapsed;audioProviderStats.last_error={phase:'decode',message:String(error?.message??error)};audioBufferLoads.delete(binding.asset_sha256);throw error});audioBufferLoads.set(binding.asset_sha256,pending);}audioTargetReceipt('decode-pending',key,binding,resolvedContext,{provider_id:'reality-build.web-audio-buffer',spatial_parameters_forwarded:false,spatial_listener_id:spatial.ready?spatial.listener_id:null,spatial_mapping:spatial.ready?{status:'planned',position_scale:spatial.position_scale,occlusion_mode:spatial.occlusion_mode}:null});void pending.then(buffer=>{audioBufferCache.set(binding.asset_sha256,buffer);audioScheduleBuffer(buffer,key,binding,{...resolvedContext,asset_stream_receipt_root:audioAssetReceiptRoots.get(binding.asset_sha256)??null})}).catch(error=>audioTargetReceipt('decode-error',key,binding,{...resolvedContext,asset_stream_receipt_root:audioAssetReceiptRoots.get(binding.asset_sha256)??null},{provider_id:'reality-build.web-audio-buffer',reason:String(error?.message??error)}));return{status:'decode-pending',provider_id:'reality-build.web-audio-buffer'};}catch(error){audioProviderError(error,'target');return{status:'provider-error',receipt:audioTargetReceipt('provider-error',key,binding,resolvedContext,{provider_id:'reality-build.web-audio-buffer',reason:String(error?.message??error)})};}}
+function audioDecodeTargetBuffer(binding,generation){
+  const hash=binding.asset_sha256,started=performance.now();
+  audioProviderStats.decode_requests++;
+  const pending=audioAssetBytes(binding).then(result=>{
+    if(generation!==audioAssetGeneration)throw new Error('AUDIO_TARGET_RUNTIME_RESET');
+    return audioCtx.decodeAudioData(result.bytes.slice().buffer);
+  }).then(buffer=>{
+    if(generation===audioAssetGeneration){
+      const elapsed=Math.max(0,performance.now()-started);
+      audioProviderStats.decode_completed++;
+      audioProviderStats.decode_latency_ms_last=elapsed;
+      audioProviderStats.decode_latency_ms_total+=elapsed;
+      audioBufferCache.set(hash,buffer);
+    }
+    return buffer;
+  }).catch(error=>{
+    if(generation===audioAssetGeneration){
+      const elapsed=Math.max(0,performance.now()-started);
+      audioProviderStats.decode_failed++;
+      audioProviderStats.decode_latency_ms_last=elapsed;
+      audioProviderStats.decode_latency_ms_total+=elapsed;
+      audioProviderStats.last_error={phase:'decode',message:String(error?.message??error)};
+    }
+    throw error;
+  }).finally(()=>{
+    if(generation===audioAssetGeneration)audioBufferLoads.delete(hash);
+  });
+  audioBufferLoads.set(hash,pending);
+  return pending;
+}
+function audioCue(cue='event',context={}){
+  const key=String(cue);
+  if(context.signal?.aborted)return{status:'cancelled'};
+  if(!audioTargetPlan){
+    try{audioCueProcedural(key);return{status:'legacy-procedural-fallback',provider_id:'reality-build.procedural-oscillator'};}
+    catch(error){return{status:'provider-error',provider_id:'reality-build.procedural-oscillator',reason:String(error?.message??error)};}
+  }
+  const providerId='reality-build.web-audio-buffer';
+  const binding=(audioTargetPlan.bindings??[]).find(item=>item.cue_id===key);
+  if(!binding)return{status:'blocked-binding',receipt:audioTargetReceipt('blocked-binding',key,{},context,{reason:'no explicit cue binding'})};
+  if(binding.status!=='bound')return{status:binding.status,receipt:audioTargetReceipt(binding.status,key,binding,context,{reason:'target plan is blocked'})};
+  const spatial=audioResolveSpatialContext(context);
+  if(spatial.requested&&audioTargetPlan.spatial_policy&&!spatial.ready){
+    return{status:'blocked-spatial-listener',receipt:audioTargetReceipt('blocked-spatial-listener',key,binding,context,{reason:spatial.reason})};
+  }
+  const resolvedContext=spatial.ready?{...context,spatial_context:spatial}:context;
+  const generation=audioAssetGeneration;
+  const active=()=>generation===audioAssetGeneration&&!context.signal?.aborted;
+  const assetContext=()=>({...resolvedContext,asset_stream_receipt_root:audioAssetReceiptRoots.get(binding.asset_sha256)??null});
+  const schedule=buffer=>active()
+    ?{status:'scheduled',receipt:audioScheduleBuffer(buffer,key,binding,assetContext())}
+    :{status:'cancelled'};
+  try{
+    audioEnsureContext();
+    void audioRequestResume();
+    const cached=audioBufferCache.get(binding.asset_sha256);
+    if(cached)return schedule(cached);
+    const pending=audioBufferLoads.get(binding.asset_sha256)??audioDecodeTargetBuffer(binding,generation);
+    audioTargetReceipt('decode-pending',key,binding,resolvedContext,{provider_id:providerId,spatial_parameters_forwarded:false,spatial_listener_id:spatial.ready?spatial.listener_id:null,spatial_mapping:spatial.ready?{status:'planned',position_scale:spatial.position_scale,occlusion_mode:spatial.occlusion_mode}:null});
+    const completion=pending.then(schedule).catch(error=>active()
+      ?{status:'decode-error',receipt:audioTargetReceipt('decode-error',key,binding,assetContext(),{provider_id:providerId,reason:String(error?.message??error)})}
+      :{status:'cancelled'});
+    return{status:'decode-pending',provider_id:providerId,completion};
+  }catch(error){
+    audioProviderError(error,'target');
+    return{status:'provider-error',receipt:audioTargetReceipt('provider-error',key,binding,resolvedContext,{provider_id:providerId,reason:String(error?.message??error)})};
+  }
+}
 function audioSnapshot(){const counts={};for(const receipt of audioReceipts)counts[receipt.status]=(counts[receipt.status]??0)+1;return{format:'taowind.audio-target-browser-snapshot.v0.1',plan_root:audioTargetPlan?.plan_root??null,binding_count:audioTargetPlan?.summary?.declared??0,spatial_policy:audioTargetPlan?.spatial_policy??null,receipt_count:audioReceipts.length,spatial_requested_count:audioReceipts.filter(receipt=>receipt.spatial_parameters!==null).length,spatial_forwarded_count:audioReceipts.filter(receipt=>receipt.spatial_parameters_forwarded===true).length,status_counts:counts,provider_diagnostics:audioProviderDiagnostics(),receipts:audioReceipts.slice(-256)};}
 function burst(input={}){const x=Number(input.x??input.target_x??320),y=Number(input.y??input.target_y??180);for(let i=0;i<14;i++){const a=(i/14)*Math.PI*2;particles.push({x,y,vx:Math.cos(a)*(1+i%3),vy:Math.sin(a)*(1+i%3),life:28,color:i%2?'#7dd3fc':'#ffffff'});}}
 function uiIsTouchDevice(){return Boolean(Number(navigator.maxTouchPoints??0)>0||window.matchMedia?.('(pointer:coarse)').matches||'ontouchstart' in window);}
@@ -194,6 +262,7 @@ window.__RNCS_GAME__.uiSnapshot=uiSnapshot;Object.defineProperty(window.__RNCS_G
 window.__RNCS_GAME__.setSpatial3DObserver=(position,options={})=>setSpatial3DObserver(position,options);
 window.__RNCS_GAME__.setSpatial3DCamera=(position,options={})=>setSpatial3DObserver(position,{...options,moveCamera:true});
 window.__RNCS_GAME__.audioSnapshot=audioSnapshot;
+window.__RNCS_GAME__.setWorldBodyAudioCueBindings=bindings=>worldBodyEvents.setProvider('audio',createBrowserWorldBodyAudioProvider(worldBodyEventPlan,audioTargetPlan,bindings,audioCue));
 window.__RNCS_GAME__.spatial3dWorkingSetSnapshot=()=>({observerPosition:[...spatial3dObserverPosition],previousActiveCellIds:[...spatial3dPreviousActiveCellIds],activeCellIds:[...spatial3dActiveCellIds],enteredCellIds:spatial3dStreamingResolution?.enteredCellIds??[],exitedCellIds:spatial3dStreamingResolution?.exitedCellIds??[],resolutionRoot:spatial3dStreamingResolution?.root??null,assetTransitionRoot:spatial3dAssetTransition?.root??null});
 window.__RNCS_GAME__.spatial3dAssetSnapshot=()=>({bindingCount:spatial3dAssetBindings.length,bindingRoot:spatial3dAssetBindingRoot||null,importFailedCount:spatial3dAssetImportFailedCount,receiptRoot:spatial3dAssetReceipt?.receiptRoot??null,readyCount:spatial3dAssetReceipt?.readyAssetIds?.length??0,transitionRoot:spatial3dAssetTransition?.root??null,releasedAssetIds:spatial3dAssetTransition?.releasedAssetIds??[],evictedAssetIds:spatial3dAssetTransition?.evictedAssetIds??[],cache:spatial3dAssetCache?.inspect?.()??null,error:spatial3dAssetError});
 window.__RNCS_GAME__.spatial3dFrameDiagnostics=()=>spatial3dFramePlan?{stats:spatial3dFramePlan.stats,streaming:spatial3dFramePlan.streaming??null}:null;
