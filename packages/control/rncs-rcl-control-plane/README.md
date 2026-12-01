@@ -12,6 +12,8 @@ RCL native self-host compiler 现在是该控制平面的生产编译权威；Ja
 
 当 `apply-impulse` 同时提供 `world_point_x`、`world_point_y` 和 `world_point_z` 时，计划使用 profile `0.1.4`，并在指定的世界坐标施加冲量。点坐标以毫米计。刚体设置 `inertiaQ` 后，RSR 会按当前姿态变换惯量并计算角速度变化。
 
+包含 `set-listener` 的计划使用 profile `0.1.5`。用 `listener_id` 选择监听器，用 `position_x`、`position_y` 和 `position_z` 指定毫米坐标。可同时提供 `forward_x_q`、`forward_y_q` 和 `forward_z_q` 更新朝向，方向分量采用百万倍定点整数。省略三个方向分量时，监听器沿用当前朝向。
+
 ```bash
 npm test
 npm run demo

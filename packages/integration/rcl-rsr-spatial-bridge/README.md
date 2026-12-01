@@ -21,6 +21,8 @@ Plans containing `teleport` use profile `0.1.3`. Each command names an RSR body 
 
 An `apply-impulse` declaration with `world_point_x`, `world_point_y`, and `world_point_z` uses profile `0.1.4`. The point is expressed in world-space millimeters. For a body with authored `inertiaQ`, RSR applies inverse inertia in the body's current orientation and stores the resulting angular velocity in the candidate snapshot.
 
+Plans containing `set-listener` use profile `0.1.5`. The command names an RSR listener with `listener_id` and sets its world position in millimeters with `position_x`, `position_y`, and `position_z`. Supply all three `forward_x_q`, `forward_y_q`, and `forward_z_q` fields to update its forward vector in millionths. Omit them to preserve the current forward vector. The command updates the listener on the declared replay tick.
+
 ```bash
 npm test --workspace @taowind/rcl-rsr-spatial-bridge
 ```

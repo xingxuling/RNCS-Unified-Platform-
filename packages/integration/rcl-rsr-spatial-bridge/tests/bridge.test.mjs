@@ -371,3 +371,58 @@ test('native RCL binds an off-center impulse and uses the current RSR inertia', 
   downgraded.plan.source.rcl_physical_command_profile_root = center.physicalCommandProfile.root;
   assert.throws(() => lowerRclSpatialCommandPlan(downgraded), /RCL_SPATIAL_COMMAND_PLAN_PROFILE_FIELD_UNSUPPORTED:apply-impulse:worldPoint/);
 });
+
+test('native RCL changes a spatial listener at rooted candidate ticks', async () => {
+  const source = `reality RclSpatialListener {
+    facet rncs.world.world_id : Text = "world:rcl-rsr-spatial-bridge"
+    facet rncs.spatial.command.move.type : Text = "set-listener"
+    facet rncs.spatial.command.move.id : Text = "command:listener-move"
+    facet rncs.spatial.command.move.tick : Number = 2
+    facet rncs.spatial.command.move.listener_id : Text = "listener:player"
+    facet rncs.spatial.command.move.position_x : Number = 1300
+    facet rncs.spatial.command.move.position_y : Number = 1600
+    facet rncs.spatial.command.move.position_z : Number = -400
+    facet rncs.spatial.command.turn.type : Text = "set-listener"
+    facet rncs.spatial.command.turn.id : Text = "command:listener-turn"
+    facet rncs.spatial.command.turn.tick : Number = 4
+    facet rncs.spatial.command.turn.listener_id : Text = "listener:player"
+    facet rncs.spatial.command.turn.position_x : Number = -700
+    facet rncs.spatial.command.turn.position_y : Number = 1200
+    facet rncs.spatial.command.turn.position_z : Number = 800
+    facet rncs.spatial.command.turn.forward_x_q : Number = 1000000
+    facet rncs.spatial.command.turn.forward_y_q : Number = 0
+    facet rncs.spatial.command.turn.forward_z_q : Number = 0
+  }`;
+  const plan = await compileRclAuthorityPlan(source);
+  assert.equal(plan.physicalCommandProfile.version, '0.1.5');
+  assert.equal(plan.plan.source.rcl_physical_command_profile_root, plan.physicalCommandProfile.root);
+  const initial = {id:'listener:player',position:{x:0,y:1600,z:0},forward:{x:0,y:0,z:-1000000},up:{x:0,y:1000000,z:0}};
+  const moved = {...initial, position:{x:1300,y:1600,z:-400}};
+  const turned = {...moved,position:{x:-700,y:1200,z:800},forward:{x:1000000,y:0,z:0}};
+  const config = {...spatialConfig(),listeners:[initial]};
+  const {session,lowering} = createRclSpatialRealityEngineSession({authorityPlan:plan,spatialConfig:config,spatialTicks:4});
+  assert.deepEqual(lowering.commands,[
+    {id:'command:listener-move',tick:2,type:'set-listener',listenerId:initial.id,position:moved.position},
+    {id:'command:listener-turn',tick:4,type:'set-listener',listenerId:initial.id,position:turned.position,forward:turned.forward},
+  ]);
+  assert.equal(verifyRclRsrSpatialLowering(JSON.parse(JSON.stringify(lowering))),true);
+  const before = session.spatialSnapshot();
+  session.propose(createRclSpatialEngineProposalInput({authorityPlan:plan,snapshot:before,ticks:4}));
+  const candidate = session.simulate();
+  assert.deepEqual(candidate.spatial.snapshot.listeners,[turned]);
+  assert.equal(candidate.spatial.frameVerification.ok,true);
+  assert.equal(session.spatialSnapshot().stateRoot,before.stateRoot);
+  const replay = session.createReplayBundle({commands:lowering.commands,ticks:4,checkpointEvery:1});
+  assert.equal(verifySpatialReplayBundle(replay).valid,true);
+  for (const [tick,listener] of [[1,initial],[2,moved],[3,moved],[4,turned]]) {
+    assert.deepEqual(replay.checkpoints.find(checkpoint=>checkpoint.tick===tick).snapshot.listeners,[listener]);
+  }
+  assert.equal(replaySpatialReplayBundle(replay).final_state_root,candidate.spatial.rsrAfterStateRoot);
+
+  const partialDirection = source.replace(/    facet rncs\.spatial\.command\.turn\.forward_z_q[^\n]+\n/, '');
+  await assert.rejects(compileRclAuthorityPlan(partialDirection),/RCL_RNCS_SPATIAL_COMMAND_FORWARD_Z_INVALID:turn/);
+  const downgraded = structuredClone(plan);
+  downgraded.physicalCommandProfile = RCL_PHYSICAL_COMMAND_PROFILE;
+  downgraded.plan.source.rcl_physical_command_profile_root = RCL_PHYSICAL_COMMAND_PROFILE.root;
+  assert.throws(() => lowerRclSpatialCommandPlan(downgraded),/RCL_SPATIAL_COMMAND_PLAN_PROFILE_COMMAND_UNSUPPORTED:set-listener/);
+});
