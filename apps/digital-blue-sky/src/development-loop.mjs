@@ -18,57 +18,18 @@ function emitStep(runtime, projectId, goalId, stepId, label, phase, data = {}) {
   });
 }
 
-export function buildVSRShadowOperations(strategy = 'stable') {
+export function buildVSRShadowOperations(strategy = 'stable', projectPath) {
   const sourcePath = 'packages/spatial-reality-3d/src/index.ts';
   const testPath = 'tests/spatial-reality-3d.ts';
   const filterRadius = strategy === 'stable' ? 1 : 0;
   const balancedMap = strategy === 'stable' ? 512 : 256;
   const strategyLabel = strategy === 'stable' ? '稳定优先' : '性能优先';
-  const optionsBefore = `export interface VSRSpatialCompileOptions {
-  width?:number;
-  height?:number;
-  qualityTier?:VSRSpatialQualityTier;
-  enableShadows?:boolean;
-  shadowMapSize?:number;
-  maxLights?:number;
-  lodBias?:number;
-  animation?:{clipId:string;timeSeconds:number;loop?:boolean};
-}
-export interface VSRSpatialResolvedBudget {
-  qualityTier:VSRSpatialQualityTier;
-  width:number;
-  height:number;
-  maxLights:number;
-  shadowMapSize:number;
-  shadows:boolean;
-  lodBias:number;
-}`;
-  const optionsAfter = `export type VSRSpatialShadowStabilization='none'|'texel-snap';
-export interface VSRSpatialCompileOptions {
-  width?:number;
-  height?:number;
-  qualityTier?:VSRSpatialQualityTier;
-  enableShadows?:boolean;
-  shadowMapSize?:number;
-  shadowStabilization?:VSRSpatialShadowStabilization;
-  shadowFilterRadius?:0|1;
-  maxLights?:number;
-  lodBias?:number;
-  animation?:{clipId:string;timeSeconds:number;loop?:boolean};
-}
-export interface VSRSpatialResolvedBudget {
-  qualityTier:VSRSpatialQualityTier;
-  width:number;
-  height:number;
-  maxLights:number;
-  shadowMapSize:number;
-  shadowStabilization:VSRSpatialShadowStabilization;
-  shadowFilterRadius:0|1;
-  shadows:boolean;
-  lodBias:number;
-}`;
-
-  const budgetReplacement = `export function resolveSpatialBudget(options:VSRSpatialCompileOptions={}):VSRSpatialResolvedBudget{const qualityTier=options.qualityTier??'balanced',defaults={economy:{width:640,height:360,maxLights:4,shadowMapSize:128,shadowStabilization:'texel-snap' as const,shadowFilterRadius:0 as const,shadows:false,lodBias:.8},balanced:{width:960,height:540,maxLights:8,shadowMapSize:${balancedMap},shadowStabilization:'texel-snap' as const,shadowFilterRadius:${filterRadius} as const,shadows:true,lodBias:1},quality:{width:1280,height:720,maxLights:16,shadowMapSize:512,shadowStabilization:'texel-snap' as const,shadowFilterRadius:1 as const,shadows:true,lodBias:1.2},cinematic:{width:1920,height:1080,maxLights:32,shadowMapSize:1024,shadowStabilization:'texel-snap' as const,shadowFilterRadius:1 as const,shadows:true,lodBias:1.5}}[qualityTier];return{qualityTier,width:Math.max(16,Math.floor(options.width??defaults.width)),height:Math.max(16,Math.floor(options.height??defaults.height)),maxLights:Math.max(1,Math.floor(options.maxLights??defaults.maxLights)),shadowMapSize:Math.max(32,Math.floor(options.shadowMapSize??defaults.shadowMapSize)),shadowStabilization:options.shadowStabilization??defaults.shadowStabilization,shadowFilterRadius:options.shadowFilterRadius??defaults.shadowFilterRadius,shadows:options.enableShadows??defaults.shadows,lodBias:Math.max(.1,options.lodBias??defaults.lodBias)}}`;
+  const modernShadowCamera = projectPath && fs.readFileSync(path.join(projectPath, sourcePath), 'utf8')
+    .includes('export function resolveSpatialShadowCamera(');
+  const compileOptions = 'export interface VSRSpatialCompileOptions {';
+  const resolvedBudget = 'export interface VSRSpatialResolvedBudget {';
+  const frameCompiler = 'export function compileSpatialFrame(';
+  const shadowMapBudget = 'shadowMapSize:Math.max(32,Math.floor(options.shadowMapSize??defaults.shadowMapSize)),';
 
   const helper = `export interface VSRSpatialShadowStabilizationResult {center:Vec3;lightSpace:Vec2;texelWorldSize:number;snapped:boolean;stabilizationRoot:string}
 export function stabilizeDirectionalShadowCenter(center:Vec3,direction:Vec3,radius:number,shadowMapSize:number,mode:VSRSpatialShadowStabilization='texel-snap'):VSRSpatialShadowStabilizationResult{const normalized=normalize3(direction),fallbackUp:Vec3=Math.abs(dot3(normalized,[0,1,0]))>.98?[1,0,0]:[0,1,0],right=normalize3(cross3(fallbackUp,normalized)),lightUp=normalize3(cross3(normalized,right)),texelWorldSize=Math.max(EPS,radius*2.4/Math.max(1,shadowMapSize)),rawX=dot3(center,right),rawY=dot3(center,lightUp),x=mode==='texel-snap'?Math.round(rawX/texelWorldSize)*texelWorldSize:rawX,y=mode==='texel-snap'?Math.round(rawY/texelWorldSize)*texelWorldSize:rawY,stable=add3(center,add3(scale3(right,x-rawX),scale3(lightUp,y-rawY))),base={center:stable,lightSpace:[x,y] as Vec2,texelWorldSize,snapped:mode==='texel-snap'};return{...base,stabilizationRoot:cryptographicHash(base)}}
@@ -80,22 +41,33 @@ export function stabilizeDirectionalShadowCenter(center:Vec3,direction:Vec3,radi
 
   const importNeedle = `  resolveSpatialBudget,\n`;
   const importReplacement = `  resolveSpatialBudget,\n  stabilizeDirectionalShadowCenter,\n`;
-  const budgetTest = `test('quality budgets are explicit and ordered',()=>{const economy=resolveSpatialBudget({qualityTier:'economy'}),cinematic=resolveSpatialBudget({qualityTier:'cinematic'});assert.ok(cinematic.width>economy.width);assert.ok(cinematic.maxLights>economy.maxLights);assert.equal(economy.shadows,false);assert.equal(cinematic.shadows,true)});`;
-  const addedTests = `${budgetTest}\ntest('directional shadow center snaps to stable texel coordinates',()=>{const a=stabilizeDirectionalShadowCenter([.01,.2,.03],[0,0,-1],10,128,'texel-snap'),b=stabilizeDirectionalShadowCenter([.011,.2,.03],[0,0,-1],10,128,'texel-snap');assert.deepEqual(a.center,b.center);assert.equal(a.snapped,true);assert.ok(Math.abs(a.lightSpace[0]/a.texelWorldSize-Math.round(a.lightSpace[0]/a.texelWorldSize))<1e-9);assert.equal(a.stabilizationRoot,stabilizeDirectionalShadowCenter([.01,.2,.03],[0,0,-1],10,128,'texel-snap').stabilizationRoot)});\ntest('shadow stabilization and filter radius are explicit budget controls',()=>{const stable=resolveSpatialBudget({qualityTier:'balanced'}),manual=resolveSpatialBudget({qualityTier:'balanced',shadowStabilization:'none',shadowFilterRadius:0});assert.equal(stable.shadowStabilization,'texel-snap');assert.equal(stable.shadowFilterRadius,${filterRadius});assert.equal(manual.shadowStabilization,'none');assert.equal(manual.shadowFilterRadius,0)});`;
+  const addedTests = `test('directional shadow center snaps to stable texel coordinates',()=>{const a=stabilizeDirectionalShadowCenter([.01,.2,.03],[0,0,-1],10,128,'texel-snap'),b=stabilizeDirectionalShadowCenter([.011,.2,.03],[0,0,-1],10,128,'texel-snap');assert.deepEqual(a.center,b.center);assert.equal(a.snapped,true);assert.ok(Math.abs(a.lightSpace[0]/a.texelWorldSize-Math.round(a.lightSpace[0]/a.texelWorldSize))<1e-9);assert.equal(a.stabilizationRoot,stabilizeDirectionalShadowCenter([.01,.2,.03],[0,0,-1],10,128,'texel-snap').stabilizationRoot)});\ntest('shadow stabilization and filter radius are explicit budget controls',()=>{const stable=resolveSpatialBudget({qualityTier:'balanced'}),manual=resolveSpatialBudget({qualityTier:'balanced',shadowStabilization:'none',shadowFilterRadius:0});assert.equal(stable.shadowStabilization,'texel-snap');assert.equal(stable.shadowFilterRadius,${filterRadius});assert.equal(manual.shadowStabilization,'none');assert.equal(manual.shadowFilterRadius,0)});`;
 
   const matrixScript = `import {resolveSpatialBudget,stabilizeDirectionalShadowCenter} from '../dist/packages/spatial-reality-3d/src/index.js';\nconst budget=resolveSpatialBudget({qualityTier:'balanced'});const radius=10,direction=[-.55,-1,-.35],rows=[];for(let i=0;i<24;i++){const offset=(i-11.5)*.0075;const result=stabilizeDirectionalShadowCenter([offset,.2,-.1],direction,radius,budget.shadowMapSize,budget.shadowStabilization);const fx=Math.abs(result.lightSpace[0]/result.texelWorldSize-Math.round(result.lightSpace[0]/result.texelWorldSize));const fy=Math.abs(result.lightSpace[1]/result.texelWorldSize-Math.round(result.lightSpace[1]/result.texelWorldSize));rows.push({case:i+1,offset,fx,fy,root:result.stabilizationRoot})}const maxFractionalTexelError=Math.max(...rows.flatMap(row=>[row.fx,row.fy]));const report={format:'vsr.shadow-stability-matrix.v0.1',strategy:'${strategyLabel}',cases:rows.length,shadowMapSize:budget.shadowMapSize,filterRadius:budget.shadowFilterRadius,maxFractionalTexelError,passed:rows.length===24&&maxFractionalTexelError<1e-9,rows};console.log(JSON.stringify(report,null,2));if(!report.passed)process.exit(1);`;
 
   const transferScript = `import {resolveSpatialBudget,stabilizeDirectionalShadowCenter} from '../dist/packages/spatial-reality-3d/src/index.js';\nconst budget=resolveSpatialBudget({qualityTier:'balanced'});const direction=[.35,-1,.52],radius=18,centers=[[-3.2,.5,4.1],[-3.195,.5,4.104],[-3.19,.5,4.108],[2.75,1.2,-6.3],[2.756,1.2,-6.295],[2.762,1.2,-6.29]];const rows=centers.map((center,index)=>{const result=stabilizeDirectionalShadowCenter(center,direction,radius,budget.shadowMapSize,budget.shadowStabilization);const fx=Math.abs(result.lightSpace[0]/result.texelWorldSize-Math.round(result.lightSpace[0]/result.texelWorldSize));const fy=Math.abs(result.lightSpace[1]/result.texelWorldSize-Math.round(result.lightSpace[1]/result.texelWorldSize));return{case:index+1,center,fx,fy,root:result.stabilizationRoot}});const maxFractionalTexelError=Math.max(...rows.flatMap(row=>[row.fx,row.fy]));const report={format:'vsr.shadow-transfer-verification.v0.1',scene:'斜向光源与远距离双簇场景',cases:rows.length,maxFractionalTexelError,passed:rows.length===6&&maxFractionalTexelError<1e-9,rows};console.log(JSON.stringify(report,null,2));if(!report.passed)process.exit(1);`;
 
-  return [
-    { type: 'regex-replace', path: sourcePath, pattern: 'export interface VSRSpatialCompileOptions \\{[\\s\\S]*?\\n\\}\\nexport interface VSRSpatialResolvedBudget \\{[\\s\\S]*?\\n\\}', flags: 'g', replace: optionsAfter, expectedOccurrences: 1 },
-    { type: 'regex-replace', path: sourcePath, pattern: `export function resolveSpatialBudget\\(options:VSRSpatialCompileOptions=\\{\\}\\):VSRSpatialResolvedBudget\\{[^\\n]+\\}`, flags: 'g', replace: budgetReplacement, expectedOccurrences: 1 },
-    { type: 'replace', path: sourcePath, search: 'export function compileSpatialFrame', replace: `${helper}export function compileSpatialFrame`, expectedOccurrences: 1, all: false },
+  const replaceSource = (search, replace) => ({type: 'replace', path: sourcePath, search, replace, expectedOccurrences: 1});
+  const cameraView = 'eye=sub3(center,scale3(direction,radius*2.5)),view=lookAtMat4(eye,center,[0,1,0])';
+  const shadowOperations = modernShadowCamera ? [
+    replaceSource(cameraView, `stableCenter=stabilizeDirectionalShadowCenter(center,direction,radius,plan.budget.shadowMapSize,plan.budget.shadowStabilization).center,eye=sub3(stableCenter,scale3(direction,radius*2.5)),view=lookAtMat4(eye,stableCenter,[0,1,0])`),
+    replaceSource('interface ShadowContext {size:number;depth:Float32Array;viewProjection:Mat4;bias:number}', 'interface ShadowContext {size:number;depth:Float32Array;viewProjection:Mat4;bias:number;filterRadius:0|1}'),
+    replaceSource('viewProjection:camera.viewProjection,bias:camera.bias}', 'viewProjection:camera.viewProjection,bias:camera.bias,filterRadius:plan.budget.shadowFilterRadius}'),
+    replaceSource('for(let oy=-1;oy<=1;oy++)for(let ox=-1;ox<=1;ox++)', 'for(let oy=-context.filterRadius;oy<=context.filterRadius;oy++)for(let ox=-context.filterRadius;ox<=context.filterRadius;ox++)'),
+  ] : [
     { type: 'regex-replace', path: sourcePath, pattern: 'interface ShadowContext \\{[^\\n]+\\}', flags: 'g', replace: 'interface ShadowContext {size:number;depth:Float32Array;viewProjection:Mat4;bias:number;filterRadius:0|1;stabilizationRoot:string}', expectedOccurrences: 1 },
     { type: 'regex-replace', path: sourcePath, pattern: 'function buildShadow\\([^\\n]+', flags: 'g', replace: buildShadowReplacement, expectedOccurrences: 1 },
     { type: 'regex-replace', path: sourcePath, pattern: 'function shadowFactor\\([^\\n]+', flags: 'g', replace: shadowFactorReplacement, expectedOccurrences: 1 },
+  ];
+  return [
+    replaceSource(compileOptions, `export type VSRSpatialShadowStabilization='none'|'texel-snap';\n${compileOptions}\n  shadowStabilization?:VSRSpatialShadowStabilization;\n  shadowFilterRadius?:0|1;`),
+    replaceSource(resolvedBudget, `${resolvedBudget}\n  shadowStabilization:VSRSpatialShadowStabilization;\n  shadowFilterRadius:0|1;`),
+    replaceSource('balanced:{width:960,height:540,maxLights:8,shadowMapSize:256,', `balanced:{width:960,height:540,maxLights:8,shadowMapSize:${balancedMap},`),
+    replaceSource(shadowMapBudget, `${shadowMapBudget}shadowStabilization:options.shadowStabilization??'texel-snap',shadowFilterRadius:options.shadowFilterRadius??({economy:0,balanced:${filterRadius},quality:1,cinematic:1} as const)[qualityTier],`),
+    replaceSource(frameCompiler, `${helper}${frameCompiler}`),
+    ...shadowOperations,
     { type: 'replace', path: testPath, search: importNeedle, replace: importReplacement, expectedOccurrences: 1 },
-    { type: 'replace', path: testPath, search: budgetTest, replace: addedTests, expectedOccurrences: 1 },
+    { type: 'regex-replace', path: testPath, pattern: "^test\\('quality budgets are explicit and ordered',[^\\n]+$", flags: 'gm', replace: `$&\n${addedTests}`, expectedOccurrences: 1 },
     { type: 'replace', path: 'package.json', search: `    "test:spatial-3d": "npm run build && node dist/tests/spatial-reality-3d.js",`, replace: `    "test:spatial-3d": "npm run build && node dist/tests/spatial-reality-3d.js",\n    "dml:shadow-matrix": "npm run build && node scripts/dml-shadow-stability-matrix.mjs",\n    "dml:shadow-transfer": "npm run build && node scripts/dml-shadow-transfer-verification.mjs",`, expectedOccurrences: 1 },
     { type: 'write', path: 'scripts/dml-shadow-stability-matrix.mjs', content: matrixScript },
     { type: 'write', path: 'scripts/dml-shadow-transfer-verification.mjs', content: transferScript },
@@ -165,7 +137,7 @@ export async function runVSRShadowDevelopmentLoop(runtime, action) {
   const performance = createRealityBranch({ sourcePath: projectPath, branchesRoot, projectId, label: '性能优先', strategy: { shadowMapSize: 256, filterRadius: 0, stabilization: 'texel-snap' } });
   for (const branch of [stable, performance]) {
     event(runtime, { type: 'branch.created', project_id: projectId, goal_id: goalId, message: `候选分支：${branch.label}`, data: branch, evidence: [{ kind: 'base-root', root: branch.base_root }] });
-    const patch = applyBranchChanges(branch, buildVSRShadowOperations(branch === stable ? 'stable' : 'performance'));
+    const patch = applyBranchChanges(branch, buildVSRShadowOperations(branch === stable ? 'stable' : 'performance', branch.branch_path));
     const diff = diffRealityBranch(branch);
     event(runtime, { type: 'branch.changed', project_id: projectId, goal_id: goalId, message: `${branch.label}已修改 ${diff.changes.length} 个文件`, data: { branch_id: branch.branch_id, branch_path: branch.branch_path, strategy: branch.strategy, patch, diff }, evidence: [{ kind: 'diff-root', root: diff.diff_root }] });
   }
