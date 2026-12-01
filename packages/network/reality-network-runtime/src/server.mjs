@@ -145,7 +145,16 @@ export class ServerAuthoritativeWorld {
   disconnect(playerId){const p=this.players.get(playerId);if(p)p.connected=false;return makeRfeEvidence('player-disconnect',{sessionId:this.sessionId,playerId,tick:this.rsrWorld.tick});}
   reconnect(playerId){const p=this.players.get(playerId);if(!p)throw new Error('PLAYER_NOT_FOUND');p.connected=true;return {snapshot:this.pullSnapshot('reconnect'),evidence:makeRfeEvidence('player-reconnect',{sessionId:this.sessionId,playerId,tick:this.rsrWorld.tick})};}
   close(){this.status='closed';return makeRfeEvidence('session-close',{sessionId:this.sessionId,tick:this.rsrWorld.tick,lastStateRoot:this.lastSnapshot.stateRoot});}
-  rejection(input,code,details={}){const base={format:FORMATS.rejection,protocol:NETWORK_PROTOCOL,sessionId:this.sessionId,serverTick:this.rsrWorld.tick,subjectId:input?.subjectId??null,playerId:input?.playerId??null,inputSequence:input?.inputSequence??null,code,details};const receipt={...base,rejectionRoot:hash(base)};this.rejections.push(receipt);return {accepted:false,rejection:receipt};}
+  rejection(input, code, details = {}) {
+    const base = {
+      format: FORMATS.rejection, protocol: NETWORK_PROTOCOL, sessionId: this.sessionId,
+      serverTick: this.rsrWorld.tick, subjectId: input?.subjectId ?? null,
+      playerId: input?.playerId ?? null, inputSequence: input?.inputSequence ?? null, code, details,
+    };
+    const receipt = {...base, rejectionRoot: hash(base)};
+    this.rejections.push(clone(receipt));
+    return {accepted: false, rejection: receipt};
+  }
   submitInput(input){
     if (!input || input.format!==FORMATS.input) return this.rejection(input,'INPUT_FORMAT_INVALID');
     for(const key of ['subjectId','playerId','sessionId','inputSequence','clientTick','targetServerTick','command','authorizationRoot','clientPredictionRoot'])if(input[key]===undefined||input[key]===null)return this.rejection(input,'INPUT_FIELD_MISSING',{key});
@@ -186,7 +195,44 @@ export class ServerAuthoritativeWorld {
   inputToRsr(input,tick){
     return lowerPlayerCommand(input.command,this.players.get(input.playerId),{id:`network:${input.playerId}:${input.inputSequence}`,tick});
   }
-  advanceTick(){if(this.status!=='open')throw new Error('SESSION_NOT_OPEN');const next=this.rsrWorld.tick+1,inputs=(this.pendingByTick.get(next)??[]).sort((a,b)=>a.playerId.localeCompare(b.playerId)||a.inputSequence-b.inputSequence),commands=inputs.map(i=>this.inputToRsr(i,next));const previous=this.lastSnapshot;const {snapshot}=this.rsrWorld.step(commands);this.pendingByTick.delete(next);const acceptedAtTick=inputs.map(i=>({playerId:i.playerId,inputSequence:i.inputSequence,inputRoot:hash(i)}));const rejectedAtTick=this.rejections.filter(r=>r.serverTick===next);const provisional={format:FORMATS.receipt,sessionId:this.sessionId,tick:next,serverStateRoot:snapshot.stateRoot,acceptedInputRoot:hash(acceptedAtTick),rejectedInputRoot:hash(rejectedAtTick),snapshotRoot:ZERO,deltaRoot:ZERO,networkReceiptRoot:ZERO,previousTickRoot:this.previousTickRoot};const snapshotPacket=makeSnapshotPacket(this.sessionId,snapshot,ZERO,'tick',previous.stateRoot);const deltaPacket=makeDeltaPacket(this.sessionId,previous,snapshot,ZERO);const receiptBase={...provisional,snapshotRoot:snapshotPacket.snapshotRoot,deltaRoot:deltaPacket.deltaRoot};const receipt={...receiptBase,networkReceiptRoot:hash(receiptBase)};snapshotPacket.serverReceiptRoot=receipt.networkReceiptRoot;deltaPacket.serverReceiptRoot=receipt.networkReceiptRoot;this.previousTickRoot=receipt.networkReceiptRoot;this.receipts.push(receipt);this.snapshots.set(next,clone(snapshot));this.deltas.set(next,clone(deltaPacket));this.lastSnapshot=clone(snapshot);this.authorityHistory.push(snapshot);return {tick:next,inputs,acks:inputs.map(({playerId,inputSequence})=>makeInputAcknowledgement({sessionId:this.sessionId,playerId,inputSequence,serverTick:next,stateRoot:snapshot.stateRoot})),snapshot:snapshotPacket,delta:deltaPacket,receipt,evidence:makeRfeEvidence('authoritative-tick',receipt)};}
+  advanceTick() {
+    if (this.status !== 'open') throw new Error('SESSION_NOT_OPEN');
+    const previous = this.lastSnapshot;
+    const next = this.rsrWorld.tick + 1;
+    const inputs = (this.pendingByTick.get(next) ?? [])
+      .sort((a, b) => a.playerId.localeCompare(b.playerId) || a.inputSequence - b.inputSequence);
+    const commands = inputs.map(input => this.inputToRsr(input, next));
+    const {snapshot} = this.rsrWorld.step(commands);
+    this.pendingByTick.delete(next);
+
+    const acceptedAtTick = inputs.map(input => ({
+      playerId: input.playerId, inputSequence: input.inputSequence, inputRoot: hash(input),
+    }));
+    // Rejections record the last completed tick at submission.
+    const rejectedAtTick = this.rejections.filter(rejection => rejection.serverTick === previous.tick);
+    const snapshotPacket = makeSnapshotPacket(this.sessionId, snapshot, ZERO, 'tick', previous.stateRoot);
+    const deltaPacket = makeDeltaPacket(this.sessionId, previous, snapshot, ZERO);
+    const receiptBase = {
+      format: FORMATS.receipt, sessionId: this.sessionId, tick: next,
+      serverStateRoot: snapshot.stateRoot, acceptedInputRoot: hash(acceptedAtTick),
+      rejectedInputRoot: hash(rejectedAtTick), snapshotRoot: snapshotPacket.snapshotRoot,
+      deltaRoot: deltaPacket.deltaRoot, networkReceiptRoot: ZERO, previousTickRoot: this.previousTickRoot,
+    };
+    const receipt = {...receiptBase, networkReceiptRoot: hash(receiptBase)};
+    snapshotPacket.serverReceiptRoot = receipt.networkReceiptRoot;
+    deltaPacket.serverReceiptRoot = receipt.networkReceiptRoot;
+    this.previousTickRoot = receipt.networkReceiptRoot;
+    this.receipts.push(receipt);
+    this.snapshots.set(next, clone(snapshot));
+    this.deltas.set(next, clone(deltaPacket));
+    this.lastSnapshot = clone(snapshot);
+    this.authorityHistory.push(snapshot);
+    const acks = inputs.map(({playerId, inputSequence}) => makeInputAcknowledgement({
+      sessionId: this.sessionId, playerId, inputSequence, serverTick: next, stateRoot: snapshot.stateRoot,
+    }));
+    return {tick: next, inputs, acks, snapshot: snapshotPacket, delta: deltaPacket, receipt,
+      evidence: makeRfeEvidence('authoritative-tick', receipt)};
+  }
   pullSnapshot(reason='manual'){const previousTick=Math.max(0,this.lastSnapshot.tick-1),previousRoot=historyStateRoot(this.authorityHistory,previousTick);return makeSnapshotPacket(this.sessionId,this.lastSnapshot,this.getSnapshotRevision().serverReceiptRoot,reason,previousRoot??ZERO);}
   getSnapshotRevision(){return{tick:this.lastSnapshot.tick,stateRoot:this.lastSnapshot.stateRoot,serverReceiptRoot:this.receipts.at(-1)?.networkReceiptRoot??ZERO};}
   pullDelta(tick=this.rsrWorld.tick){return clone(this.deltas.get(tick)??makeDeltaPacket(this.sessionId,null,this.lastSnapshot,this.receipts.at(-1)?.networkReceiptRoot??ZERO));}

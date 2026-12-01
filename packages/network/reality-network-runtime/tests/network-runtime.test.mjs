@@ -58,6 +58,31 @@ test('invalid command numbers leave prediction and the authoritative input queue
   assert.equal(authority.snapshot.stateRoot, client.currentSnapshot().stateRoot);
 });
 
+test('the next authority tick seals queued rejections through checkpoint recovery', async () => {
+  const {ctx} = await setup({id:'session:rejection-receipt',joinB:false});
+  const {server} = ctx;
+  const preceding = server.advanceTick();
+  const first = server.submitInput({format:'unsupported'}).rejection;
+  const second = server.submitInput({format:FORMATS.input}).rejection;
+  assert.equal(first.serverTick, preceding.tick);
+  assert.equal(second.serverTick, preceding.tick);
+  const expectedRoot = hash([first, second]);
+  first.code = 'LOCAL_COPY_MUTATED';
+
+  const restored = await ServerAuthoritativeWorld.fromCheckpoint({checkpoint:server.createCheckpoint()});
+  const committed = server.advanceTick();
+  assert.equal(committed.receipt.rejectedInputRoot, expectedRoot);
+  assert.equal(committed.receipt.acceptedInputRoot, hash([]));
+  assert.equal(committed.receipt.previousTickRoot, preceding.receipt.networkReceiptRoot);
+  assert.deepEqual(restored.advanceTick().receipt, committed.receipt);
+
+  const idle = restored.advanceTick();
+  assert.equal(idle.receipt.rejectedInputRoot, hash([]));
+  assert.equal(idle.receipt.previousTickRoot, committed.receipt.networkReceiptRoot);
+  const subsequent = restored.submitInput({format:'unsupported'}).rejection;
+  assert.equal(restored.advanceTick().receipt.rejectedInputRoot, hash([subsequent]));
+});
+
 // 1
 test('two players keep one authoritative State Root after 60 ticks',async()=>{
   const {runtime,id}=await setup({id:'session:t1'});

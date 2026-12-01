@@ -5,7 +5,7 @@ import path from 'node:path';
 import { execFileSync, fork, spawn } from 'node:child_process';
 import test from 'node:test';
 import { createStudioNetworkWorld } from '../../../examples/studio-authored-network-world-v03/project.mjs';
-import { FORMATS, HttpAuthorityClient, NETWORK_PROTOCOL, RealityNetworkRuntime } from '@taowind/reality-network-runtime';
+import { FORMATS, hash, HttpAuthorityClient, NETWORK_PROTOCOL, RealityNetworkRuntime } from '@taowind/reality-network-runtime';
 import { buildProject, verifyBuild, verifyTarget } from '../src/builder.mjs';
 import { readJson, rootHash, seal, sha256File, verifySeal, writeJson } from '../src/canonical.mjs';
 import { createHeadlessAuthorityLifecycle } from '../src/targets.mjs';
@@ -344,6 +344,8 @@ test('Reality Build boots a bundled headless target outside the workspace and re
       await reader.cancel();
     }
     assert.equal(authorityTick.reconciliation.converged, true);
+    assert.equal(authorityTick.receipt.rejectedInputRoot,
+      hash([forgedBody.rejection, stateWriteBody.rejection, futureBody.rejection]));
     const advanced = await fetch(snapshotUrl, {headers:{'if-none-match': firstTag}});
     assert.equal(advanced.status, 200);
     const advancedBytes = await advanced.text();
@@ -358,6 +360,7 @@ test('Reality Build boots a bundled headless target outside the workspace and re
     assert.equal(await (await fetch(snapshotUrl)).text(), advancedBytes);
     const idleBatch = await authorityClient.tick(3);
     assert.equal(idleBatch.tick, authorityTick.tick + 3);
+    assert.equal(idleBatch.receipt.rejectedInputRoot, hash([]));
     assert.equal(authorityClient.metrics().clientStateRoot, idleBatch.snapshot.stateRoot);
     assert.equal(authorityClient.metrics().syncStatus, 'synchronized');
 
