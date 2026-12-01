@@ -349,7 +349,7 @@
         "network-runtime",
         "developer-execution"
       ],
-      "test": "npm test --workspace @taowind/reality-one-gateway"
+      "test": "npm run test:gateway"
     },
     {
       "id": "taowind-reality-mcp",
