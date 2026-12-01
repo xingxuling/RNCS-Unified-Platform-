@@ -24,4 +24,9 @@ translated to the projected entity IDs. The RSR materializer validates the
 constraints before simulation, and the projection receipt binds the resulting
 joint root.
 
+`spatial.materials.items` and `spatial.listeners.items` carry the world’s
+authored physical materials and listener definitions. The bridge restores
+fixture material IDs and body settings from the sealed Studio sidecar. This
+preserves the original fixed-point mass and friction values in RSR.
+
 The `model-3d` Studio asset kind is explicitly lowered to the closed World Body `mesh` kind. The original kind, asset root, file root, and mapping reason remain in the sidecar. Studio's 2D scene transform is also preserved as source metadata; it is not silently treated as a 3D transform.

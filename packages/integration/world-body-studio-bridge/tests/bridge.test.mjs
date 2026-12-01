@@ -40,6 +40,7 @@ function fixture({ secondaryFixture = false, authoredJoints = false } = {}) {
       created.session.spatialAddJoint({id: `joint:studio:${type}`, type, bodyA, bodyB, restLength: 25, axis: {x: 1000000, y: 0, z: 0}});
       if (type !== 'distance') created.session.spatialPatchJoint(`joint:studio:${type}`, {enabled: false});
     }
+    created.session.spatialPatchBody(bodyA, {massQ: 1234567, frictionQ: 410000, gravityScaleQ: 800000, allowSleep: false});
   }
   return { project: created.session.project, networkCompilation: secondaryFixture || authoredJoints ? created.session.networkCompile() : created.compilation };
 }
@@ -178,6 +179,7 @@ test('Aether projection lowers verified Studio assets, joint constraints and net
     height: 180,
     qualityTier: 'balanced',
     advance_ticks: 1,
+    commands: [{id: 'test:move-listener', type: 'set-listener', tick: 1, listenerId: 'listener:player', position: {x: 50, y: 1600, z: 20}}],
   });
   assert.deepEqual(result.losses, []);
   assert.equal(result.assetBindingPlan.instances.length, 2);
@@ -199,10 +201,24 @@ test('Aether projection lowers verified Studio assets, joint constraints and net
   assert.equal(joints.find(joint => joint.type === 'ball').enabled, false);
   assert.deepEqual(joints.find(joint => joint.type === 'hinge').axis, {x: 1000000, y: 0, z: 0});
   assert.equal(result.receipt.runtimeRoots.rsr_joint_root, result.runtime.snapshot.jointRoot);
+  assert.ok(result.batch.fragment_ids.includes('spatial.materials'));
+  assert.ok(result.batch.fragment_ids.includes('spatial.listeners'));
+  const body = result.runtime.snapshot.bodies.find(item => item.id === 'entity:studio:studio-player-blue');
+  assert.equal(body.massQ, 1234567);
+  assert.equal(body.frictionQ, 410000);
+  assert.equal(body.gravityScaleQ, 800000);
+  assert.equal(body.fixedRotation, true);
+  assert.equal(body.allowSleep, false);
+  const material = result.runtime.snapshot.materials.find(item => item.id === body.fixtures[0].materialId);
+  assert.equal(material.frictionQ, 620000);
+  assert.equal(material.impactSound, 'impact.object');
+  assert.deepEqual(result.runtime.snapshot.listeners.find(listener => listener.id === 'listener:player').position, {x: 50, y: 1600, z: 20});
   assert.equal(result.receipt.losses.length, 0);
   assert.equal(verifyStudioWorldBodyAetherProjection(result), true);
   const editedJoints = joints.map(joint => joint.type === 'distance' ? {...joint, restLength: joint.restLength + 1} : joint);
   assert.equal(verifyStudioWorldBodyAetherProjection({...result, runtime: {...result.runtime, snapshot: {...result.runtime.snapshot, joints: editedJoints}}}), false);
+  const editedMaterials = result.runtime.snapshot.materials.map(item => item.id === material.id ? {...item, frictionQ: item.frictionQ + 1} : item);
+  assert.equal(verifyStudioWorldBodyAetherProjection({...result, runtime: {...result.runtime, snapshot: {...result.runtime.snapshot, materials: editedMaterials}}}), false);
   asset.runtime.release(result.runtime.assetBinding.receipt.leasedAssetIds);
   asset.runtime.evict(result.runtime.assetBinding.receipt.leasedAssetIds);
 });
