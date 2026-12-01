@@ -145,6 +145,9 @@ export function verifyEngineSessionSnapshot(snapshot) {
     check(isRoot(simulationRoot), 'SIMULATION_ROOT_INVALID');
     check(rootHash(without(snapshot.simulation, 'simulation_root')) === simulationRoot, 'SIMULATION_ROOT_MISMATCH');
   }
+  if (snapshot?.simulation?.network_compilation_root && snapshot?.network?.compilation_root) {
+    check(snapshot.network.compilation_root === snapshot.simulation.network_compilation_root, 'NETWORK_COMPILATION_ROOT_MISMATCH');
+  }
   if (snapshot?.session_root) {
     const sessionRootPayload = snapshot.session_root_payload ?? without(snapshot, 'session_root');
     check(rootHash(sessionRootPayload) === snapshot.session_root, 'SESSION_ROOT_MISMATCH');
@@ -153,6 +156,8 @@ export function verifyEngineSessionSnapshot(snapshot) {
 }
 
 export class RealityEngineSession {
+  #simulatedNetworkCompilation = null;
+
   constructor({
     sessionId = 'engine-session:default',
     realityId = 'reality:engine-session',
@@ -243,6 +248,7 @@ export class RealityEngineSession {
       outputs,
       target_generation: target,
     });
+    const selectedCompilation = clone(networkCompilation);
     const base = {
       format: ENGINE_SIMULATION_FORMAT,
       session_id: this.session_id,
@@ -255,11 +261,12 @@ export class RealityEngineSession {
       valid: Boolean(valid),
       output_roots: outputs.map(output => normalizeRoot(output?.root, output)),
       receipt_refs: clone(receiptRefs),
-      network_compilation_root: networkCompilation?.compilation_root ?? null,
+      network_compilation_root: selectedCompilation?.compilation_root ?? null,
       diagnostics: clone(diagnostics),
     };
     base.simulation_root = rootHash(base);
     this.simulation = base;
+    this.#simulatedNetworkCompilation = base.valid ? selectedCompilation : null;
     this.status = base.valid ? 'simulated' : 'simulation_failed';
     this.record('candidate.simulated', {
       simulation_root: base.simulation_root,
@@ -340,16 +347,20 @@ export class RealityEngineSession {
         })
         : null;
       if (applied?.stateRoot) requireCondition(applied.stateRoot === nextRoot, 'ENGINE_APPLY_ROOT_MISMATCH');
-      let network = null;
-      if (startNetwork && this.networkRuntime && this.networkCompilation) {
+      if (startNetwork && this.networkRuntime && this.#simulatedNetworkCompilation) {
         requireCondition(typeof this.networkRuntime.createSessionFromCompilation === 'function', 'ENGINE_NETWORK_ADAPTER_INVALID');
-        network = await this.networkRuntime.createSessionFromCompilation({
+        const network = await this.networkRuntime.createSessionFromCompilation({
           sessionId: this.session_id,
-          compilation: clone(this.networkCompilation),
+          compilation: clone(this.#simulatedNetworkCompilation),
           network: clone(this.networkOptions),
           clock: this.clock,
         });
-        this.network = compactNetworkReceipt(network);
+        const receipt = compactNetworkReceipt(network);
+        const expectedCompilationRoot = this.simulation.network_compilation_root;
+        if (receipt?.compilation_root && expectedCompilationRoot) {
+          requireCondition(receipt.compilation_root === expectedCompilationRoot, 'ENGINE_NETWORK_COMPILATION_ROOT_MISMATCH');
+        }
+        this.network = receipt;
       }
       this.generation = nextGeneration;
       this.generation_root = nextRoot;
@@ -375,6 +386,8 @@ export class RealityEngineSession {
       };
       this.record('commit.effect-failed', failure);
       throw new RealityEngineSessionError('ENGINE_COMMIT_EFFECT_FAILED', error.message, failure);
+    } finally {
+      this.#simulatedNetworkCompilation = null;
     }
   }
 
@@ -390,6 +403,7 @@ export class RealityEngineSession {
     };
     rollback.rollback_root = rootHash(rollback);
     this.status = 'rolled_back';
+    this.#simulatedNetworkCompilation = null;
     this.record('candidate.rolled-back', { rollback_root: rollback.rollback_root, reason: rollback.reason });
     return { ...clone(rollback), snapshot: this.snapshot() };
   }
