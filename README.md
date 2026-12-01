@@ -32,6 +32,8 @@ npm run verify:aether-earth
 npm run health
 ```
 
+`npm run release` 生成 `artifacts/RELEASE_MANIFEST.json`。Git 工作区中的清单记录当前提交 ID，并以该提交中的文件内容计算 SHA-256。在解包的源码目录中运行时，清单会将来源标记为 `filesystem`。
+
 直接打开：`Aether_Earth_v0.1_直接打开.html`。
 
 Android 工程：`apps/aether-earth-android`。当前交付环境没有 Android SDK/Gradle，因此只交付已静态验证源码，不伪造 APK。
