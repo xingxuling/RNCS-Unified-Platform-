@@ -59,15 +59,14 @@ const compiledNetworkOptions=profile=>({
   reorderRate:Number(profile?.reorder_rate_ppm??0)/1_000_000,
 });
 
-const compilationSource=compilation=>compilation?{
+export const networkCheckpointCompilationSource=compilation=>compilation?{
   format:compilation.format,version:compilation.version,compilationRoot:compilation.compilation_root,projectRoot:compilation.project_root,
   worldConfigRoot:compilation.world_config_root,spatialWorkspaceRoot:compilation.spatial_workspace_root,sourceWorldRoot:compilation.source_world_root,
   activeSceneRoot:compilation.active_scene_root,authoringRoot:compilation.authoring_root
 }:null;
 
 function sourceMatches(source,compilation){
-  const expected=compilationSource(compilation);
-  return JSON.stringify(source)===JSON.stringify(expected);
+  return hash(source)===hash(networkCheckpointCompilationSource(compilation));
 }
 
 function createSessionContext({sessionId,server,network={seed:1},sourceCompilation=null,transportProfile,transportNodeId}){
@@ -112,7 +111,7 @@ export class RealityNetworkRuntime {
     const server=await ServerAuthoritativeWorld.fromCheckpoint({checkpoint,clock});
     const ctx=createSessionContext({sessionId:checkpoint.sessionId,server,network,transportProfile,transportNodeId,sourceCompilation:compilation});
     this.sessions.set(checkpoint.sessionId,ctx);
-    return{sessionId:checkpoint.sessionId,version:NETWORK_VERSION,protocol:NETWORK_PROTOCOL,checkpointRoot:checkpoint.checkpointRoot,stateRoot:server.lastSnapshot.stateRoot,tick:server.rsrWorld.tick,source:compilationSource(compilation)};
+    return{sessionId:checkpoint.sessionId,version:NETWORK_VERSION,protocol:NETWORK_PROTOCOL,checkpointRoot:checkpoint.checkpointRoot,stateRoot:server.lastSnapshot.stateRoot,tick:server.rsrWorld.tick,source:networkCheckpointCompilationSource(compilation)};
   }
   require(sessionId){const ctx=this.sessions.get(sessionId);if(!ctx)throw new Error('SESSION_NOT_FOUND');return ctx;}
   async joinSession({sessionId,subjectId,playerId,characterId,bodyId,delegation=null}){const ctx=this.require(sessionId);delegation??=issuePlayerDelegation({sessionId,subjectId,playerId,characterId});const snapshot=ctx.server.joinPlayer({subjectId,playerId,characterId,bodyId,delegation});const client=await ClientPredictionRuntime.create({player:{sessionId,subjectId,playerId,characterId,bodyId},delegation,initialSnapshot:snapshot});ctx.clients.set(playerId,client);ctx.transport.register(`client:${playerId}`,packet=>{if(packet.type==='ack'){for(const ack of packet.payload.acks??[packet.payload.ack])client.receiveAck(ack,packet.payload.snapshot,{cumulative:false});}else if(packet.type==='delta')client.receiveDelta(packet.payload);else if(packet.type==='snapshot')client.reconcile(packet.payload);else if(packet.type==='rejection')client.receiveRejection(packet.payload);});return {playerId,delegation,snapshot};}
@@ -191,7 +190,7 @@ export class RealityNetworkRuntime {
   pullSnapshot({sessionId,reason='manual'}={}){return this.require(sessionId).server.pullSnapshot(reason);}
   pullDelta({sessionId,tick}={}){return this.require(sessionId).server.pullDelta(tick);}
   pullObserverView({sessionId,...profile}={}){return this.require(sessionId).server.pullObserverView(profile);}
-  createCheckpoint({sessionId}={}){const ctx=this.require(sessionId);return ctx.server.createCheckpoint({source:compilationSource(ctx.sourceCompilation)});}
+  createCheckpoint({sessionId}={}){const ctx=this.require(sessionId);return ctx.server.createCheckpoint({source:networkCheckpointCompilationSource(ctx.sourceCompilation)});}
   acknowledge({sessionId,playerId,inputSequence}={}){const ctx=this.require(sessionId),client=ctx.clients.get(playerId);return {known:client?.unacknowledged.some(x=>x.input.inputSequence===inputSequence)===false,inputSequence};}
   reconcile({sessionId,playerId}={}){const ctx=this.require(sessionId);return ctx.clients.get(playerId).reconcile(ctx.server.pullSnapshot('reconcile'));}
   disconnect({sessionId,playerId}={}){const ctx=this.require(sessionId);ctx.transport.disconnect(`client:${playerId}`);const client=ctx.clients.get(playerId),external=ctx.externalClients.get(playerId);if(client)client.connected=false;if(external)external.connected=false;return ctx.server.disconnect(playerId);}

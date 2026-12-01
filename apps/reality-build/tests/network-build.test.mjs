@@ -322,6 +322,17 @@ test('Reality Build carries the existing network compilation into a runnable loc
     assert.equal((await wrongBuild.json()).diagnostics.temporary, 'INVALID:NETWORK_CHECKPOINT_SESSION_MISMATCH');
     assert.equal(fs.existsSync(checkpointFile), false);
     fs.rmSync(`${checkpointFile}.tmp`);
+
+    const otherCompilation = createStudioNetworkWorld({ transport: { seed: 137 } }).compilation;
+    assert.notEqual(otherCompilation.compilation_root, compilation.compilation_root);
+    await foreign.createSessionFromCompilation({ sessionId: savedCheckpoint.sessionId, compilation: otherCompilation });
+    fs.writeFileSync(`${checkpointFile}.tmp`, JSON.stringify(foreign.createCheckpoint({ sessionId: savedCheckpoint.sessionId })));
+    const wrongSource = await fetch(`${baseUrl}/network/authority/recover`, { method: 'POST' });
+    assert.equal(wrongSource.status, 409);
+    assert.equal((await wrongSource.json()).diagnostics.temporary, 'INVALID:NETWORK_CHECKPOINT_SOURCE_ROOT_MISMATCH');
+    assert.equal(fs.existsSync(checkpointFile), false);
+    fs.rmSync(`${checkpointFile}.tmp`);
+
     fs.writeFileSync(checkpointFile, JSON.stringify(savedCheckpoint));
     const checkpointRecovered = await requestJson(`${baseUrl}/network/authority/recover`, 'POST', {});
     assert.equal(checkpointRecovered.status, 'RECOVERED_CANDIDATE');

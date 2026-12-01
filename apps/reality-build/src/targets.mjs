@@ -157,7 +157,7 @@ const networkCheckpointPath=String(process.env.RNCS_NETWORK_CHECKPOINT_PATH??'')
 ${acquireHeadlessCheckpointLease.toString()}
 const networkCheckpointLease=networkCheckpointPath?acquireHeadlessCheckpointLease(networkCheckpointPath,hostname()):null;
 if(networkCheckpointLease)process.once('exit',()=>{try{networkCheckpointLease.release();}catch{}});
-const networkCheckpointStore=networkCheckpointLease?new NetworkSessionCheckpointStore({filePath:networkCheckpointLease.filePath,sessionId:networkAuthoritySessionId}):null;
+const networkCheckpointStore=networkCheckpointLease?new NetworkSessionCheckpointStore({filePath:networkCheckpointLease.filePath,sessionId:networkAuthoritySessionId,compilation:networkCompilation}):null;
 const requireNetworkCheckpointStore=()=>{if(!networkCheckpointStore)throw Object.assign(new Error('NETWORK_CHECKPOINT_PATH_REQUIRED'),{code:'NETWORK_CHECKPOINT_PATH_REQUIRED'});return networkCheckpointStore;};
 ${createHeadlessAuthorityLifecycle.toString()}
 const networkAuthority=createHeadlessAuthorityLifecycle(
