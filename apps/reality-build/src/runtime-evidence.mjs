@@ -1,5 +1,5 @@
 import {UnifiedManufacturingSession} from '@taowind/reality-studio-native';
-import {replaySpatialReplayBundle,verifySpatialReplayBundle} from '@taowind/reality-engine-session/spatial-replay';
+import {verifySpatialReplayBundle} from '@taowind/reality-engine-session/spatial-replay';
 import {compileSpatialFrame,verifySpatialFrame} from '@taowind/visual-state-runtime/spatial-reality-3d';
 import {resolveSpatialAssetStreaming} from '@taowind/visual-state-runtime/spatial-asset-streaming';
 import {clone,rootHash,seal} from './canonical.mjs';
@@ -157,8 +157,8 @@ export function buildRuntimeEvidence({project,request,identity,presentationCandi
     metadata:{build_id:identity.build_id,project_root:project.project_root,source:'reality-build',
       ...(rclReplay?{rcl_spatial_lowering:rclReplay.binding}:{})}
   }):null;
-  const spatialReplayVerification=spatialReplayBundle?verifySpatialReplayBundle(spatialReplayBundle):null;
-  const spatialReplayResult=spatialReplayBundle&&spatialReplayVerification?.valid?replaySpatialReplayBundle(spatialReplayBundle):null;
+  const spatialReplayVerification=spatialReplayBundle?verifySpatialReplayBundle(spatialReplayBundle,{includeResult:true}):null;
+  const spatialReplayResult=spatialReplayVerification?.result??null;
   const spatial=runSpatialTrace(session,spatialTrace);
   const spatialReplay=runSpatialTrace(spatialReplaySession,spatialTrace);
   const spatialChecks=spatial.frames.map((frame,index)=>({sequence:frame.sequence,expected_state_root:frame.state_root,actual_state_root:spatialReplay.frames[index]?.state_root??null,match:frame.state_root===spatialReplay.frames[index]?.state_root}));

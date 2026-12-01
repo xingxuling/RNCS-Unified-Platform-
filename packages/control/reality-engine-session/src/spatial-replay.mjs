@@ -193,6 +193,7 @@ export function createSpatialReplayBundle({
     byTick.set(command.tick, list);
   }
   let current = initial;
+  let finalProjection = initialProjection;
   let cumulativeCommands = [];
   const checkpoints = [];
   for (let tick = initial.tick + 1; tick <= initial.tick + plan.ticks; tick += 1) {
@@ -201,17 +202,17 @@ export function createSpatialReplayBundle({
     const before = current;
     current = world.step(tickCommands).snapshot;
     if ((tick - initial.tick) % every === 0 || tick === initial.tick + plan.ticks) {
+      finalProjection = projection(current, projectionOptions);
       checkpoints.push(checkpointFor({
         index: checkpoints.length,
         before,
         snapshot: current,
         tickCommands,
         cumulativeCommands,
-        projectionResult: projection(current, projectionOptions),
+        projectionResult: finalProjection,
       }));
     }
   }
-  const finalProjection = projection(current, projectionOptions);
   const finalCausalDelta = spatialEmbodimentSnapshotToCausalDelta(current, initial.stateRoot);
   const metadataRoot = canonicalRoot(metadata);
   const normalizedBundleId = String(bundleId ?? `replay:${branchId}:${initial.stateRoot.slice(0, 16)}:${plan.commandRoot.slice(0, 16)}`);
@@ -337,24 +338,30 @@ function replayBundleInternal(bundle) {
     commandsByTick.set(command.tick, list);
   }
   const checkpoints = [];
-  for (let tick = bundle.initial_snapshot.tick + 1; tick <= bundle.initial_snapshot.tick + bundle.ticks; tick += 1) {
-    const before = world.snapshot();
-    world.step(commandsByTick.get(tick) ?? []);
-    const snapshot = world.snapshot();
+  const options = bundle.projection_options ?? {};
+  const endTick = bundle.initial_snapshot.tick + bundle.ticks;
+  let finalSnapshot = world.snapshot();
+  let finalProjection = null;
+  for (let tick = bundle.initial_snapshot.tick + 1; tick <= endTick; tick += 1) {
+    const beforeRoot = finalSnapshot.stateRoot;
+    finalSnapshot = world.step(commandsByTick.get(tick) ?? []).snapshot;
     const expected = checkpointByTick.get(tick);
-    if (expected) {
-      const projected = projection(snapshot, bundle.projection_options ?? {});
-      const causal = spatialEmbodimentSnapshotToCausalDelta(snapshot, before.stateRoot);
-      checkpoints.push({ tick, before, snapshot, projected, causal, expected });
+    if (expected || tick === endTick) {
+      const projected = projection(finalSnapshot, options);
+      if (expected) checkpoints.push({
+        tick, stateRoot: finalSnapshot.stateRoot, frameRoot: projected.frameRoot,
+        causalRoot: spatialEmbodimentSnapshotToCausalDelta(finalSnapshot, beforeRoot).deltaRoot,
+        expected,
+      });
+      if (tick === endTick) finalProjection = projected;
     }
   }
-  const finalSnapshot = world.snapshot();
-  const finalProjection = projection(finalSnapshot, bundle.projection_options ?? {});
+  finalProjection ??= projection(finalSnapshot, options);
   const finalCausal = spatialEmbodimentSnapshotToCausalDelta(finalSnapshot, bundle.initial_snapshot.stateRoot);
   return { checkpoints, finalSnapshot, finalProjection, finalCausal };
 }
 
-export function verifySpatialReplayBundle(bundle, { replay = true } = {}) {
+function evaluateSpatialReplayBundle(bundle, replay) {
   const errors = verifyBundleStructure(bundle);
   let deterministic = false;
   let replayed = null;
@@ -362,9 +369,9 @@ export function verifySpatialReplayBundle(bundle, { replay = true } = {}) {
     try {
       replayed = replayBundleInternal(bundle);
       for (const checkpoint of replayed.checkpoints) {
-        if (checkpoint.snapshot.stateRoot !== checkpoint.expected.state_root) errors.push(`SPATIAL_REPLAY_STATE_ROOT_MISMATCH:${checkpoint.tick}`);
-        if (checkpoint.projected.frameRoot !== checkpoint.expected.frame_root) errors.push(`SPATIAL_REPLAY_FRAME_ROOT_MISMATCH:${checkpoint.tick}`);
-        if (checkpoint.causal.deltaRoot !== checkpoint.expected.causal_delta_root) errors.push(`SPATIAL_REPLAY_CAUSAL_ROOT_MISMATCH:${checkpoint.tick}`);
+        if (checkpoint.stateRoot !== checkpoint.expected.state_root) errors.push(`SPATIAL_REPLAY_STATE_ROOT_MISMATCH:${checkpoint.tick}`);
+        if (checkpoint.frameRoot !== checkpoint.expected.frame_root) errors.push(`SPATIAL_REPLAY_FRAME_ROOT_MISMATCH:${checkpoint.tick}`);
+        if (checkpoint.causalRoot !== checkpoint.expected.causal_delta_root) errors.push(`SPATIAL_REPLAY_CAUSAL_ROOT_MISMATCH:${checkpoint.tick}`);
       }
       if (replayed.finalSnapshot.stateRoot !== bundle.final_snapshot.stateRoot) errors.push('SPATIAL_REPLAY_FINAL_STATE_ROOT_MISMATCH');
       if (replayed.finalProjection.frameRoot !== bundle.final_projection.frame_root) errors.push('SPATIAL_REPLAY_FINAL_FRAME_ROOT_MISMATCH');
@@ -375,21 +382,21 @@ export function verifySpatialReplayBundle(bundle, { replay = true } = {}) {
     }
   }
   return {
-    valid: errors.length === 0,
-    deterministic,
-    errors,
-    bundle_root: bundle?.bundle_root ?? null,
-    initial_state_root: bundle?.initial_snapshot?.stateRoot ?? null,
-    final_state_root: bundle?.final_snapshot?.stateRoot ?? null,
-    final_frame_root: bundle?.final_projection?.frame_root ?? null,
-    checkpoint_count: bundle?.checkpoints?.length ?? 0,
+    replayed,
+    verification: {
+      valid: errors.length === 0,
+      deterministic,
+      errors,
+      bundle_root: bundle?.bundle_root ?? null,
+      initial_state_root: bundle?.initial_snapshot?.stateRoot ?? null,
+      final_state_root: bundle?.final_snapshot?.stateRoot ?? null,
+      final_frame_root: bundle?.final_projection?.frame_root ?? null,
+      checkpoint_count: bundle?.checkpoints?.length ?? 0,
+    },
   };
 }
 
-export function replaySpatialReplayBundle(bundle) {
-  const verification = verifySpatialReplayBundle(bundle);
-  requireCondition(verification.valid, 'SPATIAL_REPLAY_BUNDLE_INVALID', verification);
-  const replayed = replayBundleInternal(bundle);
+function replayResult(bundle, replayed) {
   const replayPayload = {
     format: SPATIAL_REPLAY_RESULT_FORMAT,
     version: SPATIAL_REPLAY_VERSION,
@@ -411,11 +418,23 @@ export function replaySpatialReplayBundle(bundle) {
     },
     checkpoints: replayed.checkpoints.map(item => ({
       tick: item.tick,
-      state_root: item.snapshot.stateRoot,
-      frame_root: item.projected.frameRoot,
+      state_root: item.stateRoot,
+      frame_root: item.frameRoot,
       checkpoint_root: item.expected.checkpoint_root,
     })),
   };
+}
+
+export function verifySpatialReplayBundle(bundle, {replay = true, includeResult = false} = {}) {
+  const {verification, replayed} = evaluateSpatialReplayBundle(bundle, replay);
+  if (!includeResult) return verification;
+  return {...verification, result: verification.deterministic ? replayResult(bundle, replayed) : null};
+}
+
+export function replaySpatialReplayBundle(bundle) {
+  const {verification, replayed} = evaluateSpatialReplayBundle(bundle, true);
+  requireCondition(verification.valid, 'SPATIAL_REPLAY_BUNDLE_INVALID', verification);
+  return replayResult(bundle, replayed);
 }
 
 export function createSpatialReplayBranch(bundle, {

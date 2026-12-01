@@ -70,6 +70,13 @@ test('spatial replay bundle verifies RSR, VSR and causal roots by replaying the 
   assert.equal(value.checkpoints.length, 2);
 
   const replay = replaySpatialReplayBundle(value);
+  const {result, ...verified} = verifySpatialReplayBundle(value, {includeResult: true});
+  assert.deepEqual(verified, verification);
+  assert.deepEqual(result, replay);
+  const structureOnly = verifySpatialReplayBundle(value, {replay: false, includeResult: true});
+  assert.equal(structureOnly.valid, true);
+  assert.equal(structureOnly.deterministic, false);
+  assert.equal(structureOnly.result, null);
   assert.equal(replay.deterministic, true);
   assert.equal(replay.final_state_root, value.final_snapshot.stateRoot);
   assert.equal(replay.final_frame_root, value.final_projection.frame_root);
@@ -84,8 +91,9 @@ test('same spatial trace and projection contract produce the same bundle root', 
 test('tampering with a command or frame invalidates the replay bundle', () => {
   const tamperedCommand = bundle();
   tamperedCommand.commands[0].velocity.x += 1;
-  const commandVerification = verifySpatialReplayBundle(tamperedCommand);
+  const commandVerification = verifySpatialReplayBundle(tamperedCommand, {includeResult: true});
   assert.equal(commandVerification.valid, false);
+  assert.equal(commandVerification.result, null);
   assert.ok(commandVerification.errors.some(error => error.includes('COMMAND_ROOT_MISMATCH') || error.includes('ROOT_MISMATCH')));
 
   const tamperedFrame = bundle();

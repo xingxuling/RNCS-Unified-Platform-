@@ -63,7 +63,7 @@ function replayVerifierSource(){
 import path from'node:path';
 import{createHash}from'node:crypto';
 import{fileURLToPath}from'node:url';
-import{UnifiedManufacturingSession,replaySpatialReplayBundle,verifySpatialReplayBundle}from'./${HEADLESS_RUNTIME_FILE}';
+import{UnifiedManufacturingSession,verifySpatialReplayBundle}from'./${HEADLESS_RUNTIME_FILE}';
 const root=path.dirname(fileURLToPath(import.meta.url));
 const project=JSON.parse(fs.readFileSync(path.join(root,'project.json'),'utf8'));
 const evidence=JSON.parse(fs.readFileSync(path.join(root,'runtime-evidence.json'),'utf8'));
@@ -78,8 +78,8 @@ const spatialBundleFile=path.join(root,'spatial-replay-bundle.json');
 const spatialResultFile=path.join(root,'spatial-replay-result.json');
 const spatialBundle=fs.existsSync(spatialBundleFile)?JSON.parse(fs.readFileSync(spatialBundleFile,'utf8')):null;
 const spatialArtifact=fs.existsSync(spatialResultFile)?JSON.parse(fs.readFileSync(spatialResultFile,'utf8')):null;
-const spatialVerification=spatialBundle?verifySpatialReplayBundle(spatialBundle):{valid:true,deterministic:true,skipped:true};
-const spatialReplay=spatialBundle&&spatialVerification.valid?replaySpatialReplayBundle(spatialBundle):null;
+const spatialVerification=spatialBundle?verifySpatialReplayBundle(spatialBundle,{includeResult:true}):null;
+const spatialReplay=spatialVerification?.result;
 const spatialReplayOk=!spatialBundle||(spatialVerification.valid&&spatialVerification.deterministic&&spatialReplay?.replay_root===evidence.spatial_replay_result_root&&spatialArtifact?.replay_root===spatialReplay.replay_root);
 ${verifyArchivedRclSpatialReplay.toString()}
 const rclFile=path.join(root,'${RCL_SPATIAL_LOWERING_FILE}');

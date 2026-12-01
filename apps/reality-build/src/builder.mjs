@@ -16,7 +16,7 @@ import {OBSERVER_ASSET_MANIFEST,verifyObserverAssetPlan} from './authority-obser
 import {OBSERVER_ASSET_PLAN_FILE} from './authority-observer/asset-contract.mjs';
 import {matchesBuildRclSpatialTarget,RCL_SPATIAL_LOWERING_FILE,verifyArchivedRclSpatialReplay} from './rcl-spatial-replay.mjs';
 import {verifyRclRsrSpatialLowering} from '@taowind/rcl-rsr-spatial-bridge';
-import {replaySpatialReplayBundle,verifySpatialReplayBundle} from '@taowind/reality-engine-session/spatial-replay';
+import {verifySpatialReplayBundle} from '@taowind/reality-engine-session/spatial-replay';
 
 const BROWSER_TARGETS = new Set(['web-release', 'web-single', 'windows-portable', 'windows-native', 'android-project', 'android-apk']);
 const generatorDirectory = new URL('.', import.meta.url);
@@ -249,7 +249,7 @@ function verifySpatialReplayEvidence(outRoot,receipt,runtimeEvidence,errors){
     return;
   }
   if(!fs.existsSync(bundleFile)){errors.push({code:'SPATIAL_REPLAY_BUNDLE_MISSING'});return;}
-  const bundle=readVerificationArtifact(bundleFile),verification=verifySpatialReplayBundle(bundle);
+  const bundle=readVerificationArtifact(bundleFile),verification=verifySpatialReplayBundle(bundle,{includeResult:true});
   if(rclBinding||fs.existsSync(loweringPath)||bundle.metadata?.rcl_spatial_lowering){
     const lowering=fs.existsSync(loweringPath)?readVerificationArtifact(loweringPath):null;
     if(!receipt.core_files.some(entry=>entry?.path===RCL_SPATIAL_LOWERING_FILE)||!lowering||!verifyRclRsrSpatialLowering(lowering)
@@ -263,8 +263,8 @@ function verifySpatialReplayEvidence(outRoot,receipt,runtimeEvidence,errors){
   if(!fs.existsSync(resultFile)){errors.push({code:'SPATIAL_REPLAY_RESULT_MISSING'});return;}
   const result=readVerificationArtifact(resultFile);
   if(expectedResultRoot&&result.replay_root!==expectedResultRoot)errors.push({code:'SPATIAL_REPLAY_RESULT_ROOT_MISMATCH'});
-  if(verification.valid){
-    const replay=replaySpatialReplayBundle(bundle);
+  const replay=verification.result;
+  if(replay){
     if(replay.replay_root!==result.replay_root)errors.push({code:'SPATIAL_REPLAY_RESULT_CONTENT_MISMATCH'});
     if(expectedResultRoot&&replay.replay_root!==expectedResultRoot)errors.push({code:'SPATIAL_REPLAY_RESULT_EXPECTED_ROOT_MISMATCH'});
   }
