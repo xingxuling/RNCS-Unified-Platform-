@@ -10,6 +10,8 @@ RCL native self-host compiler 现在是该控制平面的生产编译权威；Ja
 
 包含 `teleport` 的计划使用 profile `0.1.3`。用 `body_id` 选择刚体，用 `position_x`、`position_y` 和 `position_z` 指定毫米坐标。可同时提供 `rotation_x_mdeg`、`rotation_y_mdeg` 和 `rotation_z_mdeg`，以千分之一度指定旋转。省略这三个旋转分量时，RSR 在移动瞬间沿用刚体的当前旋转。
 
+当 `apply-impulse` 同时提供 `world_point_x`、`world_point_y` 和 `world_point_z` 时，计划使用 profile `0.1.4`，并在指定的世界坐标施加冲量。点坐标以毫米计。刚体设置 `inertiaQ` 后，RSR 会按当前姿态变换惯量并计算角速度变化。
+
 ```bash
 npm test
 npm run demo

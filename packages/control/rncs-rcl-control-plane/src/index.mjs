@@ -597,6 +597,7 @@ const RCL_IMPULSE_COMMAND_PROFILE_PAYLOAD = {
 const RCL_IMPULSE_COMMAND_PROFILE = sealRclPhysicalCommandProfile(RCL_IMPULSE_COMMAND_PROFILE_PAYLOAD);
 const spatialAxes = ['x', 'y', 'z'];
 const teleportRotationFields = spatialAxes.map(axis => `rotation_${axis}_mdeg`);
+const impulseWorldPointFields = spatialAxes.map(axis => `world_point_${axis}`);
 const RCL_TELEPORT_COMMAND_PROFILE_PAYLOAD = {
   ...RCL_IMPULSE_COMMAND_PROFILE_PAYLOAD,
   version: '0.1.3',
@@ -608,9 +609,20 @@ const RCL_TELEPORT_COMMAND_PROFILE_PAYLOAD = {
   }],
 };
 const RCL_TELEPORT_COMMAND_PROFILE = sealRclPhysicalCommandProfile(RCL_TELEPORT_COMMAND_PROFILE_PAYLOAD);
-const spatialCommandProfiles = new Map([RCL_PHYSICAL_COMMAND_PROFILE, RCL_HINGE_COMMAND_PROFILE, RCL_IMPULSE_COMMAND_PROFILE, RCL_TELEPORT_COMMAND_PROFILE]
+const RCL_OFFSET_IMPULSE_COMMAND_PROFILE = sealRclPhysicalCommandProfile({
+  ...RCL_TELEPORT_COMMAND_PROFILE_PAYLOAD,
+  version: '0.1.4',
+  command_types: RCL_TELEPORT_COMMAND_PROFILE_PAYLOAD.command_types.map(command => command.type === 'apply-impulse'
+    ? {...command, optional_fields: impulseWorldPointFields} : command),
+});
+const spatialCommandProfiles = new Map([RCL_PHYSICAL_COMMAND_PROFILE, RCL_HINGE_COMMAND_PROFILE, RCL_IMPULSE_COMMAND_PROFILE,
+  RCL_TELEPORT_COMMAND_PROFILE, RCL_OFFSET_IMPULSE_COMMAND_PROFILE]
   .map(profile => [profile.version, profile]));
 const spatialVectorFields = new Map([['set-velocity', 'velocity'], ['apply-impulse', 'impulse'], ['teleport', 'position']]);
+const optionalSpatialVectors = new Map([
+  ['teleport', {fields: teleportRotationFields, property: 'rotationDeg', diagnostic: 'ROTATION'}],
+  ['apply-impulse', {fields: impulseWorldPointFields, property: 'worldPoint', diagnostic: 'WORLD_POINT'}],
+]);
 
 export function rclPhysicalCommandProfileRoot(profile = RCL_PHYSICAL_COMMAND_PROFILE) {
   const payload = { ...profile };
@@ -698,16 +710,16 @@ function normalizeRclSpatialCommandDeclaration(command, alias) {
   }
   const field = spatialVectorFields.get(type);
   if (field) {
-    const allowed = new Set(['id', 'type', 'tick', 'body_id', `${field}_x`, `${field}_y`, `${field}_z`]);
-    if (type === 'teleport') for (const rotationField of teleportRotationFields) allowed.add(rotationField);
+    const optional = optionalSpatialVectors.get(type);
+    const allowed = new Set(['id', 'type', 'tick', 'body_id', `${field}_x`, `${field}_y`, `${field}_z`, ...(optional?.fields ?? [])]);
     for (const key of Object.keys(command)) if (!allowed.has(key)) throw new Error(`RCL_RNCS_SPATIAL_COMMAND_FIELD_UNSUPPORTED:${alias}:${key}`);
     const vector = Object.fromEntries(spatialAxes.map(axis => [axis, requireSpatialSafeInteger(
       command[`${field}_${axis}`], `RCL_RNCS_SPATIAL_COMMAND_${field.toUpperCase()}_${axis.toUpperCase()}_INVALID:${alias}`,
     )]));
     const normalized = {id, tick, type, bodyId, [field]: vector};
-    if (type === 'teleport' && teleportRotationFields.some(rotation => Object.hasOwn(command, rotation))) {
-      normalized.rotationDeg = Object.fromEntries(spatialAxes.map((axis, index) => [axis, requireSpatialSafeInteger(
-        command[teleportRotationFields[index]], `RCL_RNCS_SPATIAL_COMMAND_ROTATION_${axis.toUpperCase()}_INVALID:${alias}`,
+    if (optional?.fields.some(key => Object.hasOwn(command, key))) {
+      normalized[optional.property] = Object.fromEntries(spatialAxes.map((axis, index) => [axis, requireSpatialSafeInteger(
+        command[optional.fields[index]], `RCL_RNCS_SPATIAL_COMMAND_${optional.diagnostic}_${axis.toUpperCase()}_INVALID:${alias}`,
       )]));
     }
     return normalized;
@@ -736,20 +748,21 @@ function validateRclSpatialCommand(command) {
     if (command.expectedHeightfieldRoot !== undefined) normalized.expectedHeightfieldRoot = requireSpatialText(command.expectedHeightfieldRoot, 'RCL_SPATIAL_COMMAND_PLAN_EXPECTED_ROOT_INVALID');
   } else if (field) {
     const bodyId = requireSpatialText(command.bodyId, 'RCL_SPATIAL_COMMAND_PLAN_BODY_REQUIRED');
+    const optional = optionalSpatialVectors.get(type);
     const allowed = new Set(['id', 'tick', 'type', 'bodyId', field]);
-    if (type === 'teleport') allowed.add('rotationDeg');
+    if (optional) allowed.add(optional.property);
     for (const key of Object.keys(command)) if (!allowed.has(key)) throw new Error(`RCL_SPATIAL_COMMAND_PLAN_FIELD_UNSUPPORTED:${key}`);
     const vector = command[field];
     if (!vector || typeof vector !== 'object' || Array.isArray(vector) || !spatialAxes.every(axis => Number.isSafeInteger(vector[axis]))) {
       throw new Error(`RCL_SPATIAL_COMMAND_PLAN_${field.toUpperCase()}_INVALID`);
     }
     normalized = {id, tick, type, bodyId, [field]: {x: vector.x, y: vector.y, z: vector.z}};
-    if (type === 'teleport' && Object.hasOwn(command, 'rotationDeg')) {
-      const rotation = command.rotationDeg;
-      if (!rotation || typeof rotation !== 'object' || Array.isArray(rotation) || !spatialAxes.every(axis => Number.isSafeInteger(rotation[axis]))) {
-        throw new Error('RCL_SPATIAL_COMMAND_PLAN_ROTATION_INVALID');
+    if (optional && Object.hasOwn(command, optional.property)) {
+      const value = command[optional.property];
+      if (!value || typeof value !== 'object' || Array.isArray(value) || !spatialAxes.every(axis => Number.isSafeInteger(value[axis]))) {
+        throw new Error(`RCL_SPATIAL_COMMAND_PLAN_${optional.diagnostic}_INVALID`);
       }
-      normalized.rotationDeg = {x: rotation.x, y: rotation.y, z: rotation.z};
+      normalized[optional.property] = {x: value.x, y: value.y, z: value.z};
     }
   } else if (type === 'set-joint-motor') {
     const jointId = requireSpatialText(command.jointId, 'RCL_SPATIAL_COMMAND_PLAN_JOINT_REQUIRED');
@@ -768,11 +781,16 @@ function validateRclSpatialCommand(command) {
 export function assertRclSpatialCommandPlan(commandPlan, profile = null) {
   if (!commandPlan || commandPlan.format !== RCL_SPATIAL_COMMAND_PLAN_FORMAT || commandPlan.version !== RCL_SPATIAL_COMMAND_PLAN_VERSION) throw new Error('RCL_SPATIAL_COMMAND_PLAN_FORMAT_INVALID');
   if (!Array.isArray(commandPlan.commands) || commandPlan.commands.length === 0 || commandPlan.commands.length > RCL_SPATIAL_COMMAND_MAX) throw new Error('RCL_SPATIAL_COMMAND_PLAN_COMMANDS_INVALID');
-  const allowed = profile && new Set(assertRclPhysicalCommandProfile(profile).command_types.map(command => command.type));
+  const allowed = profile && new Map(assertRclPhysicalCommandProfile(profile).command_types.map(command => [command.type, command]));
   const ids = new Set();
   const commands = commandPlan.commands.map(command => {
     const normalized = validateRclSpatialCommand(command);
     if (allowed && !allowed.has(normalized.type)) throw new Error(`RCL_SPATIAL_COMMAND_PLAN_PROFILE_COMMAND_UNSUPPORTED:${normalized.type}`);
+    const optional = optionalSpatialVectors.get(normalized.type);
+    if (allowed && optional && Object.hasOwn(normalized, optional.property)
+      && !optional.fields.every(field => allowed.get(normalized.type).optional_fields?.includes(field))) {
+      throw new Error(`RCL_SPATIAL_COMMAND_PLAN_PROFILE_FIELD_UNSUPPORTED:${normalized.type}:${optional.property}`);
+    }
     if (ids.has(normalized.id)) throw new Error(`RCL_SPATIAL_COMMAND_PLAN_ID_DUPLICATE:${normalized.id}`);
     ids.add(normalized.id);
     return normalized;
@@ -959,7 +977,9 @@ export async function compileRclAuthorityPlan(source, options = {}) {
   let physicalCommandProfile = null;
   if (spatialCommandPlan) {
     const types = new Set(spatialCommandPlan.commands.map(command => command.type));
-    physicalCommandProfile = types.has('teleport') ? RCL_TELEPORT_COMMAND_PROFILE
+    const offsetImpulse = spatialCommandPlan.commands.some(command => command.type === 'apply-impulse' && command.worldPoint !== undefined);
+    physicalCommandProfile = offsetImpulse ? RCL_OFFSET_IMPULSE_COMMAND_PROFILE
+      : types.has('teleport') ? RCL_TELEPORT_COMMAND_PROFILE
       : types.has('apply-impulse') ? RCL_IMPULSE_COMMAND_PROFILE
       : types.has('set-joint-motor') ? RCL_HINGE_COMMAND_PROFILE : RCL_PHYSICAL_COMMAND_PROFILE;
     assertRclSpatialCommandPlan(spatialCommandPlan, physicalCommandProfile);

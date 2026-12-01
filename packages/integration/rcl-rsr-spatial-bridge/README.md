@@ -19,6 +19,8 @@ Plans containing `apply-impulse` use profile `0.1.2`. Each command names a dynam
 
 Plans containing `teleport` use profile `0.1.3`. Each command names an RSR body with `body_id` and sets its position in millimeters with `position_x`, `position_y`, and `position_z`. Supply all three `rotation_x_mdeg`, `rotation_y_mdeg`, and `rotation_z_mdeg` fields to set its rotation in millidegrees. When they are omitted, the command preserves the body's rotation at the time of relocation.
 
+An `apply-impulse` declaration with `world_point_x`, `world_point_y`, and `world_point_z` uses profile `0.1.4`. The point is expressed in world-space millimeters. For a body with authored `inertiaQ`, RSR applies inverse inertia in the body's current orientation and stores the resulting angular velocity in the candidate snapshot.
+
 ```bash
 npm test --workspace @taowind/rcl-rsr-spatial-bridge
 ```

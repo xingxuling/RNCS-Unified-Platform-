@@ -323,3 +323,51 @@ test('native RCL teleports an RSR body on its declared ticks and binds both pose
   await assert.rejects(compileRclAuthorityPlan(source.replace('position_x : Number = 2500','position_x : Number = 2500.5')),
     /RCL_RNCS_SPATIAL_COMMAND_POSITION_X_INVALID:first/);
 });
+
+test('native RCL binds an off-center impulse and uses the current RSR inertia', async () => {
+  const source = `reality RclOffsetImpulse {
+    facet rncs.world.world_id : Text = "world:rcl-rsr-spatial-bridge"
+    facet rncs.spatial.command.spin.type : Text = "apply-impulse"
+    facet rncs.spatial.command.spin.id : Text = "command:offset-impulse"
+    facet rncs.spatial.command.spin.tick : Number = 2
+    facet rncs.spatial.command.spin.body_id : Text = "box"
+    facet rncs.spatial.command.spin.impulse_x : Number = 0
+    facet rncs.spatial.command.spin.impulse_y : Number = 3000
+    facet rncs.spatial.command.spin.impulse_z : Number = 0
+    facet rncs.spatial.command.spin.world_point_x : Number = 1000
+    facet rncs.spatial.command.spin.world_point_y : Number = 10000
+    facet rncs.spatial.command.spin.world_point_z : Number = 0
+  }`;
+  const plan = await compileRclAuthorityPlan(source);
+  assert.equal(plan.physicalCommandProfile.version, '0.1.4');
+  assert.equal(plan.plan.source.rcl_physical_command_profile_root, plan.physicalCommandProfile.root);
+  const config = spatialConfig();
+  config.gravity = {x:0,y:0,z:0};
+  config.floorY = -100000;
+  config.bodies = [{id:'box',kind:'dynamic',position:{x:0,y:10000,z:0},rotationDeg:{x:0,y:90000,z:0},
+    massQ:3000000,inertiaQ:{x:13000000,y:10000000,z:5000000},linearDampingQ:0,angularDampingQ:0,
+    fixtures:[{id:'box:shape',maskBits:0,shape:{type:'box',halfExtents:{x:1000,y:2000,z:3000}}}]}];
+  const {session, lowering} = createRclSpatialRealityEngineSession({authorityPlan:plan, spatialConfig:config, spatialTicks:4});
+  assert.equal(verifyRclRsrSpatialLowering(JSON.parse(JSON.stringify(lowering))), true);
+  assert.deepEqual(lowering.kernel_command_batch.commands[0].worldPoint, {x:1000,y:10000,z:0});
+  const before = session.spatialSnapshot();
+  session.propose(createRclSpatialEngineProposalInput({authorityPlan:plan,snapshot:before,ticks:4}));
+  const simulated = session.simulate();
+  const body = simulated.spatial.snapshot.bodies[0];
+  assert.deepEqual(body.velocity, {x:0,y:1000,z:0});
+  assert.deepEqual(body.angularVelocityDeg, {x:0,y:0,z:13222});
+  assert.equal(simulated.spatial.frameVerification.ok, true);
+  assert.equal(session.spatialSnapshot().stateRoot, before.stateRoot);
+  const replay = session.createReplayBundle({commands:lowering.commands,ticks:4,checkpointEvery:1});
+  assert.equal(replaySpatialReplayBundle(replay).final_state_root, simulated.spatial.rsrAfterStateRoot);
+
+  const partialPoint = source.replace(/    facet rncs\.spatial\.command\.spin\.world_point_z[^\n]+\n/, '');
+  await assert.rejects(compileRclAuthorityPlan(partialPoint), /RCL_RNCS_SPATIAL_COMMAND_WORLD_POINT_Z_INVALID:spin/);
+  const centerSource = source.replace(/    facet rncs\.spatial\.command\.spin\.world_point_[xyz][^\n]+\n/g, '');
+  const center = await compileRclAuthorityPlan(centerSource);
+  assert.equal(center.physicalCommandProfile.version, '0.1.2');
+  const downgraded = structuredClone(plan);
+  downgraded.physicalCommandProfile = center.physicalCommandProfile;
+  downgraded.plan.source.rcl_physical_command_profile_root = center.physicalCommandProfile.root;
+  assert.throws(() => lowerRclSpatialCommandPlan(downgraded), /RCL_SPATIAL_COMMAND_PLAN_PROFILE_FIELD_UNSUPPORTED:apply-impulse:worldPoint/);
+});
