@@ -21,6 +21,8 @@ RSR是RNCS的三维权威状态、物理接触、角色具身和可验证重放�
 铰链的 `lowerAngleDeg` 和 `upperAngleDeg` 以千分之一度表示沿指定世界轴的相对扭转限位。达到限位时，求解器校正姿态并停止指向限位外的角速度。快照通过 `hingeAngleDeg` 保存连续转角，恢复后可继续跨越整周。
 球关节和铰链的端点以刚体局部坐标定义，随各自的刚体姿态旋转。铰链触发限位时，同一轮约束求解使用校正后的端点位置。
 
+偏心 `apply-impulse` 可使用刚体的 `inertiaQ`。三个正整数表示局部轴上绕刚体原点的转动惯量，以 `kg·m² × 1,000,000` 计。RSR 用当前姿态把冲量矩投影到局部轴，应用逆惯量，再将角速度变化变回世界坐标。快照会保存 `inertiaQ`。省略该字段时沿用既有偏心冲量计算。
+
 ## RAGF Embodiment Binding
 
 - `materializeRagfEmbodimentProfile(...)` 校验 `ragf.rsr-embodiment-profile.v0.4` 的 profile 根和 `rsr.spatial-embodiment-world.v0.6` 目标，把米制胶囊/质量/位置转换为当前固定点 RSR 配置。

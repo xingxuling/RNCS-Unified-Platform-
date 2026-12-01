@@ -52,6 +52,35 @@ test('collision masks reject pairs', () => { const a = sphere('a', 0, 1000, 0); 
 test('impulse changes 3D velocity', () => { const w = new SpatialEmbodimentWorld(config([sphere('a', 0, 1000, 0)], { gravity: { x: 0, y: 0, z: 0 } })); w.step([{ id: 'kick', tick: 1, type: 'apply-impulse', bodyId: 'a', impulse: { x: 1000, y: 2000, z: 3000 } }]); const v = w.snapshot().bodies[0]!.velocity; assert.ok(v.x > 0 && v.y > 0 && v.z > 0); });
 // 10
 test('off-center impulse creates angular velocity', () => { const w = new SpatialEmbodimentWorld(config([box('a', 0, 1000, 0)], { gravity: { x: 0, y: 0, z: 0 } })); w.step([{ id: 'spin', tick: 1, type: 'apply-impulse', bodyId: 'a', impulse: { x: 0, y: 0, z: 5000 }, worldPoint: { x: 500, y: 1000, z: 0 } }]); assert.notEqual(w.snapshot().bodies[0]!.angularVelocityDeg.y, 0); });
+test('off-center impulse applies authored local inertia in world coordinates', () => {
+  const inertiaQ = {x:13*Q, y:10*Q, z:5*Q};
+  const bodies = ['aligned','turned','fixed','legacy'].map((id, index):SpatialBodySpec => ({
+    ...box(id, index*10000, 10000, 0, 'dynamic', 1000, 2000, 3000),
+    massQ:3*Q, fixedRotation:id==='fixed', rotationDeg:{x:0,y:id==='turned'?degrees(90):0,z:0},
+    ...(id==='legacy'?{}:{inertiaQ}), linearDampingQ:0, angularDampingQ:0, allowSleep:false,
+  }));
+  const cfg = config(bodies, {gravity:{x:0,y:0,z:0}, floorY:-100000});
+  const world = new SpatialEmbodimentWorld(cfg);
+  const commands = bodies.map(({id, position}):SpatialCommand => ({
+    id:`impulse:${id}`, type:'apply-impulse', bodyId:id, tick:1,
+    impulse:{x:0,y:3000,z:0}, worldPoint:{...position,x:position.x+1000},
+  }));
+  const first = world.step(commands).snapshot;
+  const byId = new Map(first.bodies.map(body => [body.id,body]));
+  for (const body of first.bodies) assert.deepEqual(body.velocity,{x:0,y:1000,z:0});
+  assert.deepEqual(byId.get('aligned')!.angularVelocityDeg, {x:0,y:0,z:degrees(3/5*180/Math.PI)});
+  assert.deepEqual(byId.get('turned')!.angularVelocityDeg, {x:0,y:0,z:degrees(3/13*180/Math.PI)});
+  assert.deepEqual(byId.get('fixed')!.angularVelocityDeg, {x:0,y:0,z:0});
+  assert.deepEqual(byId.get('legacy')!.angularVelocityDeg, {x:0,y:0,z:300});
+  const restored = SpatialEmbodimentWorld.fromSnapshot(JSON.parse(JSON.stringify(first)));
+  assert.equal(restored.snapshot().stateRoot, first.stateRoot);
+  byId.get('aligned')!.inertiaQ!.x = 1;
+  assert.equal(world.snapshot().bodies.find(body=>body.id==='aligned')!.inertiaQ!.x, 13*Q);
+  const again = {...commands[0]!,id:'impulse:repeat',tick:3};
+  assert.equal(restored.run(2,[again]).stateRoot, world.run(2,[again]).stateRoot);
+  const invalid = {...bodies[0]!,inertiaQ:{x:0,y:10*Q,z:5*Q}};
+  assert.throws(() => new SpatialEmbodimentWorld(config([invalid])), /inertiaQ must contain positive safe integers/);
+});
 // 11
 test('gravity integrates on Y axis', () => { const s = new SpatialEmbodimentWorld(config([sphere('a', 0, 10_000, 0)])).run(10); assert.ok(s.bodies[0]!.velocity.y < 0); });
 // 12

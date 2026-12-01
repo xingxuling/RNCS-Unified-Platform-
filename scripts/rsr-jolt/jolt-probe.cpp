@@ -17,6 +17,17 @@
 
 using namespace JPH;
 
+struct OffCenterImpulseFixture {
+    int tick;
+    float mass;
+    float halfX;
+    float halfY;
+    float halfZ;
+    float turnedYDegrees;
+    float offsetX;
+    float impulseY;
+};
+
 struct ProbeConfig {
     int stepHz;
     int ticks;
@@ -35,6 +46,7 @@ struct ProbeConfig {
     float impulseX;
     float impulseY;
     float impulseZ;
+    OffCenterImpulseFixture offCenterImpulse;
 };
 
 int runProbe(const ProbeConfig &config) {
@@ -54,8 +66,9 @@ int runProbe(const ProbeConfig &config) {
     JobSystemSingleThreaded jobs(cMaxPhysicsJobs);
     BodyInterface &bodies = world.GetBodyInterface();
 
-    const auto addBody = [&](const Shape *shape, RVec3Arg position, EMotionType motion, ObjectLayer layer, float gravity = 1.0f, float mass = 1.0f) {
-        BodyCreationSettings settings(shape, position, Quat::sIdentity(), motion, layer);
+    const auto addBody = [&](const Shape *shape, RVec3Arg position, EMotionType motion, ObjectLayer layer,
+                             float gravity = 1.0f, float mass = 1.0f, QuatArg rotation = Quat::sIdentity()) {
+        BodyCreationSettings settings(shape, position, rotation, motion, layer);
         settings.mLinearDamping = 0;
         settings.mAngularDamping = 0;
         settings.mRestitution = 0;
@@ -90,6 +103,14 @@ int runProbe(const ProbeConfig &config) {
         light = addBody(sphere, RVec3(40, 2, 0), EMotionType::Dynamic, isolated, 0, config.lightMass)->GetID();
         heavy = addBody(sphere, RVec3(43, 2, 0), EMotionType::Dynamic, isolated, 0, config.heavyMass)->GetID();
     }
+    const OffCenterImpulseFixture &offset = config.offCenterImpulse;
+    BodyID aligned, turned;
+    if (offset.tick > 0) {
+        RefConst<Shape> box = new BoxShape(Vec3(offset.halfX, offset.halfY, offset.halfZ));
+        aligned = addBody(box, RVec3(60, 10, 0), EMotionType::Dynamic, isolated, 0, offset.mass)->GetID();
+        const Quat rotation = Quat::sRotation(Vec3::sAxisY(), DegreesToRadians(offset.turnedYDegrees));
+        turned = addBody(box, RVec3(72, 10, 0), EMotionType::Dynamic, isolated, 0, offset.mass, rotation)->GetID();
+    }
     const Vec3 impulse(config.impulseX, config.impulseY, config.impulseZ);
     const auto writeVector = [](const auto &value) {
         std::cout << '[' << value.GetX() << ',' << value.GetY() << ',' << value.GetZ() << ']';
@@ -102,6 +123,12 @@ int runProbe(const ProbeConfig &config) {
         if (tick == config.impulseTick) {
             bodies.AddImpulse(light, impulse);
             bodies.AddImpulse(heavy, impulse);
+        }
+        if (tick == offset.tick) {
+            const Vec3 offCenterImpulse(0, offset.impulseY, 0);
+            const RVec3 offsetFromCenter(offset.offsetX, 0, 0);
+            bodies.AddImpulse(aligned, offCenterImpulse, bodies.GetCenterOfMassPosition(aligned) + offsetFromCenter);
+            bodies.AddImpulse(turned, offCenterImpulse, bodies.GetCenterOfMassPosition(turned) + offsetFromCenter);
         }
         if (world.Update(1.0f / config.stepHz, 1, &allocator, &jobs) != EPhysicsUpdateError::None) return 1;
         if (tick != 1) std::cout << ',';
@@ -121,6 +148,17 @@ int runProbe(const ProbeConfig &config) {
             writeVector(bodies.GetLinearVelocity(light));
             std::cout << ",\"heavyVelocityMetresPerSecond\":";
             writeVector(bodies.GetLinearVelocity(heavy));
+        }
+        if (offset.tick > 0) {
+            constexpr float degreesPerRadian = 180.0f / JPH_PI;
+            std::cout << ",\"alignedAngularVelocityDegreesPerSecond\":";
+            writeVector(bodies.GetAngularVelocity(aligned) * degreesPerRadian);
+            std::cout << ",\"turnedAngularVelocityDegreesPerSecond\":";
+            writeVector(bodies.GetAngularVelocity(turned) * degreesPerRadian);
+            std::cout << ",\"alignedLinearVelocityMetresPerSecond\":";
+            writeVector(bodies.GetLinearVelocity(aligned));
+            std::cout << ",\"turnedLinearVelocityMetresPerSecond\":";
+            writeVector(bodies.GetLinearVelocity(turned));
         }
         std::cout << '}';
     }
@@ -143,6 +181,15 @@ int main() {
           >> config.impulseX >> config.impulseY >> config.impulseZ) || config.impulseTick <= 0
         || config.impulseTick > config.ticks || config.lightMass <= 0 || config.heavyMass <= 0)) {
         std::cerr << "Invalid linear impulse fixture input\n";
+        return 2;
+    }
+    OffCenterImpulseFixture &offset = config.offCenterImpulse;
+    std::cin >> std::ws;
+    if (!std::cin.eof() && (!(std::cin >> offset.tick >> offset.mass >> offset.halfX >> offset.halfY
+         >> offset.halfZ >> offset.turnedYDegrees >> offset.offsetX >> offset.impulseY)
+        || offset.tick <= 0 || offset.tick > config.ticks || offset.mass <= 0
+        || offset.halfX <= 0 || offset.halfY <= 0 || offset.halfZ <= 0)) {
+        std::cerr << "Invalid off-center impulse fixture input\n";
         return 2;
     }
     RegisterDefaultAllocator();

@@ -57,6 +57,8 @@ export interface SpatialBodySpec {
   fixtures: SpatialFixtureSpec[];
   massQ?: number;
   inverseMassQ?: number;
+  /** Body-local inertia diagonal about position, in kg·m² × Q. */
+  inertiaQ?: IntVector3;
   gravityScaleQ?: number;
   linearDampingQ?: number;
   angularDampingQ?: number;
@@ -445,6 +447,24 @@ function rotationAxes(rotationDeg: IntVector3): [FloatVector3, FloatVector3, Flo
     { x: cz * sy * sx - sz * cx, y: sz * sy * sx + cz * cx, z: cy * sx },
     { x: cz * sy * cx + sz * sx, y: sz * sy * cx - cz * sx, z: cy * cx }
   ];
+}
+
+function validInertiaQ(inertia: IntVector3): boolean {
+  return Boolean(inertia) && typeof inertia === 'object' && !Array.isArray(inertia) && Object.keys(inertia).length === 3
+    && [inertia.x, inertia.y, inertia.z].every(value => Number.isSafeInteger(value) && value > 0);
+}
+
+function angularVelocityForImpulse(body: RuntimeSpatialBody, offset: IntVector3, impulse: IntVector3): IntVector3 {
+  const torque = fcross(toFloat3(offset), toFloat3(impulse));
+  const inertia = body.inertiaQ;
+  if (!inertia) return v3(Math.round(torque.x / 10_000), Math.round(torque.y / 10_000), Math.round(torque.z / 10_000));
+
+  const [x, y, z] = rotationAxes(body.rotationDeg);
+  // Convert mm²·kg/s and Q-scaled kg·m² into millidegrees per second.
+  const scale = Q * 180 * ROTATION_SCALE / (POSITION_SCALE * POSITION_SCALE * Math.PI);
+  const world = fadd(fadd(fscale(x, fdot(torque, x) / inertia.x), fscale(y, fdot(torque, y) / inertia.y)),
+    fscale(z, fdot(torque, z) / inertia.z));
+  return fromFloat3(fscale(world, scale));
 }
 type RotationQuaternion = FloatVector3 & {w: number};
 const TURN = 360 * ROTATION_SCALE;
@@ -1019,10 +1039,11 @@ function bottomOf(body: RuntimeSpatialBody, fixture: RuntimeSpatialFixture): num
 function pointVelocity(body: RuntimeSpatialBody): IntVector3 { return body.velocity; }
 
 function canonicalBody(body: RuntimeSpatialBody): RuntimeSpatialBody {
-  return { ...body, position: cloneVec(body.position), rotationDeg: cloneVec(body.rotationDeg), velocity: cloneVec(body.velocity), angularVelocityDeg: cloneVec(body.angularVelocityDeg), fixtures: body.fixtures.map(f => ({ ...f, localPosition: cloneVec(f.localPosition), shape: deepClone(f.shape) })), groundNormal: cloneVec(body.groundNormal), accumulatedImpulse: cloneVec(body.accumulatedImpulse), accumulatedTorque: cloneVec(body.accumulatedTorque), tags: [...(body.tags ?? [])], data: deepClone(body.data ?? {}) };
+  return { ...body, ...(body.inertiaQ ? {inertiaQ: cloneVec(body.inertiaQ)} : {}), position: cloneVec(body.position), rotationDeg: cloneVec(body.rotationDeg), velocity: cloneVec(body.velocity), angularVelocityDeg: cloneVec(body.angularVelocityDeg), fixtures: body.fixtures.map(f => ({ ...f, localPosition: cloneVec(f.localPosition), shape: deepClone(f.shape) })), groundNormal: cloneVec(body.groundNormal), accumulatedImpulse: cloneVec(body.accumulatedImpulse), accumulatedTorque: cloneVec(body.accumulatedTorque), tags: [...(body.tags ?? [])], data: deepClone(body.data ?? {}) };
 }
 function makeRuntimeBody(spec: SpatialBodySpec): RuntimeSpatialBody {
   validateFiniteVec(`body:${spec.id}.position`, spec.position);
+  if (spec.inertiaQ !== undefined && !validInertiaQ(spec.inertiaQ)) throw new Error(`body ${spec.id} inertiaQ must contain positive safe integers`);
   if (!spec.fixtures.length) throw new Error(`body ${spec.id} must have at least one fixture`);
   spec.fixtures.forEach((fixture,index)=>validateShape(`body:${spec.id}.fixtures[${index}].shape`,fixture.shape));
   const hasHeightfield = spec.fixtures.some(fixture => fixture.shape.type === 'heightfield'), rotation = cloneVec(spec.rotationDeg);
@@ -1258,12 +1279,7 @@ export class SpatialEmbodimentWorld {
       wake();
       body.velocity = add(body.velocity, velocityChange);
       if (point) {
-        const r = sub(point, body.position);
-        const angularChange = v3(
-          Math.round((r.y * impulse.z - r.z * impulse.y) / 10_000),
-          Math.round((r.z * impulse.x - r.x * impulse.z) / 10_000),
-          Math.round((r.x * impulse.y - r.y * impulse.x) / 10_000),
-        );
+        const angularChange = angularVelocityForImpulse(body, sub(point, body.position), impulse);
         body.angularVelocityDeg = add(body.angularVelocityDeg, angularChange);
       }
     };
@@ -1674,6 +1690,7 @@ function spatialSnapshotSectionRoots({ bodies, contacts, characters, events, joi
 export function verifySpatialEmbodimentSnapshot(snapshot: SpatialEmbodimentSnapshot): boolean {
   try {
     if (snapshot?.format !== SPATIAL_EMBODIMENT_SNAPSHOT_FORMAT || computeSpatialEmbodimentStateRoot(snapshot) !== snapshot.stateRoot) return false;
+    if (snapshot.bodies.some(body => body.inertiaQ !== undefined && !validInertiaQ(body.inertiaQ))) return false;
     const { bodyRoot, contactRoot, characterRoot, sensoryRoot, jointRoot } = spatialSnapshotSectionRoots(snapshot);
     return snapshot.bodyRoot === bodyRoot && snapshot.contactRoot === contactRoot && snapshot.characterRoot === characterRoot
       && snapshot.sensoryRoot === sensoryRoot && snapshot.jointRoot === jointRoot;
