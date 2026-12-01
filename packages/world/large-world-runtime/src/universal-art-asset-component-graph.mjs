@@ -51,6 +51,7 @@ export const UNIVERSAL_ART_ASSET_COMPONENT_REPRESENTATION_KINDS = Object.freeze(
   'curve',
   'particle',
   'flipbook',
+  'volume',
   'material',
   'rig',
   'animation'

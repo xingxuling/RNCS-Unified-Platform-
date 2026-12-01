@@ -103,19 +103,38 @@ function makeParticlePayload({genome, maxParticles}) {
 }
 
 function makeVolumePayload({genome}) {
+  const size = 16;
+  const seed = Number.parseInt(hashBytes(String(genome.seed)).slice(0, 8), 16);
+  const samples = [];
+  for (let z = 0; z < size; z++) {
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const index = x + size * (y + size * z);
+        const radius = ((x - 7.5) / 6) ** 2 + ((y - 7.5) / 4.25) ** 2 + ((z - 7.5) / 5) ** 2;
+        const noise = ((Math.imul((seed ^ index) >>> 0, 0x45d9f3b) >>> 16) & 255) / 255;
+        const density = Math.min(255, Math.round(Math.max(0, 1 - radius + (noise - 0.5) * 0.3) * 255));
+        if (density === 0) continue;
+        const temperature = Math.round(Math.min(1, density / 255 * 0.8 + noise * 0.2) * 255);
+        const emission = Math.round(density * (0.45 + 0.35 * noise));
+        samples.push([index, density, temperature, emission]);
+      }
+    }
+  }
   return {
     format: 'vsr.vfx-volume-density-grid.v0.1',
     version: VFX_ASSET_CONTRACT_VERSION,
     asset_id: genome.identity.asset_id,
     grid: {
-      dimensions: [16, 16, 16],
+      dimensions: [size, size, size],
       voxel_size_meters: 0.125,
       encoding: 'sparse-density-u8',
-      occupied_voxel_count: 448,
+      sample_indexing: 'x-fastest',
+      occupied_voxel_count: samples.length,
       density_range: [0, 255],
       bounds_meters: {min: [-1, -1, -1], max: [1, 1, 1]}
     },
     channels: ['density', 'temperature', 'emission'],
+    samples,
     sampling: {filter: 'trilinear', address: 'clamp', temporal: 'fixed-step'},
     runtime: {projection: 'vsr-volume', residency: 'paged', canonical_world_write: false}
   };

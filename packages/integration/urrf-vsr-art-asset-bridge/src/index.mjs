@@ -17,6 +17,7 @@ import {
 import {
   createVsrVfxCurveComponentImportHandler,
   createVsrVfxFlipbookComponentImportHandler,
+  createVsrVfxVolumeComponentImportHandler,
   hasVsrVfxCurveAssets,
   lowerVsrCurveCandidateToSpatialScene,
   lowerVsrGaussianSplatCandidateToSpatialScene,
@@ -46,6 +47,7 @@ export const URRF_VSR_ART_ASSET_REPRESENTATION_KINDS = Object.freeze([
   'curve',
   'particle',
   'flipbook',
+  'volume',
   'material',
   'rig',
   'animation'
@@ -209,6 +211,7 @@ export function createUrrfVsrArtAssetImporters(options = {}) {
   const rigOptions = record(options.rig);
   const animationOptions = record(options.animation);
   const flipbookOptions = record(options.flipbook);
+  const volumeOptions = record(options.volume);
   const particleOptions = record(options.particle);
   const materialOptions = record(options.material);
   const nonMeshOptions = record(options.nonMesh);
@@ -261,6 +264,10 @@ export function createUrrfVsrArtAssetImporters(options = {}) {
     decodePng,
     spatialEnabled ? spatialOptionsFor(spatialOptions, 'flipbook') : undefined
   );
+  const volume = createVsrVfxVolumeComponentImportHandler(
+    volumeOptions.handlerId ?? `${prefix}.volume.v0.1`,
+    spatialEnabled ? spatialOptionsFor(spatialOptions, 'volume') : undefined
+  );
 
   return Object.freeze({
     mesh: bindHandler('mesh', mesh, onVerifiedResult),
@@ -277,6 +284,7 @@ export function createUrrfVsrArtAssetImporters(options = {}) {
     }),
     particle: bindParticle,
     flipbook: bindHandler('flipbook', flipbook, onVerifiedResult),
+    volume: bindHandler('volume', volume, onVerifiedResult),
     material: bindHandler('material', material, onVerifiedResult),
     rig: bindHandler('rig', rig, onVerifiedResult),
     animation: bindHandler('animation', animation, onVerifiedResult)

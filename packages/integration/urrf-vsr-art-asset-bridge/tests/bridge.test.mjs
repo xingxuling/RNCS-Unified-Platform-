@@ -12,7 +12,7 @@ import {VSR_PBR_MATERIAL_CHANNEL_ROLES} from '@taowind/visual-state-runtime/repr
 test('bridge binds every current URRF representation kind to a distinct VSR handler', () => {
   const importers = createUrrfVsrArtAssetImporters({handlerIdPrefix: 'test.bridge'});
   const kinds = Object.keys(importers).sort();
-  assert.deepEqual(kinds, ['animation', 'curve', 'flipbook', 'gaussian-splat', 'material', 'mesh', 'neural-field', 'particle', 'point-cloud', 'rig', 'sdf', 'voxel']);
+  assert.deepEqual(kinds, ['animation', 'curve', 'flipbook', 'gaussian-splat', 'material', 'mesh', 'neural-field', 'particle', 'point-cloud', 'rig', 'sdf', 'volume', 'voxel']);
   assert.equal(new Set(Object.values(importers).map(handler => handler.handler_id)).size, kinds.length);
   assert.equal(Object.values(importers).every(handler => handler.representation_kind), true);
   const binding = createUrrfVsrArtAssetImportBinding({handlerIdPrefix: 'test.binding'});

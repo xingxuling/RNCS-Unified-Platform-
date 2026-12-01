@@ -1,24 +1,12 @@
-import { cryptographicHash, sha256Bytes } from '../../spec/src/index.js';
+import { cryptographicHash } from '../../spec/src/index.js';
 import type { Vec3, VSRSpatialMaterial, VSRSpatialMesh, VSRSpatialNode, VSRSpatialScene3D, VSRSpatialTexture } from './index.js';
+import { isText, readVfxComponentResource, validateVfxComponentBindings } from './vfx-resource.js';
+import type { VfxComponentContext } from './vfx-resource.js';
 
 const FLIPBOOK_FORMAT = 'vsr.vfx-flipbook.rgba8.v0.1';
 const MAX_FRAME_DIMENSION = 128;
 const MAX_FRAME_COUNT = 16;
 const MAX_SHEET_BYTES = 2 * 1024 * 1024;
-
-interface FlipbookAsset {
-  id: string;
-  format?: string;
-  sha256?: string;
-  metadata?: Record<string, unknown>;
-  role?: string;
-}
-
-interface FlipbookImportContext {
-  entry: Record<string, unknown>;
-  assets: FlipbookAsset[];
-  payloads: Map<string, Uint8Array>;
-}
 
 export interface VSRFlipbookSpatialOptions {
   baseScene?: VSRSpatialScene3D;
@@ -36,20 +24,7 @@ interface FlipbookImage {
 
 type DecodeFlipbookPng = (bytes: Uint8Array, expectedRgba: {width: number; height: number}) => FlipbookImage;
 
-const isText = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0;
 const integerInRange = (value: unknown, max: number): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= max;
-
-function resource({assets, payloads}: FlipbookImportContext, componentId: string, role: string, format: string, limit: number) {
-  const matches = assets.filter(asset => (asset.metadata?.role ?? asset.role) === role);
-  const asset = matches[0];
-  if (matches.length !== 1 || !asset || asset.format !== format) throw new Error(`VSR flipbook requires exactly one ${role} resource in ${format}.`);
-  if (asset.metadata?.component_id !== undefined && asset.metadata.component_id !== componentId) throw new Error(`VSR flipbook ${role} belongs to a different component.`);
-  const bytes = payloads.get(asset.id);
-  if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0 || bytes.byteLength > limit) throw new Error(`VSR flipbook ${role} payload length is invalid.`);
-  const contentRoot = sha256Bytes(bytes);
-  if (asset.sha256 !== undefined && asset.sha256 !== contentRoot) throw new Error(`VSR flipbook ${role} content root does not match the resource.`);
-  return {asset, bytes, contentRoot};
-}
 
 function parseMetadata(bytes: Uint8Array, expectedAssetId: unknown) {
   const metadata = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
@@ -112,12 +87,11 @@ function projectFrame(componentId: string, sourceCandidateRoot: string, frame: R
 
 /** Bind both resources and select one playback frame without mutating the scene. */
 export function createVsrVfxFlipbookComponentImportHandler(handlerId: string, decodePng: DecodeFlipbookPng, spatialOptions?: VSRFlipbookSpatialOptions) {
-  const compile = (context: FlipbookImportContext) => {
-    const {entry, assets, payloads} = context;
-    const componentId = entry.component_id ?? entry.componentId;
-    if (!isText(componentId) || (entry.representation_kind ?? entry.representationKind) !== 'flipbook' || !Array.isArray(assets) || assets.some(asset => !isText(asset?.id)) || new Set(assets.map(asset => asset.id)).size !== assets.length || !(payloads instanceof Map)) throw new Error('VSR flipbook component bindings are invalid.');
-    const metadata = resource(context, componentId, 'vfx-flipbook-metadata', 'application/json', 16 * 1024);
-    const sheet = resource(context, componentId, 'vfx-flipbook', 'image/png', MAX_SHEET_BYTES);
+  const compile = (context: VfxComponentContext) => {
+    const {entry, assets} = context;
+    const componentId = validateVfxComponentBindings(context, 'flipbook');
+    const metadata = readVfxComponentResource(context, componentId, 'vfx-flipbook-metadata', ['application/json'], 16 * 1024);
+    const sheet = readVfxComponentResource(context, componentId, 'vfx-flipbook', ['image/png'], MAX_SHEET_BYTES);
     if (metadata.asset.metadata?.stage_id !== sheet.asset.metadata?.stage_id) throw new Error('VSR flipbook metadata and sheet must come from the same stage.');
     const frame = parseMetadata(metadata.bytes, entry.asset_id ?? entry.assetId);
     const width = frame.frameWidth * frame.frameCount, height = frame.frameHeight;
@@ -135,7 +109,7 @@ export function createVsrVfxFlipbookComponentImportHandler(handlerId: string, de
   return {
     handler_id: handlerId,
     compile,
-    verify: ({result, ...context}: FlipbookImportContext & {result: ReturnType<typeof compile>}) => {
+    verify: ({result, ...context}: VfxComponentContext & {result: ReturnType<typeof compile>}) => {
       try {
         return cryptographicHash(result) === cryptographicHash(compile(context));
       } catch {

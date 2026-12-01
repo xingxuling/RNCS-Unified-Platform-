@@ -51,6 +51,13 @@ test('VFX reference provider emits four typed representations without a mesh sho
   );
   assert.equal(execution.result.files.some(file => /glb|mesh/i.test(`${file.role}:${file.path}`)), false);
   assert.equal(execution.result.files.some(file => file.role === 'vfx-effect-graph'), true);
+  const volumeFile = execution.result.files.find(file => file.role === 'vfx-volume');
+  const volume = JSON.parse(Buffer.from(volumeFile.content, 'base64'));
+  assert.equal(volume.grid.sample_indexing, 'x-fastest');
+  assert.equal(volume.samples.length, volume.grid.occupied_voxel_count);
+  assert.ok(volume.samples.length > 0);
+  assert.equal(new Set(volume.samples.map(([index]) => index)).size, volume.samples.length);
+  assert.ok(volume.samples.every(([index, density]) => index >= 0 && index < 16 ** 3 && density >= 1 && density <= 255));
   assert.equal(execution.result.evidence.representation.status, 'PASS');
   assert.equal(execution.result.evidence.vsr_projection, 'PASS');
   assert.equal(execution.result.evidence.rsr_simulation, 'PASS');

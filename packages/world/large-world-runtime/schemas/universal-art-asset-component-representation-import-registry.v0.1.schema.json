@@ -29,7 +29,7 @@
   },
   "$defs": {
     "root": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
-    "kind": {"enum": ["mesh", "sdf", "voxel", "point-cloud", "gaussian-splat", "neural-field", "curve", "particle", "flipbook", "material", "rig", "animation"]},
+    "kind": {"enum": ["mesh", "sdf", "voxel", "point-cloud", "gaussian-splat", "neural-field", "curve", "particle", "flipbook", "volume", "material", "rig", "animation"]},
     "entry": {
       "type": "object",
       "required": ["representation_kind", "handler_id", "compile_bound", "verify_bound", "candidate_only", "authoritative"],

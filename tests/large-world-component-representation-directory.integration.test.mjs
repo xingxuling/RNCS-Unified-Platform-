@@ -36,7 +36,7 @@ import {createUrrfVsrArtAssetImportBinding, createUrrfVsrArtAssetSpatialImportBi
 
 const root = letter => letter.repeat(64);
 
-function createFixture({validMesh = false, includeBlade = false, includeAnimation = false, includeMaterialComponent = false, includeRibbon = false, includeFlipbook = false, pbrMesh = false} = {}) {
+function createFixture({validMesh = false, includeBlade = false, includeAnimation = false, includeMaterialComponent = false, includeRibbon = false, includeFlipbook = false, includeVolume = false, pbrMesh = false} = {}) {
   const rootGenome = createUniversalArtAssetGenome({
     asset_profile: 'character',
     asset_kind: 'character-3d',
@@ -111,6 +111,17 @@ function createFixture({validMesh = false, includeBlade = false, includeAnimatio
       seed: 'component-representation-directory-flipbook',
       representation_kind: 'flipbook',
       representation_profile: 'urrf.vfx.flipbook.rgba8.v0.1',
+      depends_on: ['body']
+    }] : []),
+    ...(includeVolume ? [{
+      component_id: 'vfx-cloud',
+      role: 'impact-volume',
+      asset_profile: 'vfx',
+      asset_kind: 'vfx-3d',
+      description: '空间命中特效密度场。',
+      seed: 'component-representation-directory-volume',
+      representation_kind: 'volume',
+      representation_profile: 'urrf.vfx.volume.sparse-grid.v0.1',
       depends_on: ['body']
     }] : []),
     {
@@ -251,7 +262,7 @@ function createFixture({validMesh = false, includeBlade = false, includeAnimatio
     graph,
     componentGenomes: genomes,
     providersByComponent: Object.fromEntries(graph.components.map(component => [
-      component.component_id, ['particle', 'curve', 'flipbook'].includes(component.representation.kind) ? vfxProvider : provider
+      component.component_id, ['particle', 'curve', 'flipbook', 'volume'].includes(component.representation.kind) ? vfxProvider : provider
     ])),
     outDir
   });
@@ -718,6 +729,55 @@ test('component representation directory plays a rooted RAGF flipbook at explici
   const wrongDimensions = Buffer.from(JSON.stringify({...source, frame_width: source.frame_width + 1}));
   const sha256 = createHash('sha256').update(wrongDimensions).digest('hex');
   await assert.rejects(handler.compile({entry, assets: assets.map(asset => asset.id === metadata.id ? {...asset, sha256} : asset), payloads: new Map(payloads).set(metadata.id, wrongDimensions)}), /RGBA8/);
+});
+
+test('component representation directory projects actual VFX volume densities within a slice budget', async () => {
+  const {assembly} = createFixture({includeVolume: true});
+  const directory = lowerUniversalArtAssetComponentAssemblyToRepresentationDirectory({assembly});
+  const loadAsset = asset => fs.readFileSync(path.resolve(asset.metadata.output_directory, asset.metadata.relative_path));
+  const entry = directory.representations.find(item => item.component_id === 'vfx-cloud');
+  assert.equal(entry.representation_kind, 'volume');
+  const assets = directory.vsr_catalog.assets.filter(asset => asset.metadata?.component_id === entry.component_id);
+  const volumeAsset = assets.find(asset => asset.metadata.role === 'vfx-volume');
+  assert.ok(volumeAsset);
+  const payloads = new Map(assets.map(asset => [asset.id, loadAsset(asset)]));
+  const source = JSON.parse(payloads.get(volumeAsset.id));
+  const context = {entry, assets, payloads};
+  const verified = [];
+  const binding = createUrrfVsrArtAssetSpatialImportBinding({spatial: {volume: {maxSlices: 4}}, onVerifiedResult: event => verified.push(event.result)});
+  const imported = await executeUniversalArtAssetComponentRepresentationImport({directory, assembly, requestedComponentIds: [entry.component_id], loadAsset, importerRegistry: binding.registry});
+  assert.equal(imported.status, 'CANDIDATE_COMPONENT_REPRESENTATION_IMPORT_EXECUTED', imported.entries[0].reason);
+  assert.equal(imported.entries[0].metrics.density_sample_count, source.samples.length);
+  assert.deepEqual(imported.entries[0].consumed_asset_ids, [volumeAsset.id]);
+  assert.equal(imported.entries[0].deferred_asset_ids.length, assets.length - 1);
+  assert.equal(verifyUniversalArtAssetComponentRepresentationImport(imported, {directory, importerRegistry: binding.registry}).valid, true);
+  assert.equal(verified.length, 1);
+  const [result] = verified;
+  assert.equal(result.receipt.contentRoot, volumeAsset.sha256);
+  assert.equal(imported.entries[0].output_root, result.spatial.root);
+  assert.ok(result.spatial.renderableCount > 1 && result.spatial.renderableCount <= 4);
+  assert.ok(result.spatial.scene.textures.some(texture => texture.pixels.some((value, index) => index % 4 === 3 && value > 0 && value < 255)));
+
+  const {scene} = result.spatial;
+  const renderOptions = {width: 96, height: 96, enableShadows: false, transparencyMode: 'weighted-blended-oit'};
+  const emptyControl = {...scene, nodes: []};
+  const rendered = renderSpatialReference(scene, renderOptions);
+  assert.equal(rendered.framePlan.stats.transparentDraws, result.spatial.renderableCount);
+  assert.notEqual(rendered.pixelRoot, renderSpatialReference(emptyControl, renderOptions).pixelRoot);
+
+  const withSource = value => {
+    const bytes = Buffer.from(JSON.stringify(value));
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    return {...context, assets: assets.map(asset => asset.id === volumeAsset.id ? {...asset, sha256} : asset), payloads: new Map(payloads).set(volumeAsset.id, bytes)};
+  };
+  const handler = binding.importers.volume;
+  const {samples, ...legacyMetadata} = source;
+  const legacyContext = withSource(legacyMetadata);
+  const legacyCandidate = await createUrrfVsrArtAssetImportBinding().importers.volume.compile(legacyContext);
+  assert.equal(legacyCandidate.candidate.sampleCount, null);
+  assert.deepEqual(await handler.compile(legacyContext), {status: 'BLOCKED', reason: 'VOLUME_DENSITY_SAMPLES_MISSING'});
+  await assert.rejects(handler.compile(withSource({...source, samples: [samples[0], samples[0], ...samples.slice(2)]})), /sample index/);
+  assert.equal(await handler.verify({...context, result: {...result, output_root: '0'.repeat(64)}}), false);
 });
 
 test('component representation directory imports a generated RAGF PBR material pack', async () => {
