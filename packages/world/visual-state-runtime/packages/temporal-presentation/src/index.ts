@@ -133,8 +133,18 @@ export function sealTemporalStatePacket(input: Omit<TemporalStatePacket, 'packet
   return { ...normalized, packetRoot: cryptographicHash(normalized) };
 }
 export function verifyTemporalStatePacket(packet: TemporalStatePacket): boolean {
-  const { packetRoot, ...base } = packet;
-  return cryptographicHash(base) === packetRoot;
+  try {
+    if (!packet || packet.format !== VSR_TEMPORAL_PACKET_FORMAT || packet.protocol !== VSR_TEMPORAL_PRESENTATION_PROTOCOL
+      || typeof packet.worldId !== 'string' || !packet.worldId || !Number.isSafeInteger(packet.tick) || packet.tick < 0
+      || !Number.isFinite(packet.stepHz) || packet.stepHz <= 0 || typeof packet.sourceStateRoot !== 'string' || !packet.sourceStateRoot
+      || !Array.isArray(packet.objects) || packet.objects.some(object => typeof object?.objectId !== 'string' || !object.objectId)
+      || new Set(packet.objects.map(object => object.objectId)).size !== packet.objects.length
+      || (packet.discontinuities !== undefined && !Array.isArray(packet.discontinuities))) return false;
+    const { packetRoot, ...base } = packet;
+    return cryptographicHash(base) === packetRoot;
+  } catch {
+    return false;
+  }
 }
 
 export function networkPacketToTemporalState(packet: Record<string, any>, fallbackStepHz = 60): TemporalStatePacket {
@@ -257,6 +267,7 @@ export class TemporalPresentationBuffer {
   readonly teleportDistance: number;
   readonly capacityPerObject: number;
   private readonly buffers = new Map<string, TimedObject[]>();
+  private readonly authorityRoots = new Map<number, string>();
   private latestPacket?: TemporalStatePacket;
 
   constructor(options: { interpolationDelayTicks?: number; maximumExtrapolationTicks?: number; teleportDistance?: number; capacityPerObject?: number } = {}) {
@@ -264,13 +275,15 @@ export class TemporalPresentationBuffer {
     this.maximumExtrapolationTicks = options.maximumExtrapolationTicks ?? 4;
     this.teleportDistance = options.teleportDistance ?? 4000;
     this.capacityPerObject = options.capacityPerObject ?? 64;
-    if (this.interpolationDelayTicks < 0 || this.maximumExtrapolationTicks < 0 || this.capacityPerObject < 2) throw new Error('VSR_TEMPORAL_BUFFER_OPTIONS_INVALID');
+    if (this.interpolationDelayTicks < 0 || this.maximumExtrapolationTicks < 0 || !Number.isSafeInteger(this.capacityPerObject) || this.capacityPerObject < 2) throw new Error('VSR_TEMPORAL_BUFFER_OPTIONS_INVALID');
   }
 
   push(packet: TemporalStatePacket): boolean {
     if (!verifyTemporalStatePacket(packet)) throw new Error('VSR_TEMPORAL_PACKET_INTEGRITY_MISMATCH');
     if (this.latestPacket && packet.worldId !== this.latestPacket.worldId) throw new Error('VSR_TEMPORAL_WORLD_MISMATCH');
     if (this.latestPacket && packet.tick < this.latestPacket.tick - this.capacityPerObject) return false;
+    const knownRoot = this.authorityRoots.get(packet.tick);
+    if (knownRoot !== undefined && knownRoot !== packet.sourceStateRoot) return false;
     const discontinuities = new Set(packet.discontinuities ?? []);
     for (const object of packet.objects) {
       const list = this.buffers.get(object.objectId) ?? [];
@@ -282,6 +295,9 @@ export class TemporalPresentationBuffer {
       this.buffers.set(object.objectId, list);
     }
     if (!this.latestPacket || packet.tick >= this.latestPacket.tick) this.latestPacket = deepClone(packet);
+    this.authorityRoots.set(packet.tick, packet.sourceStateRoot);
+    const earliestTick = this.latestPacket.tick - this.capacityPerObject;
+    for (const tick of this.authorityRoots.keys()) if (tick < earliestTick) this.authorityRoots.delete(tick);
     return true;
   }
 
