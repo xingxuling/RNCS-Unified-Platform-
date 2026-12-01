@@ -57,7 +57,7 @@
       "required": ["format", "version", "profile_id", "domain", "candidate_only", "temporal_encoding", "spatial_encoding", "command_families", "command_types", "limits", "root"],
       "properties": {
         "format": { "const": "rcl.physical-command-profile.v0.1" },
-        "version": { "enum": ["0.1.0", "0.1.1", "0.1.2"] },
+        "version": { "enum": ["0.1.0", "0.1.1", "0.1.2", "0.1.3"] },
         "profile_id": { "type": "string", "minLength": 1 },
         "domain": { "const": "spatial" },
         "candidate_only": { "const": true },
@@ -67,6 +67,16 @@
         "command_types": { "type": "array", "minItems": 1, "items": { "type": "object" } },
         "limits": { "type": "object" },
         "root": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "integerVector3": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y", "z"],
+      "properties": {
+        "x": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+        "y": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+        "z": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 }
       }
     },
     "command": {
@@ -141,16 +151,20 @@
             "tick": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
             "type": { "const": "apply-impulse" },
             "bodyId": { "type": "string", "minLength": 1 },
-            "impulse": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["x", "y", "z"],
-              "properties": {
-                "x": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
-                "y": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
-                "z": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 }
-              }
-            }
+            "impulse": { "$ref": "#/$defs/integerVector3" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "tick", "type", "bodyId", "position"],
+          "properties": {
+            "id": { "type": "string", "minLength": 1 },
+            "tick": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+            "type": { "const": "teleport" },
+            "bodyId": { "type": "string", "minLength": 1 },
+            "position": { "$ref": "#/$defs/integerVector3" },
+            "rotationDeg": { "$ref": "#/$defs/integerVector3" }
           }
         }
       ]
@@ -184,7 +198,7 @@
           "required": ["format", "version", "domain", "root"],
           "properties": {
             "format": { "type": "string", "minLength": 1 },
-            "version": { "enum": ["0.1.0", "0.1.1", "0.1.2"] },
+            "version": { "enum": ["0.1.0", "0.1.1", "0.1.2", "0.1.3"] },
             "domain": { "const": "spatial" },
             "root": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
           }

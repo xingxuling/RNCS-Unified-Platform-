@@ -262,3 +262,62 @@ test('native RCL applies the same linear impulse to different RSR masses and rep
   staticTarget.bodies[0].kind = 'static';
   assert.throws(() => createRclSpatialRealityEngineSession({authorityPlan: plan, spatialConfig: staticTarget}), /RCL_RSR_SPATIAL_IMPULSE_BODY_NOT_DYNAMIC:light/);
 });
+
+test('native RCL teleports an RSR body on its declared ticks and binds both poses into replay', async () => {
+  const source = `reality RclTeleportCandidate {
+    facet rncs.world.world_id : Text = "world:rcl-rsr-spatial-bridge"
+    facet rncs.spatial.command.first.type : Text = "teleport"
+    facet rncs.spatial.command.first.id : Text = "command:teleport-first"
+    facet rncs.spatial.command.first.tick : Number = 2
+    facet rncs.spatial.command.first.body_id : Text = "marker"
+    facet rncs.spatial.command.first.position_x : Number = 2500
+    facet rncs.spatial.command.first.position_y : Number = 1200
+    facet rncs.spatial.command.first.position_z : Number = -800
+    facet rncs.spatial.command.finish.type : Text = "teleport"
+    facet rncs.spatial.command.finish.id : Text = "command:teleport-finish"
+    facet rncs.spatial.command.finish.tick : Number = 4
+    facet rncs.spatial.command.finish.body_id : Text = "marker"
+    facet rncs.spatial.command.finish.position_x : Number = -1500
+    facet rncs.spatial.command.finish.position_y : Number = 1800
+    facet rncs.spatial.command.finish.position_z : Number = 700
+    facet rncs.spatial.command.finish.rotation_x_mdeg : Number = -12000
+    facet rncs.spatial.command.finish.rotation_y_mdeg : Number = 64000
+    facet rncs.spatial.command.finish.rotation_z_mdeg : Number = 25000
+  }`;
+  const plan = await compileRclAuthorityPlan(source);
+  assert.equal(plan.physicalCommandProfile.version, '0.1.3');
+  assert.equal(plan.plan.source.rcl_physical_command_profile_root, plan.physicalCommandProfile.root);
+  const config = spatialConfig();
+  config.gravity = {x: 0, y: 0, z: 0};
+  const initialPosition = {x: 0, y: 500, z: 0};
+  const initialRotation = {x: 6000, y: -15000, z: 0};
+  config.bodies = [{id:'marker',kind:'kinematic',position:initialPosition,rotationDeg:initialRotation,
+    fixtures:[{id:'marker:box',shape:{type:'box',halfExtents:{x:300,y:200,z:100}}}]}];
+  const {session, lowering} = createRclSpatialRealityEngineSession({authorityPlan:plan, spatialConfig:config, spatialTicks:4});
+  assert.equal(verifyRclRsrSpatialLowering(JSON.parse(JSON.stringify(lowering))), true);
+  assert.equal(verifyEntityCommandBatch(lowering.kernel_command_batch), true);
+  const firstPose = {position:{x:2500,y:1200,z:-800}, rotationDeg:initialRotation};
+  const finalPose = {position:{x:-1500,y:1800,z:700}, rotationDeg:{x:-12000,y:64000,z:25000}};
+  assert.deepEqual([...lowering.commands].sort((left, right) => left.tick - right.tick), [
+    {id:'command:teleport-first',tick:2,type:'teleport',bodyId:'marker',position:firstPose.position},
+    {id:'command:teleport-finish',tick:4,type:'teleport',bodyId:'marker',...finalPose},
+  ]);
+  const original = session.spatialSnapshot();
+  session.propose(createRclSpatialEngineProposalInput({authorityPlan:plan, snapshot:original, ticks:4}));
+  const candidate = session.simulate();
+  const pose = ({bodies:[{position,rotationDeg}]}) => ({position,rotationDeg});
+  assert.deepEqual(pose(candidate.spatial.snapshot), finalPose);
+  assert.equal(candidate.spatial.frameVerification.ok, true);
+  assert.equal(session.spatialSnapshot().stateRoot, original.stateRoot);
+  const replay = session.createReplayBundle({commands:lowering.commands, ticks:4, checkpointEvery:1});
+  assert.equal(verifySpatialReplayBundle(replay).valid, true);
+  assert.deepEqual(pose(replay.checkpoints.find(checkpoint=>checkpoint.tick===1).snapshot), {position:initialPosition,rotationDeg:initialRotation});
+  assert.deepEqual(pose(replay.checkpoints.find(checkpoint=>checkpoint.tick===2).snapshot), firstPose);
+  assert.deepEqual(pose(replay.checkpoints.find(checkpoint=>checkpoint.tick===3).snapshot), firstPose);
+  assert.equal(replaySpatialReplayBundle(replay).final_state_root, candidate.spatial.rsrAfterStateRoot);
+
+  const partialRotation = source.replace(/    facet rncs\.spatial\.command\.finish\.rotation_z_mdeg[^\n]+\n/, '');
+  await assert.rejects(compileRclAuthorityPlan(partialRotation), /RCL_RNCS_SPATIAL_COMMAND_ROTATION_Z_INVALID:finish/);
+  await assert.rejects(compileRclAuthorityPlan(source.replace('position_x : Number = 2500','position_x : Number = 2500.5')),
+    /RCL_RNCS_SPATIAL_COMMAND_POSITION_X_INVALID:first/);
+});

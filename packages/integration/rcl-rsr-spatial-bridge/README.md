@@ -17,6 +17,8 @@ Profile `0.1.0` covers `patch-heightfield` and `set-velocity`. Plans containing 
 
 Plans containing `apply-impulse` use profile `0.1.2`. Each command names a dynamic RSR body with `body_id` and supplies the signed integer components `impulse_x`, `impulse_y` and `impulse_z`. RSR applies the linear impulse at the body's center on the declared tick and computes the velocity change using the body's inverse mass.
 
+Plans containing `teleport` use profile `0.1.3`. Each command names an RSR body with `body_id` and sets its position in millimeters with `position_x`, `position_y`, and `position_z`. Supply all three `rotation_x_mdeg`, `rotation_y_mdeg`, and `rotation_z_mdeg` fields to set its rotation in millidegrees. When they are omitted, the command preserves the body's rotation at the time of relocation.
+
 ```bash
 npm test --workspace @taowind/rcl-rsr-spatial-bridge
 ```
