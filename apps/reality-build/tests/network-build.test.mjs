@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawn } from 'node:child_process';
+import { fork, spawn } from 'node:child_process';
 import test from 'node:test';
 import { createStudioNetworkWorld } from '../../../examples/studio-authored-network-world-v03/project.mjs';
 import { FORMATS, HttpAuthorityClient, NETWORK_PROTOCOL } from '@taowind/reality-network-runtime';
@@ -12,19 +11,35 @@ import { readJson, rootHash, verifySeal } from '../src/canonical.mjs';
 
 const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-async function waitForHealth(url, child) {
-  let lastError = null;
-  for (let attempt = 0; attempt < 60; attempt += 1) {
-    if (child.exitCode !== null) throw new Error(`headless server exited with ${child.exitCode}`);
-    try {
-      const response = await fetch(`${url}/health`);
-      if (response.ok) return response.json();
-    } catch (error) {
-      lastError = error;
-    }
-    await new Promise(resolve => setTimeout(resolve, 100));
-  }
-  throw lastError ?? new Error('headless server did not become healthy');
+function waitForHeadlessAddress(child) {
+  return new Promise((resolve, reject) => {
+    let output = '';
+    let stderr = '';
+    const finish = (error, address) => {
+      clearTimeout(timeout);
+      child.stdout.off('data', onData);
+      child.stderr.off('data', onStderr);
+      child.off('exit', onExit);
+      child.off('error', onError);
+      child.stdout.resume();
+      child.stderr.resume();
+      if (error) reject(error);
+      else resolve(address);
+    };
+    const onData = chunk => {
+      output = (output + chunk).slice(-2048);
+      const address = /(?:^|\n)(http:\/\/127\.0\.0\.1:[1-9]\d{0,4})\r?\n/.exec(output)?.[1];
+      if (address) finish(null, address);
+    };
+    const onStderr = chunk => { stderr = (stderr + chunk).slice(-2048); };
+    const onExit = (code, signal) => finish(new Error(`Headless server exited before listening (${code ?? signal}). ${stderr}`));
+    const onError = error => finish(error);
+    const timeout = setTimeout(() => finish(new Error(`Headless server did not report a listening address. ${stderr}`)), 6_000);
+    child.stdout.on('data', onData);
+    child.stderr.on('data', onStderr);
+    child.once('exit', onExit);
+    child.once('error', onError);
+  });
 }
 
 async function requestJson(url, method = 'GET', payload) {
@@ -38,6 +53,27 @@ async function requestJson(url, method = 'GET', payload) {
   return body;
 }
 
+function requestPeer(child, operation, fields = {}) {
+  return new Promise((resolve, reject) => {
+    const complete = (error, result) => {
+      clearTimeout(timeout);
+      child.off('message', onMessage);
+      child.off('exit', onExit);
+      child.off('error', onError);
+      if (error) reject(error);
+      else resolve(result);
+    };
+    const onMessage = ({error, result}) => complete(error ? new Error(error) : null, result);
+    const onExit = (code, signal) => complete(new Error(`HTTP authority peer exited (${code ?? signal})`));
+    const onError = error => complete(error);
+    const timeout = setTimeout(() => complete(new Error(`HTTP authority peer timed out during ${operation}`)), 6_000);
+    child.once('message', onMessage);
+    child.once('exit', onExit);
+    child.once('error', onError);
+    child.send({operation, ...fields}, error => { if (error) complete(error); });
+  });
+}
+
 test('Reality Build carries the existing network compilation into a runnable local headless target', async () => {
   const { session, compilation } = createStudioNetworkWorld();
   const outputRoot = path.join(appRoot, 'output');
@@ -47,8 +83,8 @@ test('Reality Build carries the existing network compilation into a runnable loc
   const outputDir = path.join(directory, 'output');
   fs.writeFileSync(projectFile, `${JSON.stringify(session.project)}\n`);
   let child = null;
-  const port = 48000 + Math.floor(Math.random() * 1000);
-  const baseUrl = `http://127.0.0.1:${port}`;
+  let peer = null;
+  let baseUrl;
   try {
     const build = buildProject({
       project_file: projectFile,
@@ -91,11 +127,12 @@ test('Reality Build carries the existing network compilation into a runnable loc
     const checkpointFile = path.join(directory, 'network-session-checkpoint.json');
     const spawnServer = () => spawn(process.execPath, ['server.mjs'], {
       cwd: targetRoot,
-      env: { ...process.env, PORT: String(port), RNCS_NETWORK_CHECKPOINT_PATH: checkpointFile },
+      env: { ...process.env, PORT: '0', RNCS_NETWORK_CHECKPOINT_PATH: checkpointFile },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     child = spawnServer();
-    const health = await waitForHealth(baseUrl, child);
+    baseUrl = await waitForHeadlessAddress(child);
+    const health = await requestJson(`${baseUrl}/health`);
     assert.equal(health.deterministic, true);
     assert.equal(health.format, 'reality-build.headless-server.v0.2');
 
@@ -188,6 +225,29 @@ test('Reality Build carries the existing network compilation into a runnable loc
     assert.equal(authorityClient.metrics().unacknowledgedInputs, 0);
     assert.equal(authorityClient.metrics().clientStateRoot, afterScheduled.snapshot.stateRoot);
 
+    const peerModule = new URL('./fixtures/http-authority-peer.mjs', import.meta.url);
+    peer = fork(peerModule, [baseUrl]);
+    assert.notEqual(peer.pid, child.pid);
+    const peerJoin = await requestPeer(peer, 'join');
+    assert.equal(peerJoin.playerId, 'red');
+    assert.equal(peerJoin.stateRoot, afterScheduled.snapshot.stateRoot);
+    const [blueInput, redInput] = await Promise.all([
+      authorityClient.submitInput({type: 'move', x: -1_000_000, z: 0}),
+      requestPeer(peer, 'submit', {command: {type: 'move', x: 0, z: 1_000_000}}),
+    ]);
+    assert.equal(blueInput.accepted, true);
+    assert.equal(redInput.accepted, true);
+    const sharedStep = await authorityClient.tick(2);
+    assert.deepEqual(sharedStep.intermediateAcknowledgements[0].acks.map(ack => ack.playerId), ['blue', 'red']);
+    const followed = await requestPeer(peer, 'follow');
+    assert.equal(followed.tick, sharedStep.tick);
+    assert.equal(followed.confirmedSequence, redInput.input.inputSequence);
+    assert.equal(followed.metrics.unacknowledgedInputs, 0);
+    assert.equal(followed.metrics.clientStateRoot, sharedStep.snapshot.stateRoot);
+    assert.equal(authorityClient.metrics().clientStateRoot, followed.stateRoot);
+    assert.deepEqual(followed.interpolatedBody, followed.authorityBody);
+    peer.disconnect();
+
     const authorityHealth = await authorityClient.health();
     assert.equal(authorityHealth.externalClients.blue.connected, true);
     assert.equal(authorityClient.metrics().syncStatus, 'synchronized');
@@ -205,7 +265,7 @@ test('Reality Build carries the existing network compilation into a runnable loc
     child.kill('SIGTERM');
     await new Promise(resolve => child.once('exit', resolve));
     child = spawnServer();
-    await waitForHealth(baseUrl, child);
+    baseUrl = await waitForHeadlessAddress(child);
     const checkpointRecovered = await requestJson(`${baseUrl}/network/authority/recover`, 'POST', {});
     assert.equal(checkpointRecovered.status, 'RECOVERED_CANDIDATE');
     assert.equal(checkpointRecovered.checkpointRoot, savedAuthorityRoot);
@@ -225,7 +285,7 @@ test('Reality Build carries the existing network compilation into a runnable loc
     assert.equal(resumedJoin.snapshot.stateRoot, savedCheckpoint.stateRoot);
     const resumedHealth = await requestJson(`${baseUrl}/network/authority/health`);
     assert.equal(resumedHealth.server.stateRoot, savedCheckpoint.stateRoot);
-    assert.equal(resumedJoin.nextInputSequence, immediate.input.inputSequence + 1);
+    assert.equal(resumedJoin.nextInputSequence, blueInput.input.inputSequence + 1);
     const resumedInput = await resumedClient.submitInput(command);
     assert.equal(resumedInput.input.inputSequence, resumedJoin.nextInputSequence);
     assert.equal(resumedInput.accepted, true);
@@ -260,7 +320,8 @@ test('Reality Build carries the existing network compilation into a runnable loc
     fs.rmSync(networkFile);
     assert.equal(verifyBuild(outputDir).valid, false);
   } finally {
-    if (child) {
+    if (peer?.connected) peer.disconnect();
+    if (child && child.exitCode === null && child.signalCode === null) {
       child.kill('SIGTERM');
       await new Promise(resolve => child.once('exit', resolve));
     }

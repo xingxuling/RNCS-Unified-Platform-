@@ -101,7 +101,7 @@ if(req.method==='GET'&&u.pathname==='/replay')return send(res,200,session.replay
 if(req.method==='POST'&&u.pathname==='/step')return send(res,200,session.step((await body(req)).input??{}));
 if(req.method==='POST'&&u.pathname==='/spatial-step'){const input=await body(req);return send(res,200,session.spatial.step({commands:input.commands??[]}));}
 ${networkRoutes}return send(res,404,{error:'NOT_FOUND'});}catch(error){return send(res,400,{error:error.code??'HEADLESS_SERVER_ERROR',message:error.message})}});
-server.listen(Number(process.env.PORT??4174),'127.0.0.1',()=>console.log('http://127.0.0.1:'+Number(process.env.PORT??4174)));
+server.listen(Number(process.env.PORT??4174),'127.0.0.1',()=>console.log('http://127.0.0.1:'+server.address().port));
 `;}
 
 export function buildWebRelease({project,request,identity,bakeDir,outRoot,assetManifest,publicAssetManifest,runtimeEvidence,assetDatabase}){
