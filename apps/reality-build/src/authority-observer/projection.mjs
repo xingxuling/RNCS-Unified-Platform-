@@ -1,6 +1,7 @@
 import {POSITION_SCALE} from '@taowind/reality-simulation-runtime/spatial-embodiment';
 import {projectSpatialEmbodiment, spatialEmbodimentSnapshotToVSRScene} from '@taowind/reality-simulation-runtime/spatial-embodiment-vsr';
 import {composeImportedSpatialScene} from '@taowind/visual-state-runtime/gltf-asset';
+import {renderSpatialReferencePixels} from '@taowind/visual-state-runtime/spatial-reality-3d';
 
 export function createAuthorityObserverView(snapshot) {
   const floor = snapshot.floorY / POSITION_SCALE;
@@ -27,7 +28,7 @@ export function createAuthorityObserverView(snapshot) {
   };
 }
 
-export function renderAuthorityObserver(snapshot, view, {width, height}, placements = []) {
+export function renderAuthorityObserver(snapshot, view, {width, height, output = 'png'}, placements = []) {
   const {x, y, z, scale} = view;
   let scene = spatialEmbodimentSnapshotToVSRScene(snapshot, {
     cameraPosition: [x + 7 * scale, y + 8 * scale, z + 9 * scale],
@@ -55,5 +56,10 @@ export function renderAuthorityObserver(snapshot, view, {width, height}, placeme
     }
     assetAttachments++;
   }
-  return {...projectSpatialEmbodiment(snapshot, {sceneOverride: scene, width, height, qualityTier: 'economy'}), assetAttachments};
+  const options = {width, height, qualityTier: 'economy'};
+  if (output === 'pixels') {
+    const frame = renderSpatialReferencePixels(scene, {...options, enableShadows: true});
+    return {...frame, sourceStateRoot: snapshot.stateRoot, frameVerified: true, assetAttachments};
+  }
+  return {...projectSpatialEmbodiment(snapshot, {...options, sceneOverride: scene}), assetAttachments};
 }

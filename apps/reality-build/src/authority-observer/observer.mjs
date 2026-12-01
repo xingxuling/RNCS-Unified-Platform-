@@ -96,14 +96,11 @@ async function refresh() {
     if (order > 0) {
       problem = 'Viewport unavailable';
       const view = current?.view ?? createAuthorityObserverView(snapshot);
-      const frame = renderAuthorityObserver(snapshot, view, {width: canvas.width, height: canvas.height}, assets.placements);
+      const frame = renderAuthorityObserver(snapshot, view, {width: canvas.width, height: canvas.height, output: 'pixels'}, assets.placements);
       if (!frame.frameVerified || frame.sourceStateRoot !== packet.stateRoot) throw new Error();
-      const bitmap = await createImageBitmap(new Blob([frame.png], {type: 'image/png'}));
-      try {
-        context.drawImage(bitmap, 0, 0);
-      } finally {
-        bitmap.close();
-      }
+      const {buffer, byteOffset, byteLength} = frame.pixels;
+      const rgba = new Uint8ClampedArray(buffer, byteOffset, byteLength);
+      context.putImageData(new ImageData(rgba, frame.width, frame.height), 0, 0);
       current = {tick: packet.tick, worldId: packet.worldId, stateRoot: packet.stateRoot, view};
       canvas.dataset.frameRoot = frame.framePlan.frameRoot;
       canvas.dataset.pixelRoot = frame.pixelRoot;
