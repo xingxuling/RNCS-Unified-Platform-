@@ -33,8 +33,18 @@ test('the observer reconstructs a consecutive delta from its last verified frame
 
   runtime.advanceServerTick({sessionId, ticks: 2});
   assert.deepEqual(await readDelta(runtime.pullDelta({sessionId}), view), {rejected: true});
-  const recovered = await render({packet: runtime.pullSnapshot({sessionId}), view, draw: true});
-  assert.equal(recovered.frame.stateRoot, runtime.pullSnapshot({sessionId}).stateRoot);
+  const latest = runtime.pullSnapshot({sessionId});
+  const base = {sessionId, baseTick: full.tick, baseStateRoot: full.stateRoot};
+  assert.equal(runtime.pullDeltaFrom({...base, baseStateRoot: latest.stateRoot}), null);
+  assert.equal(runtime.pullDeltaFrom({...base, baseTick: latest.tick}), null);
+  const gap = runtime.pullDeltaFrom(base);
+  assert.equal(gap.rsrDelta.fromTick, full.tick);
+  assert.equal(gap.rsrDelta.toTick, latest.tick);
+  assert.equal(gap.serverReceiptRoot, latest.serverReceiptRoot);
+  const recovered = await readDelta(gap, view);
+  const latestFrame = renderAuthorityObserver(latest.rsrSnapshot, view, size);
+  assert.equal(recovered.frame.stateRoot, latest.stateRoot);
+  assert.equal(recovered.frame.pixelRoot, latestFrame.pixelRoot);
   runtime.advanceServerTick({sessionId});
   assert.equal((await readDelta(runtime.pullDelta({sessionId}), view)).frame.stateRoot, runtime.pullSnapshot({sessionId}).stateRoot);
 });

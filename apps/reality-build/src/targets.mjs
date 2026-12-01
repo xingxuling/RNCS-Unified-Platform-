@@ -257,7 +257,19 @@ if(req.method==='POST'&&u.pathname==='/network/authority/join'){const input=awai
 if(req.method==='POST'&&u.pathname==='/network/authority/input'){const input=await body(req);await ensureNetworkAuthoritySession();return send(res,200,networkRuntime.submitInputPacket({sessionId:networkAuthoritySessionId,input:input.input??input}));}
 if(req.method==='POST'&&u.pathname==='/network/authority/tick'){const input=await body(req);await ensureNetworkAuthoritySession();const result=networkRuntime.advanceServerTick({sessionId:networkAuthoritySessionId,ticks:Math.max(1,Math.min(120,Number(input.ticks??1))),includeIntermediateAcknowledgements:true});observerEvents.publish(authorityRevision());return send(res,200,result);}
 if(req.method==='GET'&&u.pathname==='/network/authority/snapshot'){await ensureNetworkAuthoritySession();return serveAuthoritySnapshot(req,res);}
-if(req.method==='GET'&&u.pathname==='/network/authority/delta'){await ensureNetworkAuthoritySession();return send(res,200,networkRuntime.pullDelta({sessionId:networkAuthoritySessionId}));}
+if(req.method==='GET'&&u.pathname==='/network/authority/delta'){
+  const ticks=u.searchParams.getAll('base_tick'),roots=u.searchParams.getAll('base_state_root');
+  if(ticks.length===0&&roots.length===0){
+    await ensureNetworkAuthoritySession();
+    return send(res,200,networkRuntime.pullDelta({sessionId:networkAuthoritySessionId}));
+  }
+  const baseTick=Number(ticks[0]),baseStateRoot=roots[0];
+  if(ticks.length!==1||roots.length!==1||!/^(0|[1-9][0-9]*)$/.test(ticks[0])||!Number.isSafeInteger(baseTick)
+    ||!/^fnv1a64:[a-f0-9]{16}$/.test(baseStateRoot))return send(res,400,{error:'NETWORK_DELTA_BASE_INVALID'});
+  await ensureNetworkAuthoritySession();
+  const delta=networkRuntime.pullDeltaFrom({sessionId:networkAuthoritySessionId,baseTick,baseStateRoot});
+  return delta?send(res,200,delta):send(res,409,{error:'NETWORK_DELTA_BASE_UNAVAILABLE'});
+}
 if(req.method==='POST'&&u.pathname==='/network/authority/checkpoint'){await ensureNetworkAuthoritySession();const store=requireNetworkCheckpointStore(),checkpoint=networkRuntime.createCheckpoint({sessionId:networkAuthoritySessionId}),receipt=await store.save(checkpoint);return send(res,200,{status:'COMMITTED_CANDIDATE',checkpointRoot:checkpoint.checkpointRoot,tick:checkpoint.tick,receipt});}
 if(req.method==='POST'&&u.pathname==='/network/authority/recover'){const recovered=await networkAuthority.recover();if(recovered.status!=='RECOVERED')return send(res,409,{error:'NETWORK_CHECKPOINT_UNAVAILABLE',status:recovered.status,source:recovered.source,diagnostics:recovered.diagnostics});observerEvents.publish(authorityRevision());return send(res,200,{status:'RECOVERED_CANDIDATE',source:recovered.source,checkpointRoot:recovered.checkpoint.checkpointRoot,tick:recovered.checkpoint.tick,receipt:recovered.receipt,diagnostics:recovered.diagnostics});}
 `:'';

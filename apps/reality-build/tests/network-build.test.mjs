@@ -361,6 +361,28 @@ test('Reality Build boots a bundled headless target outside the workspace and re
     assert.equal(authorityClient.metrics().clientStateRoot, idleBatch.snapshot.stateRoot);
     assert.equal(authorityClient.metrics().syncStatus, 'synchronized');
 
+    const deltaUrl = `${baseUrl}/network/authority/delta`;
+    const deltaQuery = (baseTick, baseStateRoot) => new URLSearchParams({base_tick: baseTick, base_state_root: baseStateRoot});
+    assert.deepEqual(await requestJson(deltaUrl), idleBatch.delta);
+    const gap = await requestJson(`${deltaUrl}?${deltaQuery(authorityTick.tick, authorityTick.snapshot.stateRoot)}`);
+    assert.equal(gap.rsrDelta.fromTick, authorityTick.tick);
+    assert.equal(gap.rsrDelta.toTick, idleBatch.tick);
+    assert.equal(gap.previousRoot, authorityTick.snapshot.stateRoot);
+    assert.equal(gap.stateRoot, idleBatch.snapshot.stateRoot);
+    assert.equal(gap.serverReceiptRoot, idleBatch.receipt.networkReceiptRoot);
+    const adjacent = await requestJson(`${deltaUrl}?${deltaQuery(idleBatch.delta.rsrDelta.fromTick, idleBatch.delta.previousRoot)}`);
+    assert.deepEqual(adjacent, idleBatch.delta);
+    const mismatch = await fetch(`${deltaUrl}?${deltaQuery(authorityTick.tick, idleBatch.snapshot.stateRoot)}`);
+    assert.equal(mismatch.status, 409);
+    assert.equal((await mismatch.json()).error, 'NETWORK_DELTA_BASE_UNAVAILABLE');
+    for (const query of ['base_tick=0', 'base_state_root=fnv1a64:0000000000000000',
+      'base_tick=0&base_tick=0&base_state_root=fnv1a64:0000000000000000',
+      `${deltaQuery('9007199254740992', authorityTick.snapshot.stateRoot)}`]) {
+      const invalid = await fetch(`${deltaUrl}?${query}`);
+      assert.equal(invalid.status, 400, query);
+      assert.equal((await invalid.json()).error, 'NETWORK_DELTA_BASE_INVALID');
+    }
+
     const queued = await authorityClient.submitInput({ type: 'move', x: 1_000_000, z: 0 });
     assert.equal(queued.accepted, true);
     const inputBatch = await authorityClient.tick(3);

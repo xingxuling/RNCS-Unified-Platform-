@@ -190,6 +190,18 @@ export class ServerAuthoritativeWorld {
   pullSnapshot(reason='manual'){const previousTick=Math.max(0,this.lastSnapshot.tick-1),previousRoot=historyStateRoot(this.authorityHistory,previousTick);return makeSnapshotPacket(this.sessionId,this.lastSnapshot,this.getSnapshotRevision().serverReceiptRoot,reason,previousRoot??ZERO);}
   getSnapshotRevision(){return{tick:this.lastSnapshot.tick,stateRoot:this.lastSnapshot.stateRoot,serverReceiptRoot:this.receipts.at(-1)?.networkReceiptRoot??ZERO};}
   pullDelta(tick=this.rsrWorld.tick){return clone(this.deltas.get(tick)??makeDeltaPacket(this.sessionId,null,this.lastSnapshot,this.receipts.at(-1)?.networkReceiptRoot??ZERO));}
+  pullDeltaFrom(baseTick, baseStateRoot) {
+    const current = this.lastSnapshot;
+    if (!Number.isSafeInteger(baseTick) || baseTick < 0 || baseTick >= current.tick
+      || typeof baseStateRoot !== 'string' || historyStateRoot(this.authorityHistory, baseTick) !== baseStateRoot) return null;
+
+    const adjacent = this.deltas.get(current.tick);
+    if (adjacent?.rsrDelta?.fromTick === baseTick && adjacent.previousRoot === baseStateRoot) return clone(adjacent);
+
+    const base = this.authorityHistory.get(baseTick);
+    if (!base) return null;
+    return makeDeltaPacket(this.sessionId, base, current, this.getSnapshotRevision().serverReceiptRoot);
+  }
   pullObserverView(profile={}){return makeObserverRelevanceView(this.lastSnapshot,{sessionId:this.sessionId,...profile});}
   createRecoveryCandidate({playerId,reportedRoot,reason='severe-desync'}={}){const trusted=this.lastSnapshot,branch=createBranch({branch_id:`branch:network-recovery:${playerId}:${trusted.tick}`,label:'Network recovery',hypothesis:'Replay from last trusted snapshot without contaminating main session',operations:[{operation_id:'op:restore-snapshot',op:'set',path:'network.recovery.snapshotRoot',value:trusted.stateRoot,capability_id:'network.recovery.restore'}],constraints:{max_risk:2000},invariants:[{path:'network.recovery.snapshotRoot',operator:'eq',value:trusted.stateRoot,code:'TRUSTED_ROOT_REQUIRED'}],tags:['network-recovery','isolated']});const workspace=createWorkspace({reality_id:`reality:${this.sessionId}`,base_generation:trusted.tick,base_generation_root:hash(trusted.stateRoot),project_root:hash({sessionId:this.sessionId}),base_state:{network:{recovery:{snapshotRoot:reportedRoot}}},branches:[branch],metadata:{playerId,reason,receiptRoot:this.receipts.at(-1)?.networkReceiptRoot??ZERO}});const validation=validateWorkspace(workspace);const candidate={format:FORMATS.recovery,sessionId:this.sessionId,playerId,reason,status:validation.valid?'candidate':'invalid',trustedTick:trusted.tick,trustedStateRoot:trusted.stateRoot,reportedRoot,workspace,validation,recoveryRoot:hash({sessionId:this.sessionId,playerId,reason,trustedTick:trusted.tick,trustedStateRoot:trusted.stateRoot,reportedRoot,workspaceRoot:workspace.workspace_root})};this.recoveryCandidates.push(candidate);return candidate;}
   health(){return {status:this.status==='open'?'healthy':'closed',runtime_id:'rncs.network',version:NETWORK_VERSION,protocol:NETWORK_PROTOCOL,rsrAuthorityProtocol:RSR_AUTHORITY_PROTOCOL,sessionId:this.sessionId,tick:this.rsrWorld.tick,players:this.players.size,stateRoot:this.lastSnapshot.stateRoot,authoritativeWorldInstances:1,authorityHistoryTicks:this.authorityHistory.ticks().length,rejections:this.rejections.length,receipts:this.receipts.length};}
