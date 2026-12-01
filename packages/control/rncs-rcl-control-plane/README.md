@@ -14,6 +14,8 @@ RCL native self-host compiler 现在是该控制平面的生产编译权威；Ja
 
 包含 `set-listener` 的计划使用 profile `0.1.5`。用 `listener_id` 选择监听器，用 `position_x`、`position_y` 和 `position_z` 指定毫米坐标。可同时提供 `forward_x_q`、`forward_y_q` 和 `forward_z_q` 更新朝向，方向分量采用百万倍定点整数。省略三个方向分量时，监听器沿用当前朝向。
 
+包含 `move-character` 或 `jump-character` 的计划使用 profile `0.1.6`，由 `character_id` 选择 RSR 角色。移动需要 `direction_x_q`、`direction_y_q` 和 `direction_z_q` 三个定点分量，`speed_q` 是可选的非负移动速度倍率，`1000000` 表示默认速度。RSR 使用 XZ 平面方向控制移动。跳跃由 RSR 的接地判定和跳跃缓冲规则执行。
+
 ```bash
 npm test
 npm run demo

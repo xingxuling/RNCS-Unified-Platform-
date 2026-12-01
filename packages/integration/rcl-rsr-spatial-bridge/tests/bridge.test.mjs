@@ -426,3 +426,70 @@ test('native RCL changes a spatial listener at rooted candidate ticks', async ()
   downgraded.plan.source.rcl_physical_command_profile_root = RCL_PHYSICAL_COMMAND_PROFILE.root;
   assert.throws(() => lowerRclSpatialCommandPlan(downgraded),/RCL_SPATIAL_COMMAND_PLAN_PROFILE_COMMAND_UNSUPPORTED:set-listener/);
 });
+
+test('native RCL moves and jumps an authored character on the replay clock', async () => {
+  const source = `reality RclCharacterMovement {
+    facet rncs.world.world_id : Text = "world:rcl-rsr-spatial-bridge"
+    facet rncs.spatial.command.accelerate.type : Text = "move-character"
+    facet rncs.spatial.command.accelerate.id : Text = "command:walk"
+    facet rncs.spatial.command.accelerate.tick : Number = 2
+    facet rncs.spatial.command.accelerate.character_id : Text = "character:player"
+    facet rncs.spatial.command.accelerate.direction_x_q : Number = 1000000
+    facet rncs.spatial.command.accelerate.direction_y_q : Number = 0
+    facet rncs.spatial.command.accelerate.direction_z_q : Number = 0
+    facet rncs.spatial.command.accelerate.speed_q : Number = 500000
+    facet rncs.spatial.command.turn.type : Text = "move-character"
+    facet rncs.spatial.command.turn.id : Text = "command:turn"
+    facet rncs.spatial.command.turn.tick : Number = 6
+    facet rncs.spatial.command.turn.character_id : Text = "character:player"
+    facet rncs.spatial.command.turn.direction_x_q : Number = 0
+    facet rncs.spatial.command.turn.direction_y_q : Number = 0
+    facet rncs.spatial.command.turn.direction_z_q : Number = -1000000
+    facet rncs.spatial.command.jump.type : Text = "jump-character"
+    facet rncs.spatial.command.jump.id : Text = "command:jump"
+    facet rncs.spatial.command.jump.tick : Number = 10
+    facet rncs.spatial.command.jump.character_id : Text = "character:player"
+  }`;
+  const plan = await compileRclAuthorityPlan(source);
+  assert.equal(plan.physicalCommandProfile.version, '0.1.6');
+  assert.equal(plan.plan.source.rcl_physical_command_profile_root, plan.physicalCommandProfile.root);
+  const characterId = 'character:player';
+  const config = {...spatialConfig(), bodies: [{
+    id: 'avatar', kind: 'dynamic', position: {x:0,y:1000,z:0}, massQ:1_000_000, fixedRotation:true,
+    fixtures: [{id:'avatar:capsule',shape:{type:'capsule',radius:400,halfHeight:600}}],
+  }], characters: [{id:characterId,bodyId:'avatar',walkSpeed:3000,acceleration:30_000,jumpSpeed:6000}]};
+  const {session,lowering} = createRclSpatialRealityEngineSession({authorityPlan:plan,spatialConfig:config});
+  assert.deepEqual(lowering.commands, [
+    {id:'command:walk',tick:2,type:'move-character',characterId,direction:{x:1_000_000,y:0,z:0},speedQ:500_000},
+    {id:'command:jump',tick:10,type:'jump-character',characterId},
+    {id:'command:turn',tick:6,type:'move-character',characterId,direction:{x:0,y:0,z:-1_000_000}},
+  ]);
+  assert.equal(verifyEntityCommandBatch(lowering.kernel_command_batch), true);
+  assert.equal(verifyRclRsrSpatialLowering(JSON.parse(JSON.stringify(lowering))), true);
+  const initial = session.spatialSnapshot();
+  session.propose(createRclSpatialEngineProposalInput({authorityPlan:plan,snapshot:initial}));
+  const candidate = session.simulate();
+  assert.equal(session.spatialSnapshot().stateRoot, initial.stateRoot);
+  assert.equal(candidate.spatial.frameVerification.ok, true);
+  const replay = session.createReplayBundle({commands:lowering.commands,ticks:10,checkpointEvery:1});
+  assert.equal(verifySpatialReplayBundle(replay).valid, true);
+  const at = tick => replay.checkpoints.find(checkpoint => checkpoint.tick === tick).snapshot;
+  assert.equal(at(1).characters[0].grounded, true);
+  assert.equal(at(2).characters[0].desiredSpeedQ, 500_000);
+  assert.ok(at(5).bodies[0].position.x > 0);
+  assert.equal(at(6).characters[0].desiredSpeedQ, 1_000_000);
+  assert.ok(at(9).bodies[0].position.z < 0);
+  assert.equal(at(9).characters[0].grounded, true);
+  assert.ok(at(10).bodies[0].velocity.y > 0);
+  assert.equal(at(10).characters[0].grounded, false);
+  assert.equal(replaySpatialReplayBundle(replay).final_state_root, candidate.spatial.rsrAfterStateRoot);
+
+  const incomplete = source.replace(/    facet rncs\.spatial\.command\.accelerate\.direction_z_q[^\n]+\n/, '');
+  await assert.rejects(compileRclAuthorityPlan(incomplete), /RCL_RNCS_SPATIAL_COMMAND_DIRECTION_Z_INVALID:accelerate/);
+  await assert.rejects(compileRclAuthorityPlan(source.replace('speed_q : Number = 500000','speed_q : Number = -1')),
+    /RCL_RNCS_SPATIAL_COMMAND_SPEED_INVALID:accelerate/);
+  const downgraded = structuredClone(plan);
+  downgraded.physicalCommandProfile = RCL_PHYSICAL_COMMAND_PROFILE;
+  downgraded.plan.source.rcl_physical_command_profile_root = RCL_PHYSICAL_COMMAND_PROFILE.root;
+  assert.throws(() => lowerRclSpatialCommandPlan(downgraded), /RCL_SPATIAL_COMMAND_PLAN_PROFILE_COMMAND_UNSUPPORTED:move-character/);
+});
