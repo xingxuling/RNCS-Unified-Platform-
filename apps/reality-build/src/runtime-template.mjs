@@ -278,6 +278,13 @@ window.__RNCS_GAME__.spatial3dWorkingSetSnapshot=()=>({observerPosition:[...spat
 window.__RNCS_GAME__.spatial3dAssetSnapshot=()=>({bindingCount:spatial3dAssetBindings.length,bindingRoot:spatial3dAssetBindingRoot||null,importFailedCount:spatial3dAssetImportFailedCount,receiptRoot:spatial3dAssetReceipt?.receiptRoot??null,readyCount:spatial3dAssetReceipt?.readyAssetIds?.length??0,transitionRoot:spatial3dAssetTransition?.root??null,releasedAssetIds:spatial3dAssetTransition?.releasedAssetIds??[],evictedAssetIds:spatial3dAssetTransition?.evictedAssetIds??[],cache:spatial3dAssetCache?.inspect?.()??null,error:spatial3dAssetError});
 window.__RNCS_GAME__.spatial3dFrameDiagnostics=()=>spatial3dFramePlan?{stats:spatial3dFramePlan.stats,streaming:spatial3dFramePlan.streaming??null}:null;
 window.__RNCS_GAME__.spatial3dReceiptSnapshot=()=>spatial3dReceipt?{format:spatial3dReceipt.format,frameRoot:spatial3dReceipt.frameRoot,receiptRoot:spatial3dReceipt.receiptRoot,drawCalls:spatial3dReceipt.drawCalls,triangles:spatial3dReceipt.triangles,submitted:spatial3dReceipt.submitted,deviceLost:spatial3dReceipt.deviceLost}:null;
+if (build.target === 'web-release' && window.isSecureContext && /^https?:$/.test(window.location.protocol) && navigator.serviceWorker) {
+  window.addEventListener('load', () => {
+    void navigator.serviceWorker.register('./service-worker.js').catch(error => {
+      console.warn('Reality Build service worker registration failed', error);
+    });
+  }, {once: true});
+}
 })();`}
 
 export function renderIndexHtml({title,inline=false,runtimeSource='',rsrRuntimeSource='',spatial3dRuntimeSource='',gpuRuntimeSource='',uiInputRuntimeSource='',gameSource='',payload=null,manifestPath='manifest.webmanifest'}){

@@ -8,7 +8,15 @@ test('Web Release 有 VSR WebGPU 运行时',()=>{assert.ok(fs.existsSync(path.jo
 test('Web Release 有 RSR 空间运行时',()=>{assert.ok(fs.existsSync(path.join(out,'web-release','rsr-runtime.js')));assert.match(fs.readFileSync(path.join(out,'web-release','rsr-runtime.js'),'utf8'),/SpatialEmbodimentWorld/)});
 test('Web Release 有 VSR 3D 浏览器运行时',()=>{assert.ok(fs.existsSync(path.join(out,'web-release','spatial3d-runtime.js')));assert.match(fs.readFileSync(path.join(out,'web-release','spatial3d-runtime.js'),'utf8'),/VSRSpatialWebGPUExecutor/)});
 test('Web Release 有 Studio UI/Input 浏览器运行时',()=>{assert.ok(fs.existsSync(path.join(out,'web-release','ui-input-runtime.js')));assert.match(fs.readFileSync(path.join(out,'web-release','ui-input-runtime.js'),'utf8'),/__RNCSUIInput__/)});
-test('Web Release 有 Service Worker',()=>{const file=path.join(out,'web-release','service-worker.js');assert.ok(fs.existsSync(file));assert.match(fs.readFileSync(file,'utf8'),/spatial-replay-bundle\.json/)});
+test('Web Release registers a service worker with unique offline resource URLs', () => {
+  const release = path.join(out, 'web-release');
+  const worker = fs.readFileSync(path.join(release, 'service-worker.js'), 'utf8');
+  const resources = JSON.parse(/^const files = (.+);$/m.exec(worker)[1]);
+  assert.ok(resources.includes('./spatial-replay-bundle.json'));
+  assert.equal(new Set(resources).size, resources.length);
+  assert.match(worker, /caches\.open\(cacheName\)\.then\(cache => cache\.match/);
+  assert.match(fs.readFileSync(path.join(release, 'game.js'), 'utf8'), /navigator\.serviceWorker\.register/);
+});
 test('Web Release 有 PWA 清单',()=>assert.ok(fs.existsSync(path.join(out,'web-release','manifest.webmanifest'))));
 test('Web Release 有本地启动器',()=>assert.ok(fs.existsSync(path.join(out,'web-release','启动本地预览.bat'))));
 test('Web Release 携带空间、3D、回放与 GPU 证据',()=>{for(const file of ['spatial-initial-snapshot.json','spatial-world.json','spatial-scene.json','spatial-frame-plan.json','spatial-snapshot.json','spatial-causal-delta.json','spatial-runtime.manifest.json','spatial-replay-bundle.json','spatial-replay-result.json','gpu-frame-plan.json','gpu-frame-summary.json','gpu-viewport.manifest.json'])assert.ok(fs.existsSync(path.join(out,'web-release',file)))});
