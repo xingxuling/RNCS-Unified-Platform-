@@ -28,6 +28,20 @@ test('universal projection can target 3D asset morphology',()=>{const projection
 test('candidate composes all four concepts with RNCS authority isolation',()=>{const candidate=compileGenerativeMorphogenesisCandidate({graph:{text:'CentralTower supports WorldTree.',entities:['CentralTower','WorldTree']},attributes:fiveD(),complexity:machine(),diffusion:diffusionPlan(),target:'urrf-2d'});const verification=verifyGenerativeMorphogenesisCandidate(candidate);assert.equal(verification.valid,true,verification.errors.join(','));assert.equal(candidate.authority.generated_geometry_authoritative,false);assert.equal(candidate.authority.canonical_state_mutated,false);assert.equal(candidate.acceptance.five_dimensions_exact,true);});
 test('candidate root detects tampering',()=>{const candidate=compileGenerativeMorphogenesisCandidate({graph:{text:'A contains B.',entities:['A','B'],relations:[{source:'A',target:'B',relation:'contains'}]},attributes:fiveD(),complexity:machine(),diffusion:diffusionPlan()});const tampered=structuredClone(candidate);tampered.authority.authoritative=true;const verification=verifyGenerativeMorphogenesisCandidate(tampered);assert.equal(verification.valid,false);assert.ok(verification.errors.includes('AUTHORITATIVE_FALSE'));assert.ok(verification.errors.includes('ROOT'));});
 
+test('explicit graph relations reference authored IDs and skip absent endpoints', () => {
+  const graph = compileTextGraphIntent({
+    text: '在场景中布置主塔与灯。',
+    entities: [{id: 'world:tower', label: '主塔'}, {id: 'world:light', label: '灯'}],
+    relations: [
+      {from: 'world:tower', to: 'world:light', type: 'supports'},
+      {source: '缺少目标的节点', relation: 'supports'}
+    ]
+  });
+  assert.deepEqual(graph.nodes.map(node => node.node_id), ['world:tower', 'world:light']);
+  assert.deepEqual(graph.edges.map(edge => [edge.source, edge.target]), [['world:tower', 'world:light']]);
+  assert.throws(() => compileTextGraphIntent({text: '节点', entities: [{id: 'same'}, {id: 'same'}]}), /GRAPH_REFERENCES_INVALID/);
+});
+
 test('candidate verification requires outer and nested roots and candidate authority', () => {
   const input = {graph: 'A contains B.', attributes: fiveD(), complexity: machine(), diffusion: diffusionPlan()};
   const {candidate_root, ...candidate} = compileGenerativeMorphogenesisCandidate(input);
@@ -39,6 +53,11 @@ test('candidate verification requires outer and nested roots and candidate autho
   assert.throws(() => compileGenerativeMorphogenesisCandidate({...input, graph: candidate.graph}), /GMF_CANDIDATE_INVALID:GRAPH/);
 
   const {graph_root, ...graph} = candidate.graph;
+  graph.edges[0].target = 'missing';
+  candidate.graph = {...graph, graph_root: canonicalRoot(graph)};
+  assert.ok(verifyGenerativeMorphogenesisCandidate({...candidate, candidate_root: canonicalRoot(candidate)})
+    .errors.includes('GRAPH'));
+
   graph.authority.authoritative = true;
   candidate.graph = {...graph, graph_root: canonicalRoot(graph)};
   assert.ok(verifyGenerativeMorphogenesisCandidate({...candidate, candidate_root: canonicalRoot(candidate)})

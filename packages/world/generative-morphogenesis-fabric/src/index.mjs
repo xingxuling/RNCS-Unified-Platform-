@@ -71,14 +71,31 @@ const RELATION_PATTERNS = [
 ];
 
 function cleanFragment(value) {
-  return String(value).replace(/^(一座|一个|一名|一位|一条|巨大的|巨大|未来的|未来|中央的|中央|发光的|发光|的)+/g,'').replace(/(上方|上|中央|前景|左前景|顶端)$/g,'').trim();
+  return String(value ?? '').trim().replace(/^(一座|一个|一名|一位|一条|巨大的|巨大|未来的|未来|中央的|中央|发光的|发光|的)+/g,'').replace(/(上方|上|中央|前景|左前景|顶端)$/g,'').trim();
 }
 
 function ensureNode(nodes, label, type='entity') {
+  const exact = nodes.find(node => node.label === String(label ?? '').trim());
+  if (exact) return exact;
   const cleaned = cleanFragment(label); if (!cleaned) return null;
   let found = nodes.find(node => node.label === cleaned);
   if (!found) { found = normalizeEntity({label:cleaned,type}, nodes.length); nodes.push(found); }
   return found;
+}
+
+function resolveRelationNode(nodes, endpoint, type) {
+  const id = String(endpoint ?? '').trim();
+  return nodes.find(node => node.node_id === id) ?? ensureNode(nodes, endpoint, type);
+}
+
+function hasGraphReferences(graph) {
+  if (!Array.isArray(graph.nodes) || !Array.isArray(graph.edges)) return false;
+  const nodeIds = new Set(graph.nodes.map(node => node?.node_id));
+  const edgeIds = new Set(graph.edges.map(edge => edge?.edge_id));
+  return nodeIds.size === graph.nodes.length && edgeIds.size === graph.edges.length
+    && graph.nodes.every(node => typeof node?.node_id === 'string' && node.node_id.length > 0)
+    && graph.edges.every(edge => typeof edge?.edge_id === 'string' && edge.edge_id.length > 0
+      && nodeIds.has(edge.source) && nodeIds.has(edge.target));
 }
 
 function finite01(value) { const n=Number(value); fail(Number.isFinite(n),'GMF_NUMBER_REQUIRED'); return Math.max(0,Math.min(1,n)); }
@@ -89,7 +106,13 @@ export function compileTextGraphIntent(input={}) {
   const graphId = normalizeId(value.graph_id ?? value.id, `graph.${digest(text).slice(0,12)}`);
   const nodes = arr(value.entities).map(normalizeEntity); const edges=[];
   for (const hint of arr(value.relations)) {
-    const h=rec(hint); const source=ensureNode(nodes,h.source ?? h.from,h.source_type); const target=ensureNode(nodes,h.target ?? h.to,h.target_type); if(!source||!target) continue;
+    const h=rec(hint);
+    const sourceEndpoint = h.source ?? h.from;
+    const targetEndpoint = h.target ?? h.to;
+    if (!String(sourceEndpoint ?? '').trim() || !String(targetEndpoint ?? '').trim()) continue;
+    const source = resolveRelationNode(nodes, sourceEndpoint, h.source_type);
+    const target = resolveRelationNode(nodes, targetEndpoint, h.target_type);
+    if (!source || !target) continue;
     edges.push({edge_id:normalizeId(h.edge_id,`edge.${edges.length}.${slug(h.relation ?? h.type ?? 'related')}`),source:source.node_id,target:target.node_id,relation:String(h.relation ?? h.type ?? 'related_to'),weight:finite01(h.weight ?? 1),provenance:{source:'explicit-relation',...clone(rec(h.provenance))}});
   }
   for (const entry of RELATION_PATTERNS) for (const pattern of entry.patterns) {
@@ -103,6 +126,7 @@ export function compileTextGraphIntent(input={}) {
   for (const term of arr(value.key_entities)) ensureNode(nodes,term); fail(nodes.length>0,'GMF_GRAPH_NO_ENTITIES');
   const constraints=arr(value.constraints).map((constraint,index)=>{const c=typeof constraint==='string'?{expression:constraint}:rec(constraint); return {constraint_id:normalizeId(c.constraint_id ?? c.id,`constraint.${index}`),expression:String(c.expression ?? c.rule ?? '').trim(),strength:finite01(c.strength ?? 1),kind:String(c.kind ?? 'semantic'),provenance:clone(rec(c.provenance))};}).filter(item=>item.expression);
   const graph={format:GMF_GRAPH_FORMAT,version:GMF_VERSION,graph_id:graphId,source_text:text,nodes,edges,constraints,authority:authorityEnvelope()};
+  fail(hasGraphReferences(graph), 'GMF_GRAPH_REFERENCES_INVALID');
   return {...graph,graph_root:digest(graph)};
 }
 
@@ -297,7 +321,7 @@ export function verifyGenerativeMorphogenesisCandidate(candidate) {
   if (authority.rncs_authority_required_for_commit !== true
       || authority.source_graph_authoritative !== false
       || authority.generated_geometry_authoritative !== false) errors.push('AUTHORITY');
-  if (graph.format !== GMF_GRAPH_FORMAT || !hasSealedRoot(graph, 'graph_root')) errors.push('GRAPH');
+  if (graph.format !== GMF_GRAPH_FORMAT || !hasGraphReferences(graph) || !hasSealedRoot(graph, 'graph_root')) errors.push('GRAPH');
   if (arr(attributes.dimensions).length !== 5) errors.push('FIVE_DIMENSIONS');
   if (attributes.format !== GMF_5D_FORMAT || !hasSealedRoot(attributes, 'model_root')) errors.push('ATTRIBUTES');
   if (complexity.format !== GMF_COMPLEXITY_FORMAT || !hasSealedRoot(complexity, 'machine_root')) errors.push('COMPLEXITY');
