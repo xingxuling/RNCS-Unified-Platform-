@@ -1,4 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import path from 'node:path';import fs from 'node:fs';import os from 'node:os';import {fileURLToPath} from 'node:url';
+import {createHash} from 'node:crypto';
 import {normalizeBuildRequest,buildProject,readJson} from '../src/index.mjs';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..'),projectFile=path.join(root,'examples','冰境试炼.unified-project.json');
 const out=fs.mkdtempSync(path.join(os.tmpdir(),'reality-targets-'));const built=buildProject(normalizeBuildRequest({project_file:projectFile,output_dir:out,targets:['web-release','web-single','windows-portable','android-project','headless-server','replay-bundle'],spatial_trace:[[{id:'target-replay-move',type:'move-character',characterId:'subject:player',direction:{x:1000000,y:0,z:0}}]],app:{app_id:'com.taowind.targets',title:'目标验收',version_name:'1.2.3',version_code:12}}));
@@ -12,8 +13,14 @@ test('Web Release registers a service worker with unique offline resource URLs',
   const release = path.join(out, 'web-release');
   const worker = fs.readFileSync(path.join(release, 'service-worker.js'), 'utf8');
   const resources = JSON.parse(/^const files = (.+);$/m.exec(worker)[1]);
+  const integrity = JSON.parse(/^const integrity = (.+);$/m.exec(worker)[1]);
   assert.ok(resources.includes('./spatial-replay-bundle.json'));
   assert.equal(new Set(resources).size, resources.length);
+  assert.deepEqual(Object.keys(integrity), resources);
+  for (const resource of resources) {
+    const file = path.join(release, resource === './' ? 'index.html' : resource);
+    assert.equal(integrity[resource], `sha256-${createHash('sha256').update(fs.readFileSync(file)).digest('base64')}`);
+  }
   assert.match(worker, /caches\.open\(cacheName\)\.then\(cache => cache\.match/);
   assert.match(fs.readFileSync(path.join(release, 'game.js'), 'utf8'), /navigator\.serviceWorker\.register/);
 });

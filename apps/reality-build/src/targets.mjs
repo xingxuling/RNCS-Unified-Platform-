@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {ensureDir,emptyDir,writeJson,fileManifest,seal,safeName,copyFileDeterministic,BuildError,sha256File} from './canonical.mjs';
+import {ensureDir,emptyDir,writeJson,fileManifest,seal,safeName,copyFileDeterministic,BuildError,sha256File,rootHash} from './canonical.mjs';
 import {assetRuntimeMap,copyBakedAssets,writeAssetDatabaseEvidence,assetDatabasePayload} from './assets.mjs';
 import {runtimeEvidenceSummary} from './runtime-evidence.mjs';
 import {materializeSpatialAssetPayloads,writeSpatialAssetPayloadManifest} from './presentation-assets.mjs';
@@ -144,14 +144,20 @@ ${networkRoutes}return send(res,404,{error:'NOT_FOUND'});}catch(error){return se
 server.listen(Number(process.env.PORT??4174),'127.0.0.1',()=>console.log('http://127.0.0.1:'+server.address().port));
 `;}
 
-function webServiceWorkerSource(buildKey, files) {
+function webServiceWorkerSource(buildKey, directory, files) {
+  const integrity = Object.fromEntries([...new Set(files)].map(file => {
+    const target = path.join(directory, file === './' ? 'index.html' : file);
+    return [file, `sha256-${Buffer.from(sha256File(target), 'hex').toString('base64')}`];
+  }));
+  const precacheRoot = rootHash(integrity);
   return `const scope = self.registration.scope;
 const cachePrefix = 'rncs-reality-build:' + encodeURIComponent(scope) + ':';
-const cacheName = cachePrefix + ${JSON.stringify(buildKey)};
-const files = ${JSON.stringify([...new Set(files)])};
+const cacheName = cachePrefix + ${JSON.stringify(`${buildKey}:${precacheRoot}`)};
+const files = ${JSON.stringify(Object.keys(integrity))};
+const integrity = ${JSON.stringify(integrity)};
 
 self.addEventListener('install', event => {
-  const requests = files.map(file => new Request(new URL(file, scope), {cache: 'reload'}));
+  const requests = files.map(file => new Request(new URL(file, scope), {cache: 'reload', integrity: integrity[file]}));
   event.waitUntil(caches.open(cacheName).then(cache => cache.addAll(requests)));
 });
 
@@ -184,7 +190,7 @@ export function buildWebRelease({project,request,identity,bakeDir,outRoot,assetM
   writeText(path.join(dir,'index.html'),renderIndexHtml({title:request.app.title,inline:false}));
   writeJson(path.join(dir,'manifest.webmanifest'),{name:request.app.title,short_name:request.app.title.slice(0,12),id:request.app.app_id,start_url:'./index.html',display:request.app.fullscreen?'fullscreen':'standalone',orientation:request.app.orientation,background_color:'#071426',theme_color:'#071426',version:request.app.version_name});
   const precacheFiles = ['./','./index.html','./runtime.js','./rsr-runtime.js','./spatial3d-runtime.js','./vsr-runtime.js','./ui-input-runtime.js','./game.js','./build-data.js','./manifest.webmanifest',...(payload.ui_input_runtime?['./ui-input.manifest.json']:[]),'./runtime-evidence.json','./runtime-timeline.json','./runtime-replay.json','./runtime-checkpoint.json','./spatial-initial-snapshot.json','./spatial-world.json','./spatial-scene.json','./spatial-frame-plan.json','./spatial-snapshot.json','./spatial-causal-delta.json','./spatial-runtime.manifest.json',...(runtimeEvidence?.spatial_replay_bundle?['./spatial-replay-bundle.json','./spatial-replay-result.json']:[]),'./gpu-frame-plan.json','./gpu-frame-summary.json','./gpu-viewport.manifest.json',...(runtimeEvidence?.navigation_manifest?['./tilemap-navigation.manifest.json']:[]),...(presentationAssets?['./spatial-asset-payload-manifest.json',...presentationAssets.files.map(file=>'./'+file)]:[]),...Object.values(assetManifest.records).flatMap(r=>r.files.map(f=>'./'+f.store_path))];
-  writeText(path.join(dir,'service-worker.js'), webServiceWorkerSource(identity.build_key, precacheFiles));
+  writeText(path.join(dir,'service-worker.js'), webServiceWorkerSource(identity.build_key, dir, precacheFiles));
   writeText(path.join(dir,'serve.mjs'),`import http from'node:http';import fs from'node:fs';import path from'node:path';import{fileURLToPath}from'node:url';const root=path.dirname(fileURLToPath(import.meta.url)),mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.json':'application/json; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.wav':'audio/wav','.mp3':'audio/mpeg','.ogg':'audio/ogg','.glb':'model/gltf-binary','.gltf':'model/gltf+json'};http.createServer((q,s)=>{const u=new URL(q.url,'http://x'),p=path.join(root,u.pathname==='/'?'index.html':u.pathname);if(!p.startsWith(root)||!fs.existsSync(p)){s.writeHead(404);return s.end('404')}s.setHeader('Content-Type',mime[path.extname(p)]||'application/octet-stream');fs.createReadStream(p).pipe(s)}).listen(4173,'127.0.0.1',()=>console.log('http://127.0.0.1:4173'));\n`);
   writeText(path.join(dir,'启动本地预览.bat'),'@echo off\r\nchcp 65001 >nul\r\ncd /d "%~dp0"\r\nwhere node >nul 2>nul || (echo 缺少 Node.js，亦可直接部署此目录。 & pause & exit /b 1)\r\nnode serve.mjs\r\n');
   writeText(path.join(dir,'start-local-preview.sh'),'#!/usr/bin/env sh\ncd "$(dirname "$0")"\nnode serve.mjs\n');fs.chmodSync(path.join(dir,'start-local-preview.sh'),0o755);
