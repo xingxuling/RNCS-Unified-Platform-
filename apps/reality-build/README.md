@@ -201,7 +201,7 @@ const candidate = createSpatialPresentationCandidate({
 });
 ```
 
-镜头选择使用场景已有的变换和焦距。镜头插值以及时间线编辑各有独立的实现范围。
+镜头默认使用场景已有的位置和镜头参数。若片段需要运动，在 `payload.camera_motion` 中为 `translation`、`fov_y_degrees` 或 `ortho_height` 提供关键帧，例如 `translation: [{time_seconds: 0, value: [0, 2, 6]}, {time_seconds: 1, value: [2, 2, 6]}]`。时间相对于片段起点，关键帧之间按固定 tick 线性插值。透视镜头可改变视野角，正交镜头可改变取景高度。
 
 ### 固定 tick 动画播放
 

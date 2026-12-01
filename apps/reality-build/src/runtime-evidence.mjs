@@ -4,7 +4,7 @@ import {compileSpatialFrame,verifySpatialFrame} from '@taowind/visual-state-runt
 import {resolveSpatialAssetStreaming} from '@taowind/visual-state-runtime/spatial-asset-streaming';
 import {clone,rootHash,seal} from './canonical.mjs';
 import {selectBuildWorldBodyEventPlan} from './world-body-candidate.mjs';
-import {verifySpatialSequenceCameraPlayback} from './sequence-camera-playback.mjs';
+import {applySequenceCameraPose,sampleSequenceCameraPose,verifySpatialSequenceCameraPlayback} from './sequence-camera-playback.mjs';
 import {verifySpatialSequenceAudioPlayback} from './sequence-audio-playback.mjs';
 import {verifySpatialSequenceAnimationPlayback} from './presentation-candidate.mjs';
 import {selectSequencePlaybackCut,sequenceAnimationPlaybackOptions,sequencePlaybackSourcesMatch} from './sequence-playback-clock.mjs';
@@ -113,7 +113,9 @@ export function compileBoundPresentationScene(project,snapshot,fallbackScene,fal
   const cameraCut = selectSequencePlaybackCut(playback, tick);
   const animationCut = selectSequencePlaybackCut(animationPlayback, tick);
   const selectedCameraId = playback ? cameraCut?.camera_binding?.camera_id ?? playback.default_camera_id : spec.sequence_frame_projection?.camera_binding?.camera_id;
-  const scene=sequenceCameraScene(bindPresentationScene(spec.scene,snapshot,spec.bindings),selectedCameraId);
+  const cameraPose = sampleSequenceCameraPose(cameraCut?.camera_binding, tick, playback?.step_hz);
+  const boundScene = bindPresentationScene(spec.scene,snapshot,spec.bindings);
+  const scene = cameraPose ? applySequenceCameraPose(boundScene, selectedCameraId, cameraPose) : sequenceCameraScene(boundScene, selectedCameraId);
   const assetStreaming=presentationAssetStreaming(scene);
   const animationOptions = animationPlayback ? sequenceAnimationPlaybackOptions(animationPlayback, tick, animationCut)
     : spec.sequence_frame_projection ? sequenceFrameAnimationOptions(spec.sequence_frame_projection) : presentationAnimationOptions(spec.animation_policy, tick);

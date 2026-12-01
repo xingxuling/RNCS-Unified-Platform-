@@ -291,6 +291,46 @@ test('a camera clip active through the Sequence endpoint releases the camera on 
   }
 });
 
+test('authored camera translation and projection interpolate at fixed ticks and release the base camera', () => {
+  const scene = createSpatialShowcaseScene();
+  const baseCamera = structuredClone(scene.cameras[0]);
+  const frameKeys = (start, end) => [{time_seconds: 0, value: start}, {time_seconds: .2, value: end}];
+  const cameraMotion = {translation: frameKeys([0, 2, 6], [3, 1, 5]), fov_y_degrees: frameKeys(45, 75)};
+  const raw = {sequence_id: 'sequence:camera-motion', duration: .4, tracks: [{
+    track_id: 'camera', type: 'camera', clips: [{clip_id: 'travel', start: .075, duration: .2,
+      payload: {camera_id: baseCamera.id, camera_motion: cameraMotion}}],
+  }]};
+  const sequence = normalizeSequence(raw);
+  const playback = createSpatialSequenceCameraPlayback({scene, sequence});
+  assert.deepEqual(playback.cuts.map(cut => [cut.tick, cut.camera_binding?.clip_id ?? null]), [[0, null], [5, 'travel'], [17, null]]);
+  const candidate = createSpatialPresentationCandidate({projectRoot: 'project:camera-motion', scene, source: {kind: 'studio-sequence'}, sequenceCameraPlayback: playback});
+  assert.equal(verifySpatialPresentationCandidate(JSON.parse(JSON.stringify(candidate))),true);
+  const compile = tick => compileBoundPresentationScene({}, {tick, stepHz: 60, bodies: []}, null, null, candidate);
+  for (const tick of [4, 5, 10, 16, 17, 30]) {
+    const actual = compile(tick);
+    const camera = actual.scene.cameras[0];
+    assert.equal(actual.frame_plan.camera.id, baseCamera.id);
+    const frame = evaluateSequence(sequence, tick / 60, {previousTime: tick / 60});
+    const clip = frame.presentation_state[0];
+    if (!clip) {
+      assert.deepEqual(camera, baseCamera);
+      continue;
+    }
+    const progress = clip.local_time / .2;
+    const translation = [3 * progress, 2 - progress, 6 - progress];
+    for (let axis = 0; axis < 3; axis++) assert.ok(Math.abs(camera.transform.translation[axis] - translation[axis]) < 1e-12);
+    assert.ok(Math.abs(camera.fovYDeg - (45 + 30 * progress)) < 1e-12);
+  }
+  assert.notEqual(compile(5).frame_plan.frameRoot, compile(10).frame_plan.frameRoot);
+  assert.deepEqual(scene.cameras[0], baseCamera);
+  const orthographic = {...scene, cameras: [{...baseCamera, projection: 'orthographic', orthoHeight: 6}]};
+  assert.throws(() => createSpatialSequenceCameraPlayback({scene: orthographic, sequence}), {code: 'SEQUENCE_CAMERA_MOTION_PROJECTION_MISMATCH'});
+  raw.tracks[0].clips[0].payload.camera_motion = {ortho_height: frameKeys(4, 8)};
+  assert.equal(verifySpatialSequenceCameraPlayback(createSpatialSequenceCameraPlayback({scene: orthographic, sequence: normalizeSequence(raw)}), orthographic), true);
+  raw.tracks[0].clips[0].payload.camera_motion.ortho_height.reverse();
+  assert.throws(() => createSpatialSequenceCameraPlayback({scene: orthographic, sequence: normalizeSequence(raw)}), {code: 'SEQUENCE_CAMERA_MOTION_TIME_INVALID'});
+});
+
 test('Studio playback matches independently evaluated layers across overlap, gaps and sequence endpoints', () => {
   const scene = createSpatialShowcaseScene();
   const node = scene.nodes.find(entry => entry.meshId);

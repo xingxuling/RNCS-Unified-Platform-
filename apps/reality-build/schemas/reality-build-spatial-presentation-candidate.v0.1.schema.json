@@ -122,7 +122,8 @@
                       "properties": {
                         "track_id": {"type": "string", "minLength": 1},
                         "clip_id": {"type": "string", "minLength": 1},
-                        "camera_id": {"type": "string", "minLength": 1}
+                        "camera_id": {"type": "string", "minLength": 1},
+                        "motion": {"$ref": "#/$defs/sequenceCameraMotion"}
                       },
                       "additionalProperties": false
                     }
@@ -227,6 +228,47 @@
   },
   "additionalProperties": true,
   "$defs": {
+    "sequenceCameraMotion": {
+      "type": "object",
+      "required": ["start_seconds"],
+      "minProperties": 2,
+      "properties": {
+        "start_seconds": {"type": "number"},
+        "translation": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["time_seconds", "value"],
+            "properties": {
+              "time_seconds": {"type": "number", "minimum": 0},
+              "value": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}}
+            },
+            "additionalProperties": false
+          }
+        },
+        "fov_y_degrees": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/sequenceCameraScalarKey"}
+        },
+        "ortho_height": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/sequenceCameraScalarKey"}
+        }
+      },
+      "additionalProperties": false
+    },
+    "sequenceCameraScalarKey": {
+      "type": "object",
+      "required": ["time_seconds", "value"],
+      "properties": {
+        "time_seconds": {"type": "number", "minimum": 0},
+        "value": {"type": "number", "exclusiveMinimum": 0}
+      },
+      "additionalProperties": false
+    },
     "studioSequence": {
       "type": "object",
       "required": ["format", "version", "sequence_id", "title", "fps", "duration", "tracks", "sequence_root"],
