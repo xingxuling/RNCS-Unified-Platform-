@@ -1,5 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import path from 'node:path';import fs from 'node:fs';import os from 'node:os';import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
 import {normalizeBuildRequest,buildProject,readJson} from '../src/index.mjs';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..'),projectFile=path.join(root,'examples','冰境试炼.unified-project.json');
 const out=fs.mkdtempSync(path.join(os.tmpdir(),'reality-targets-'));const built=buildProject(normalizeBuildRequest({project_file:projectFile,output_dir:out,targets:['web-release','web-single','windows-portable','android-project','headless-server','replay-bundle'],spatial_trace:[[{id:'target-replay-move',type:'move-character',characterId:'subject:player',direction:{x:1000000,y:0,z:0}}]],app:{app_id:'com.taowind.targets',title:'目标验收',version_name:'1.2.3',version_code:12}}));
@@ -49,4 +50,14 @@ test('所有目标根唯一',()=>assert.equal(new Set(built.targets.map(x=>x.tar
 test('Android 工程有一键构建脚本',()=>assert.ok(fs.existsSync(path.join(out,'android-project','构建调试APK.bat'))));
 test('Android 工程声明自动构建脚本',()=>{const m=readJson(path.join(out,'android-project','android-build-manifest.json'));assert.equal(m.automatic_build_script,true)});
 test('Headless server exposes behavior, spatial, and GPU runtime evidence',()=>{assert.ok(fs.existsSync(path.join(out,'headless-server','server.mjs')));assert.ok(fs.existsSync(path.join(out,'headless-server','runtime-replay.json')));assert.ok(fs.existsSync(path.join(out,'headless-server','spatial-runtime.manifest.json')));assert.ok(fs.existsSync(path.join(out,'headless-server','gpu-frame-plan.json')));assert.match(fs.readFileSync(path.join(out,'headless-server','server.mjs'),'utf8'),/spatial-step/);assert.ok(fs.existsSync(path.join(out,'headless-server','server-manifest.json')))});
-test('Replay bundle exposes executable verifier and spatial replay artifacts',()=>{assert.ok(fs.existsSync(path.join(out,'replay-bundle','verify-replay.mjs')));const m=readJson(path.join(out,'replay-bundle','replay-manifest.json'));assert.equal(m.entry,'verify-replay.mjs');assert.equal(m.runtime_evidence.deterministic,true);assert.ok(m.files.includes('spatial-replay-bundle.json'));assert.ok(fs.existsSync(path.join(out,'replay-bundle','spatial-replay-result.json')))});
+test('Replay bundle verifies its spatial trace with Node outside the workspace', () => {
+  const dir=path.join(out,'replay-bundle');
+  assert.equal(fs.existsSync(path.join(dir,'node_modules')),false);
+  assert.ok(fs.existsSync(path.join(dir,'spatial-replay-bundle.json')));
+  assert.ok(fs.existsSync(path.join(dir,'spatial-replay-result.json')));
+  const manifest=readJson(path.join(dir,'replay-manifest.json'));
+  const runtime=fs.readFileSync(path.join(dir,manifest.runtime_bundle.entry));
+  assert.equal(createHash('sha256').update(runtime).digest('hex'),manifest.runtime_bundle.sha256);
+  const result=execFileSync(process.execPath,['verify-replay.mjs'],{cwd:dir,env:{...process.env,NODE_PATH:''},encoding:'utf8'});
+  assert.equal(JSON.parse(result).ok,true);
+});

@@ -340,6 +340,8 @@ Unified Project.project.network
 
 配置 `RNCS_NETWORK_CHECKPOINT_PATH` 后，可用 `POST /network/authority/checkpoint` 保存本地候选检查点，并用 `POST /network/authority/recover` 恢复。检查点必须属于当前构建的网络会话。恢复期间到达的 authority 请求会等待，建立新会话时会先复用恢复出的状态。
 
+`replay-bundle` 也带有独立的 Node 运行时。复制完整回放目录后，用 `node verify-replay.mjs` 校验行为与空间回放。
+
 这是 `CANDIDATE_LOCAL_HTTP_AUTHORITY_VERIFIED`，不是 WAN、真实跨设备/跨节点 transport、安全密钥、压测、生产部署或 release promotion 证据。Web/Android embedded targets 只保持自身的 presentation/runtime 路径，没有被静默改成网络客户端。
 
 ## 诚实边界

@@ -32,13 +32,15 @@ function createIntegrityManifest(receipt) {
 function prepareBuildImplementation(targets, {networkEnabled}) {
   const browserRuntime = targets.some(target => BROWSER_TARGETS.has(target)) ? buildBrowserRuntimeSources() : null;
   const headlessRuntime = targets.includes('headless-server') ? buildHeadlessRuntime({networkEnabled}) : null;
+  const replayRuntime = targets.includes('replay-bundle') ? ((!networkEnabled && headlessRuntime) || buildHeadlessRuntime()) : null;
   const generatorFiles = fs.readdirSync(generatorDirectory, {withFileTypes: true})
     .filter(entry => entry.isFile() && entry.name.endsWith('.mjs'))
     .map(({name}) => [name, sha256File(new URL(name, generatorDirectory))]);
   const runtimeFiles = Object.entries(browserRuntime ?? {}).map(([name, source]) => [name, sha256(source)]);
   if (headlessRuntime) runtimeFiles.push([HEADLESS_RUNTIME_FILE, headlessRuntime.sha256]);
+  if (replayRuntime) runtimeFiles.push([`replay-bundle/${HEADLESS_RUNTIME_FILE}`, replayRuntime.sha256]);
   const root = rootHash({generatorFiles: Object.fromEntries(generatorFiles), runtimeFiles: Object.fromEntries(runtimeFiles)});
-  return {root, browserRuntime, headlessRuntime};
+  return {root, browserRuntime, headlessRuntime, replayRuntime};
 }
 
 function spatialReplayOutputNames(request){
@@ -152,14 +154,16 @@ function verifyTargetEntrypoints(directory, receipt, errors) {
       if (typeof entry !== 'string' || !entry.endsWith(manifestEntry.suffix) || !listed.has(entry)) missing(typeof entry === 'string' ? entry : manifestEntry.file);
     }
   }
-  if (target === 'headless-server' && listed.has('server-manifest.json')) {
-    const file = path.join(directory, 'server-manifest.json');
+  const nodeManifest = target === 'headless-server' ? 'server-manifest.json' : target === 'replay-bundle' ? 'replay-manifest.json' : null;
+  if (nodeManifest && listed.has(nodeManifest)) {
+    const file = path.join(directory, nodeManifest);
     if (fs.existsSync(file)) {
       const manifest = readVerificationArtifact(file);
-      if (manifest.network_compilation_root && !listed.has('network-world-compilation.json')) missing('network-world-compilation.json');
-      const packagePath = path.join(directory, 'package.json');
-      const packageInfo = listed.has('package.json') && fs.existsSync(packagePath) ? readVerificationArtifact(packagePath) : null;
-      if (manifest.runtime_bundle !== undefined || (packageInfo && !packageInfo.dependencies)) {
+      if (target === 'headless-server' && manifest.network_compilation_root && !listed.has('network-world-compilation.json')) missing('network-world-compilation.json');
+      const verifier = path.join(directory, 'verify-replay.mjs');
+      const usesBundledRuntime = listed.has('verify-replay.mjs') && fs.existsSync(verifier) && fs.lstatSync(verifier).isFile()
+        && fs.readFileSync(verifier,'utf8').includes(`'./${HEADLESS_RUNTIME_FILE}'`);
+      if (manifest.runtime_bundle !== undefined || usesBundledRuntime) {
         const bundled = receipt.files.find(entry => entry?.path === HEADLESS_RUNTIME_FILE);
         if (!bundled) missing(HEADLESS_RUNTIME_FILE);
         if (manifest.runtime_bundle?.entry !== HEADLESS_RUNTIME_FILE || manifest.runtime_bundle?.sha256 !== bundled?.sha256
@@ -290,7 +294,7 @@ export function buildProject(input={}){
   const previous = path.join(workspace, 'previous');
   let preserveBackup = false;
   try {
-    const result = buildInto(stage, {request, project, identity, assetDatabase, networkCompilation, browserRuntime: implementation.browserRuntime, headlessRuntime: implementation.headlessRuntime});
+    const result = buildInto(stage, {request, project, identity, assetDatabase, networkCompilation, browserRuntime: implementation.browserRuntime, headlessRuntime: implementation.headlessRuntime, replayRuntime: implementation.replayRuntime});
     let hasPrevious = false;
     try {
       fs.renameSync(output, previous);
@@ -317,7 +321,7 @@ export function buildProject(input={}){
   }
 }
 
-function buildInto(outRoot, {request, project, identity, assetDatabase, networkCompilation, browserRuntime, headlessRuntime}) {
+function buildInto(outRoot, {request, project, identity, assetDatabase, networkCompilation, browserRuntime, headlessRuntime, replayRuntime}) {
   const graph=createBuildGraph(request,project,identity);writeJson(path.join(outRoot,'build-graph.json'),graph);if(networkCompilation)writeJson(path.join(outRoot,'network-world-compilation.json'),networkCompilation);
   const started=performance.now(),metrics=[];
   const mark=(phase,t0,extra={})=>metrics.push({phase,duration_ms:Number((performance.now()-t0).toFixed(3)),...extra});
@@ -328,7 +332,7 @@ function buildInto(outRoot, {request, project, identity, assetDatabase, networkC
   t=performance.now();const runtimeEvidence=buildRuntimeEvidence({project,request,identity,presentationCandidate:request.presentation_candidate});writeJson(path.join(outRoot,'runtime-evidence.json'),runtimeEvidence.evidence);writeJson(path.join(outRoot,'runtime-timeline.json'),runtimeEvidence.timeline);writeJson(path.join(outRoot,'runtime-replay.json'),runtimeEvidence.replay);writeJson(path.join(outRoot,'runtime-checkpoint.json'),runtimeEvidence.checkpoint);writeJson(path.join(outRoot,'spatial-initial-snapshot.json'),runtimeEvidence.spatial_initial_snapshot);writeJson(path.join(outRoot,'spatial-world.json'),runtimeEvidence.spatial_world);writeJson(path.join(outRoot,'spatial-scene.json'),runtimeEvidence.spatial_scene);writeJson(path.join(outRoot,'spatial-frame-plan.json'),runtimeEvidence.spatial_frame_plan);writeJson(path.join(outRoot,'spatial-snapshot.json'),runtimeEvidence.spatial_snapshot);writeJson(path.join(outRoot,'spatial-causal-delta.json'),runtimeEvidence.spatial_causal_delta);writeJson(path.join(outRoot,'spatial-runtime.manifest.json'),runtimeEvidence.spatial_runtime_manifest);if(runtimeEvidence.spatial_replay_bundle){writeJson(path.join(outRoot,'spatial-replay-bundle.json'),runtimeEvidence.spatial_replay_bundle);writeJson(path.join(outRoot,'spatial-replay-result.json'),runtimeEvidence.spatial_replay_result);}writeJson(path.join(outRoot,'gpu-frame-plan.json'),runtimeEvidence.gpu_frame_plan);writeJson(path.join(outRoot,'gpu-frame-summary.json'),runtimeEvidence.gpu_frame_summary);writeJson(path.join(outRoot,'gpu-viewport.manifest.json'),runtimeEvidence.gpu_viewport_manifest);if(runtimeEvidence.navigation_manifest)writeJson(path.join(outRoot,'tilemap-navigation.manifest.json'),runtimeEvidence.navigation_manifest);mark('runtime-evidence',t,{entries:runtimeEvidence.timeline.entries.length,spatial_frames:runtimeEvidence.evidence.spatial_frames.length,deterministic:runtimeEvidence.replay.deterministic,spatial_deterministic:runtimeEvidence.evidence.spatial_deterministic,spatial_replay_deterministic:runtimeEvidence.evidence.spatial_replay_deterministic,spatial_initial_frame_root:runtimeEvidence.evidence.spatial_initial_frame_root,gpu_frame_plan_root:runtimeEvidence.evidence.gpu_frame_plan_root});
   t=performance.now();const bakeDir=ensureDir(path.join(outRoot,'_bake'));const assetManifest=bakeAssets({project,projectFile:request.project_file,outDir:bakeDir,embed:true,missingPolicy:request.policy.missing_asset,assetDatabase});const sealedPublicAssetManifest=createPublicAssetManifest(assetManifest);if(assetDatabase.enabled)writeAssetDatabaseEvidence(outRoot,{assetDatabase,assetManifest:sealedPublicAssetManifest});else writeJson(path.join(outRoot,'asset-manifest.json'),sealedPublicAssetManifest);mark('asset-bake',t,{assets:Object.keys(assetManifest.records).length,files:assetManifest.store.file_count,cache_hits:assetDatabase.observation?.summary.cache_hits??0,cache_builds:assetDatabase.observation?.summary.cache_builds??0,payload_cache_hits:Object.values(assetManifest.records).flatMap(record=>record.files??[]).filter(file=>file.cache_status==='hit').length});
   assertSequenceAudioTargetManifest(request.presentation_candidate?.presentation?.sequence_audio_playback, project.audio_target, assetManifest.records);
-  const targets=[];for(const target of request.targets){t=performance.now();const builder=TARGET_BUILDERS[target];const result=builder({project,request,identity,bakeDir,outRoot,assetManifest,runtimeEvidence,assetDatabase,publicAssetManifest:sealedPublicAssetManifest,networkCompilation,browserRuntime,headlessRuntime});targets.push({target,target_root:result.receipt.target_root,files:result.receipt.files.length,profile:TARGET_PROFILES[target]});mark(`target:${target}`,t,{files:result.receipt.files.length});}
+  const targets=[];for(const target of request.targets){t=performance.now();const builder=TARGET_BUILDERS[target];const result=builder({project,request,identity,bakeDir,outRoot,assetManifest,runtimeEvidence,assetDatabase,publicAssetManifest:sealedPublicAssetManifest,networkCompilation,browserRuntime,headlessRuntime,replayRuntime});targets.push({target,target_root:result.receipt.target_root,files:result.receipt.files.length,profile:TARGET_PROFILES[target]});mark(`target:${target}`,t,{files:result.receipt.files.length});}
   fs.rmSync(bakeDir,{recursive:true,force:true});
   const receiptBase = {format:'reality-build.receipt.v0.2',version:'0.2.0-alpha.1',build_id:identity.build_id,build_key:identity.build_key,implementation_root:identity.implementation_root,project_id:project.identity.project_id,project_root:identity.project_root,request_root:request.request_root,semantic_request_root:identity.semantic_request_root,graph_root:graph.graph_root,asset_database_root:assetDatabase.evidence?.database_root??null,network_compilation_root:networkCompilation?.compilation_root??null,asset_plan_root:assetDatabase.plan?.plan_root??null,asset_sync_root:assetDatabase.sync_receipt?.sync_root??null,asset_cache_index_root:assetDatabase.cache_index?.index_root??null,asset_manifest_root:sealedPublicAssetManifest.manifest_root,preflight_root:preflight.preflight_root,runtime_evidence_root:runtimeEvidence.evidence.evidence_root,runtime_timeline_root:runtimeEvidence.timeline.timeline_root,runtime_replay_root:runtimeEvidence.replay.replay_root,runtime_deterministic:runtimeEvidence.replay.deterministic,spatial_initial_snapshot_root:runtimeEvidence.spatial_initial_snapshot?.stateRoot??null,spatial_snapshot_root:runtimeEvidence.spatial_snapshot?.stateRoot??null,spatial_world_id:runtimeEvidence.spatial_world?.worldId??null,spatial_frame_plan_root:runtimeEvidence.spatial_frame_plan?.frameRoot??null,spatial_final_frame_root:runtimeEvidence.evidence.spatial_final_frame_root??null,spatial_causal_delta_root:runtimeEvidence.spatial_causal_delta?.deltaRoot??null,spatial_runtime_manifest_root:runtimeEvidence.spatial_runtime_manifest?.manifest_root??null,spatial_replay_bundle_root:runtimeEvidence.evidence.spatial_replay_bundle_root??null,spatial_replay_result_root:runtimeEvidence.evidence.spatial_replay_result_root??null,spatial_replay_deterministic:runtimeEvidence.evidence.spatial_replay_deterministic??null,gpu_frame_plan_root:runtimeEvidence.evidence.gpu_frame_plan_root,gpu_resource_root:runtimeEvidence.evidence.gpu_resource_root,gpu_command_root:runtimeEvidence.evidence.gpu_command_root,gpu_frame_summary_root:runtimeEvidence.evidence.gpu_frame_summary_root,gpu_viewport_manifest_root:runtimeEvidence.evidence.gpu_viewport_manifest_root,navigation_manifest_root:runtimeEvidence.navigation_manifest?.manifest_root??null,navigation_receipt_root:runtimeEvidence.navigation_manifest?.receipt?.receipt_root??null,spatial_deterministic:runtimeEvidence.evidence.spatial_deterministic,mode:request.mode,quality_profile:request.quality_profile,app:clone(request.app),build_time:request.build_time,targets,deterministic_outputs:request.policy.deterministic,environment_evidence:true,status:'built'};
   const integrity = createIntegrityManifest(receiptBase);
