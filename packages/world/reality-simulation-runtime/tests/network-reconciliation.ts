@@ -63,6 +63,17 @@ test('authoritative delta reconstructs the exact target snapshot', () => {
   assert.equal(delta.baseStateRoot, before.stateRoot);
   assert.equal(rebuilt.stateRoot, after.stateRoot);
   assert.deepEqual(rebuilt, after);
+  const untouched = before.bodies.find(body => body.id === 'ground')!;
+  const changed = delta.changedBodies.find(body => body.id === 'player')!;
+  const untouchedPosition = structuredClone(untouched.position);
+  const changedPosition = structuredClone(changed.position);
+  const material = structuredClone(delta.materials[0]);
+  rebuilt.bodies.find(body => body.id === 'ground')!.position.y += 1;
+  rebuilt.bodies.find(body => body.id === 'player')!.position.x += 1;
+  rebuilt.materials[0]!.frictionQ = 1;
+  assert.deepEqual(untouched.position, untouchedPosition);
+  assert.deepEqual(changed.position, changedPosition);
+  assert.deepEqual(delta.materials[0], material);
 });
 
 test('tampered authoritative delta is rejected before state mutation', () => {

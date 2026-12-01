@@ -212,24 +212,25 @@ export function applyAuthoritativeStateDelta(
   if (!verifySpatialEmbodimentSnapshot(previous)) throw new Error('RSR_BASE_SNAPSHOT_INTEGRITY_MISMATCH');
   if (!verifyAuthoritativeStateDelta(delta)) throw new Error('RSR_DELTA_INTEGRITY_MISMATCH');
   if (previous.worldId !== delta.worldId || previous.tick !== delta.fromTick || previous.stateRoot !== delta.baseStateRoot) throw new Error('RSR_DELTA_BASE_MISMATCH');
-  const bodyMap = new Map(previous.bodies.map(body => [body.id, deepClone(body)]));
+  const bodyMap = new Map(previous.bodies.map(body => [body.id, body]));
   for (const bodyId of delta.removedBodyIds) bodyMap.delete(bodyId);
-  for (const body of delta.changedBodies) bodyMap.set(body.id, deepClone(body));
-  const candidate: SpatialEmbodimentSnapshot = {
-    ...deepClone(previous),
+  for (const body of delta.changedBodies) bodyMap.set(body.id, body);
+  // Clone the assembled state so the result owns every field from both inputs.
+  const candidate: SpatialEmbodimentSnapshot = deepClone({
+    ...previous,
     tick: delta.toTick,
-    materials: deepClone(delta.materials),
-    reality: deepClone(delta.reality),
+    materials: delta.materials,
+    reality: delta.reality,
     bodies: [...bodyMap.values()].sort((a, b) => a.id.localeCompare(b.id)),
-    characters: deepClone(delta.characters),
-    joints: deepClone(delta.joints),
-    listeners: deepClone(delta.listeners),
-    contacts: deepClone(delta.contacts),
-    events: deepClone(delta.events),
-    diagnostics: deepClone(delta.diagnostics),
-    ...deepClone(delta.roots),
+    characters: delta.characters,
+    joints: delta.joints,
+    listeners: delta.listeners,
+    contacts: delta.contacts,
+    events: delta.events,
+    diagnostics: delta.diagnostics,
+    ...delta.roots,
     stateRoot: delta.targetStateRoot,
-  };
+  });
   if (!verifySpatialEmbodimentSnapshot(candidate)) throw new Error('RSR_DELTA_TARGET_ROOT_MISMATCH');
   return candidate;
 }
