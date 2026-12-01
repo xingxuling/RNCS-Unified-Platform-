@@ -96,10 +96,12 @@ Reality Build 在输出目录旁生成候选产物，通过自校验后才替换
 
 `compile-rcl-spatial` 用原生 RCL 编译器读取空间命令，并将命令批次绑定到 Studio 工程的初始 RSR 快照。`build` 接收这个回执后，根据命令声明的 tick 生成候选仿真和回放。修改初始世界后，需要重新生成回执。构建时只能选择一种空间命令来源。
 
+浏览器构建会按空间时钟执行已打包的 RCL 命令，并在命令生效的 tick 核对执行前后的 RSR 状态根。发现不一致时，空间回放停在上一帧。
+
 ```bash
 node src/cli.mjs compile-rcl-spatial --project world.json --source commands.rcl > lowering.json
 node src/cli.mjs build --project world.json --out output/rcl-replay \
-  --targets headless-server,replay-bundle --rcl-spatial-lowering lowering.json
+  --targets headless-server,replay-bundle,web-release --rcl-spatial-lowering lowering.json
 node output/rcl-replay/replay-bundle/verify-replay.mjs
 ```
 

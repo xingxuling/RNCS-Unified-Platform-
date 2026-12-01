@@ -36,7 +36,7 @@ test('the Build CLI binds native RCL to the Studio world and carries it into off
   assert.equal(lowering.profile.version, '0.1.3');
   writeJson(loweringPath, lowering);
   const build = JSON.parse(execFileSync(process.execPath, [cli, 'build', '--project', project, '--out', out,
-    '--targets', 'headless-server,replay-bundle', '--rcl-spatial-lowering', loweringPath], options));
+    '--targets', 'headless-server,replay-bundle,web-release', '--rcl-spatial-lowering', loweringPath], options));
   assert.equal(build.verification.valid, true);
   const evidence = readJson(path.join(out, 'runtime-evidence.json'));
   const bundle = readJson(path.join(out, 'spatial-replay-bundle.json'));
@@ -45,6 +45,13 @@ test('the Build CLI binds native RCL to the Studio world and carries it into off
   assert.deepEqual(evidence.spatial_frames.map(frame => [frame.tick, frame.command_count]), [[1,0],[2,0],[3,1]]);
   assert.deepEqual(bundle.final_snapshot.bodies.find(body => body.id === 'pillar').position, {x:-1500,y:1200,z:850});
   assert.equal(readJson(path.join(out, 'build-receipt.json')).rcl_spatial_lowering_root, lowering.lowering_root);
+  const runtimeSource = fs.readFileSync(path.join(out, 'web-release', 'build-data.js'), 'utf8');
+  const payload = JSON.parse(runtimeSource.replace(/^window\.__REALITY_BUILD__=/, '').replace(/;\s*$/, ''));
+  const checkpoint = bundle.checkpoints.find(item => item.tick === 3);
+  assert.deepEqual(payload.spatial_3d_runtime.rcl_replay, {
+    lowering_root:lowering.lowering_root, initial_state_root:bundle.initial_snapshot.stateRoot,
+    commands:bundle.commands, checkpoints:[{tick:3,before_state_root:checkpoint.before_state_root,state_root:checkpoint.state_root}],
+  });
 
   for (const target of ['headless-server','replay-bundle']) {
     const destination = path.join(workspace, target);
