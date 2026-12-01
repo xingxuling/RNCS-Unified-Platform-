@@ -78,6 +78,41 @@ function sealReport(report) {
   return canonicalClone({ ...canonical, evidenceRoot: semanticHash(canonical) });
 }
 
+function projectProductionScene(snapshot, applyWorldBodyVisualBindings) {
+  return applyWorldBodyVisualBindings(spatialEmbodimentSnapshotToVSRScene(snapshot));
+}
+
+export function createWorldBodyWebGpuFixture({ir, rsrWorldConfig, applyWorldBodyVisualBindings, visualBindings}, hiddenEntityId) {
+  if (!verifyWorldBodyIR(ir).ok) throw new Error('WORLD_BODY_WEBGPU_IR_INVALID');
+  const snapshot = new SpatialEmbodimentWorld(rsrWorldConfig).snapshot();
+  const scene = projectProductionScene(snapshot, applyWorldBodyVisualBindings);
+  const options = {width: 192, height: 108};
+  const frame = compileSpatialFrame(scene, options);
+  const verification = verifySpatialFrame(frame);
+  const hiddenBody = visualBindings.find(binding => binding.entityId === hiddenEntityId);
+  const hiddenBodyNodeId = hiddenBody && `body:${hiddenBody.physicalBodyId}`;
+  const hiddenNodeIds = scene.nodes.filter(node => node.parentId === hiddenBodyNodeId && node.meshId).map(node => node.id);
+  if (!verification.ok || scene.reality.realityRoot !== ir.authorityState.sourceRealityRoot
+      || !hiddenBody || !frame.drawPackets.some(packet => hiddenNodeIds.includes(packet.nodeId))) {
+    throw new Error('WORLD_BODY_WEBGPU_FIXTURE_INVALID');
+  }
+  const hiddenScene = {...scene, nodes: scene.nodes.map(node => hiddenNodeIds.includes(node.id) ? {...node, visible: false} : node)};
+  const hiddenFrame = compileSpatialFrame(hiddenScene, options);
+  return {
+    scene,
+    hiddenScene,
+    options,
+    hiddenNodeIds,
+    worldBodyRoot: ir.roots.worldBodyRoot,
+    sourceRealityRoot: scene.reality.realityRoot,
+    authorityStateRoot: snapshot.stateRoot,
+    frames: {
+      normal: {frameRoot: frame.frameRoot, draws: frame.drawPackets.length},
+      hidden: {frameRoot: hiddenFrame.frameRoot, draws: hiddenFrame.drawPackets.length}
+    }
+  };
+}
+
 export function runWorldBodyProductionDifferential({
   ir,
   rsrWorldConfig,
@@ -113,9 +148,8 @@ export function runWorldBodyProductionDifferential({
   temporalBuffer.push(generatedTemporalB.packet);
   const temporalFrame = temporalBuffer.sampleFrame(nextA.tick);
 
-  const sourceScene = spatialEmbodimentSnapshotToVSRScene(initialA);
   const authorityRootBeforeProjection = initialA.stateRoot;
-  const boundScene = applyWorldBodyVisualBindings(sourceScene);
+  const boundScene = projectProductionScene(initialA, applyWorldBodyVisualBindings);
   const framePlan = compileSpatialFrame(boundScene);
   const frameVerification = verifySpatialFrame(framePlan);
 

@@ -24,6 +24,12 @@ The selected RSR step relation allows at most `1 mm` axis error; the observed fi
 - Presentation operations do not rewrite the audited RSR authority root.
 - The exercised CPU implementation is deterministic for the fixed fixture.
 
+## Offscreen WebGPU differential
+
+`npm run verify:world-body-webgpu` runs the generated World Body fixture through the VSR WebGPU executor in Chromium. It compares the browser frame roots and draw counts with the Node frame plans, reads back the rendered RGBA bytes, and checks that a fresh replay has the same pixel hash. A third render hides the hero's visual fixture and must produce fewer draws and a different pixel hash. The report is written to `artifacts/world-body-webgpu.json` and records the adapter, including whether it is a software fallback.
+
+The command requires Python Playwright and Chromium. Set `RNCS_CHROMIUM_EXECUTABLE` to select a specific browser. The rendered target is an offscreen WebGPU texture. Canvas presentation, target GPU coverage, and CPU/WebGPU pixel equivalence still require separate runs.
+
 ## Explicit exclusions
 
 - Browser or target GPU adapter execution and pixel equivalence.
