@@ -11,14 +11,14 @@
     {
       "claim": "World Body IR and generated example are deterministically sealed",
       "evidenceFile": "codegen-evidence.json",
-      "evidenceRoot": "e759ec57e35210d8f0af5129072b085b80b5d39d3f3cc40c432d2ab0791f8d74",
+      "evidenceRoot": "1e7bc36104b7d0cb1fa6093cbe283e365e744bcb43f47a4676225911c1586011",
       "id": "WB-E01",
       "status": "PASS"
     },
     {
       "claim": "RSR, VSR, and joint executable theorem receipts close their declared reference scope",
       "evidenceFile": "formal-proof-bundles.json",
-      "evidenceRoot": "906f5d120038a460c57f00f89d758450c3fd60565509aab587ec294a00d62bf1",
+      "evidenceRoot": "fb3022b0082e7bd5db3e093353a24cfe20f32a60045c5e1d5727e2903c57e35b",
       "id": "WB-E02",
       "observations": {
         "FAIL": 0,
@@ -31,34 +31,34 @@
     {
       "claim": "The exercised RCL kernel has reference and native VM parity",
       "evidenceFile": "rcl-kernel-evidence.json",
-      "evidenceRoot": "7020e31e82376e026b801fa7ebdb5d7142741c3d7c2a29a8606fac895f99fae0",
+      "evidenceRoot": "62abb1d541bbab4378d049323401796e42e0404cb9e8da241965104d39a77111",
       "id": "WB-E03",
       "status": "PASS"
     },
     {
       "claim": "Generated specialization matches selected real RSR/VSR observables",
       "evidenceFile": "production-differential.json",
-      "evidenceRoot": "3d883fb31e327a2655f710fa5ab7a6468bc80029e1b7123904e4eb334de2eec2",
+      "evidenceRoot": "d2ab8a4ee2ed2cc38139ab8716c6a700944cb21abf01ebb631634f0f2f570099",
       "id": "WB-E04",
       "status": "PASS"
     },
     {
       "claim": "External backends and target hardware are fully differentially equivalent",
       "evidenceFile": "external-boundaries.json",
-      "evidenceRoot": "6f78dd8db6e81ffd656789ab03940a39a6f840565336d39cc62239feef919bb6",
+      "evidenceRoot": "04c86c23b421a5ac294cfabd6330e24323ceb2f50edd2a9d196f207192ca5d44",
       "id": "WB-E05",
       "status": "UNVERIFIED"
     },
     {
       "claim": "One declaration moves measured specialization lines and repeated identifiers behind deterministic generation",
       "evidenceFile": "code-reduction-evidence.json",
-      "evidenceRoot": "5bb4781159e6028a86b0dd3d6d61cd37282c3b22a11b352a4d9a3421e308080e",
+      "evidenceRoot": "cd0439069f238961e468c22cf393fcb5826b66c912f452b86dba6020cafae033",
       "id": "WB-E06",
       "status": "PASS"
     }
   ],
   "format": "taowind.world-body-evidence-ledger.v0.1",
-  "ledgerRoot": "d1626135689f1ae93c5d0a7cd32b9c0f5114918b78eb716ef63fb4f11984d839",
+  "ledgerRoot": "62e7c98cc7ddc6c616c41ae40b29b4886b4643981383bf6677d7a8fafa280653",
   "maturity": {
     "hasFullProductionDifferential": false,
     "missingExternalBackendIds": [

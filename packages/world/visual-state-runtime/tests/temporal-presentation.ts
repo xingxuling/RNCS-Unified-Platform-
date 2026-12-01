@@ -76,6 +76,7 @@ test('RSR authoritative frames preserve body authority metadata through VSR temp
     objects: [{ ...authoritativeObject, bodyRoot: semanticHash(authoritativeObject) }],
   };
   const packet = authoritativeFrameToTemporalState(frame);
+  assert.equal(packet.tick, frame.tick);
   assert.equal(packet.sourceStateRoot, frame.sourceStateRoot);
   assert.equal(packet.sourcePacketRoot, frame.frameRoot);
   assert.deepEqual(packet.objects[0]!.authority, {

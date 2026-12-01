@@ -9,14 +9,14 @@
   },
   "codeReduction": {
     "declarationLines": 177,
-    "netAuthoredLineReductionBasisPoints": 7913,
-    "repeatedOccurrencesMovedBehindGenerator": 59,
-    "specializationLines": 848
+    "netAuthoredLineReductionBasisPoints": 7918,
+    "repeatedOccurrencesMovedBehindGenerator": 62,
+    "specializationLines": 850
   },
   "codegenArtifactCount": 9,
-  "evidenceRoot": "5303872c8e0ce7d5bf98bf2b5b82125bc1bf9fba9a75b46e2825d166166aa2b0",
+  "evidenceRoot": "2cbd89007f87606e71541221c79a34ad27a3c298fea11eb787961837a92e5a28",
   "format": "taowind.world-body-validation-summary.v0.1",
-  "ledgerRoot": "d1626135689f1ae93c5d0a7cd32b9c0f5114918b78eb716ef63fb4f11984d839",
+  "ledgerRoot": "62e7c98cc7ddc6c616c41ae40b29b4886b4643981383bf6677d7a8fafa280653",
   "productionDifferentialChecks": {
     "failed": 0,
     "passed": 12

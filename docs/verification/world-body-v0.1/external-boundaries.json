@@ -17,12 +17,12 @@
     },
     {
       "id": "real-distributed-network",
-      "reason": "No real lossy transport or distributed recovery run",
+      "reason": "Requires distributed recovery over a physical transport",
       "status": "UNVERIFIED"
     },
     {
       "id": "target-browser-gpu-pixels",
-      "reason": "No real browser adapter, texture path, shadow capture, or pixel oracle run",
+      "reason": "Requires a target GPU adapter, presentation surface, shadow capture, and independent pixel oracle",
       "status": "UNVERIFIED"
     },
     {
@@ -31,7 +31,7 @@
       "status": "UNVERIFIED"
     }
   ],
-  "evidenceRoot": "6f78dd8db6e81ffd656789ab03940a39a6f840565336d39cc62239feef919bb6",
+  "evidenceRoot": "04c86c23b421a5ac294cfabd6330e24323ceb2f50edd2a9d196f207192ca5d44",
   "format": "taowind.world-body-external-boundaries.v0.1",
   "status": "UNVERIFIED"
 }

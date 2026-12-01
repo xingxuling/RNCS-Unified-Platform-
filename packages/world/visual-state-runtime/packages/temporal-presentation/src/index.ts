@@ -165,7 +165,7 @@ export function networkPacketToTemporalState(packet: Record<string, any>, fallba
     format: VSR_TEMPORAL_PACKET_FORMAT,
     protocol: VSR_TEMPORAL_PRESENTATION_PROTOCOL,
     worldId: String(packet.worldId ?? packet.rsrSnapshot?.worldId ?? packet.rsrFrame?.worldId ?? 'world:unknown'),
-    tick: Number(packet.tick ?? 0),
+    tick: Number(packet.tick ?? packet.rsrSnapshot?.tick ?? rsrFrame?.tick ?? 0),
     stepHz: Number(packet.stepHz ?? packet.rsrSnapshot?.stepHz ?? packet.rsrFrame?.stepHz ?? fallbackStepHz),
     sourceStateRoot: sourceRoot,
     sourcePacketRoot: packetRoot,

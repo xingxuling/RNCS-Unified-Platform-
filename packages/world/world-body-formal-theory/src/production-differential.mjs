@@ -144,8 +144,8 @@ export function runWorldBodyProductionDifferential({
     maximumExtrapolationTicks: policy.maximumExtrapolationTicks,
     teleportDistance: policy.snapDistanceMm,
   });
-  temporalBuffer.push(generatedTemporalA.packet);
-  temporalBuffer.push(generatedTemporalB.packet);
+  const acceptedInitialTemporal = temporalBuffer.push(generatedTemporalA.packet);
+  const acceptedNextTemporal = temporalBuffer.push(generatedTemporalB.packet);
   const temporalFrame = temporalBuffer.sampleFrame(nextA.tick);
 
   const authorityRootBeforeProjection = initialA.stateRoot;
@@ -185,7 +185,10 @@ export function runWorldBodyProductionDifferential({
     check('WB-PD-03-RSR-DETERMINISTIC-REPLAY', initialA.stateRoot === initialB.stateRoot && nextA.stateRoot === nextB.stateRoot, { initialStateRoot: initialA.stateRoot, nextStateRoot: nextA.stateRoot }),
     check('WB-PD-04-AUTHORITY-FRAMES-VERIFIED', verifyAuthoritativeStateFrame(authorityFrameA) && verifyAuthoritativeStateFrame(authorityFrameB), { frameRoots: [authorityFrameA.frameRoot, authorityFrameB.frameRoot] }),
     check('WB-PD-05-DELTA-ROUNDTRIP', verifyAuthoritativeStateDelta(delta) && restored.stateRoot === nextA.stateRoot, { deltaRoot: delta.deltaRoot, targetStateRoot: nextA.stateRoot }),
-    check('WB-PD-06-TEMPORAL-AUTHORITY-BINDING', temporalFrame.authorityStateRoot === nextA.stateRoot && generatedTemporalB.packet.sourceStateRoot === nextA.stateRoot, { temporalFrameRoot: temporalFrame.frameRoot, authorityStateRoot: temporalFrame.authorityStateRoot }),
+    check('WB-PD-06-TEMPORAL-AUTHORITY-BINDING', acceptedInitialTemporal && acceptedNextTemporal
+      && generatedTemporalA.packet.tick === initialA.tick && generatedTemporalB.packet.tick === nextA.tick
+      && temporalFrame.authorityStateRoot === nextA.stateRoot && generatedTemporalB.packet.sourceStateRoot === nextA.stateRoot,
+    { temporalFrameRoot: temporalFrame.frameRoot, authorityStateRoot: temporalFrame.authorityStateRoot, packetTicks: [generatedTemporalA.packet.tick, generatedTemporalB.packet.tick] }),
     check('WB-PD-07-VSR-FRAME-VERIFIED', frameVerification.ok, { frameRoot: framePlan.frameRoot, commandRoot: framePlan.commandRoot, diagnosticCount: frameVerification.diagnostics.length }),
     check('WB-PD-08-PRESENTATION-NONINTERFERENCE', initialA.stateRoot === authorityRootBeforeProjection && boundScene.reality.realityRoot === ir.authorityState.sourceRealityRoot, { authorityStateRoot: initialA.stateRoot, sourceRealityRoot: boundScene.reality.realityRoot }),
     check('WB-PD-09-RSR-INITIAL-REFINEMENT', rsrInitialRefinement.ok, { toleranceMm: rsrInitialRefinement.toleranceMm, errorCount: rsrInitialRefinement.errors.length }),

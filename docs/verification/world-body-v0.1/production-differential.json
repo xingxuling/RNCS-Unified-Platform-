@@ -45,7 +45,11 @@
       "id": "WB-PD-06-TEMPORAL-AUTHORITY-BINDING",
       "observations": {
         "authorityStateRoot": "fnv1a64:59c30c9fae0e943f",
-        "temporalFrameRoot": "5d7ce384d7f7bce8c76e18184c9ff7419434bac8356f5992ddec4d070d553b29"
+        "packetTicks": [
+          0,
+          1
+        ],
+        "temporalFrameRoot": "746b6b86e335b4f0764e045d43755fb2cddb1e4cda1dd0fe42b036c5ee2406f6"
       },
       "passed": true
     },
@@ -103,7 +107,7 @@
     }
   ],
   "evidenceClass": "PARTIAL_PRODUCTION_DIFFERENTIAL",
-  "evidenceRoot": "3d883fb31e327a2655f710fa5ab7a6468bc80029e1b7123904e4eb334de2eec2",
+  "evidenceRoot": "d2ab8a4ee2ed2cc38139ab8716c6a700944cb21abf01ebb631634f0f2f570099",
   "excludedScope": [
     "real browser or target GPU execution",
     "pixel equivalence",

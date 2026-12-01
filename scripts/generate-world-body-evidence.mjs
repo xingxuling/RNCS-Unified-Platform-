@@ -108,8 +108,8 @@ const externalBackends = [
   { id: 'external-physics-engine', status: 'UNVERIFIED', reason: 'PhysX, Jolt, Chaos, Unity, and Unreal were not executed' },
   { id: 'full-world-body-native-vm', status: 'UNVERIFIED', reason: 'The exercised RCL subset passed, but the complete JavaScript World Body validator and provider surface are not implemented in the native VM' },
   { id: 'production-asset-provider', status: 'UNVERIFIED', reason: 'No production asset store or streaming provider run' },
-  { id: 'real-distributed-network', status: 'UNVERIFIED', reason: 'No real lossy transport or distributed recovery run' },
-  { id: 'target-browser-gpu-pixels', status: 'UNVERIFIED', reason: 'No real browser adapter, texture path, shadow capture, or pixel oracle run' },
+  { id: 'real-distributed-network', status: 'UNVERIFIED', reason: 'Requires distributed recovery over a physical transport' },
+  { id: 'target-browser-gpu-pixels', status: 'UNVERIFIED', reason: 'Requires a target GPU adapter, presentation surface, shadow capture, and independent pixel oracle' },
   { id: 'target-hardware-performance', status: 'UNVERIFIED', reason: 'No target hardware performance budget run' },
 ];
 const maturity = classifyFormalMaturity({
