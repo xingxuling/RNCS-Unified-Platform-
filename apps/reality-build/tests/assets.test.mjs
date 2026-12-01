@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import path from 'node:path';import fs from 'node:fs';import os from 'node:os';import {fileURLToPath} from 'node:url';
-import {readJson,resolveAssetFile,bakeAssets,assetRuntimeMap,verifySeal,sha256} from '../src/index.mjs';
+import {readJson,resolveAssetFile,bakeAssets,copyBakedAssets,assetRuntimeMap,verifySeal,sha256} from '../src/index.mjs';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..'),projectFile=path.join(root,'examples','冰境试炼.unified-project.json'),project=readJson(projectFile),player=project.assets.registry[project.assets.order[0]];
 function temp(){return fs.mkdtempSync(path.join(os.tmpdir(),'ragf-assets-'));}
 test('可解析角色预览',()=>assert.equal(resolveAssetFile(projectFile,player,{role:'preview',path:player.preview_url}).found,true));
@@ -21,3 +21,25 @@ test('运行时资产映射显式暴露音频文件而不把它提升为主视�
 test('缺失视觉可生成回退',()=>{const p=structuredClone(project);const a=p.assets.registry['asset:frost-key'];a.files=[];a.preview_url=null;const d=temp(),m=bakeAssets({project:p,projectFile,outDir:d,embed:true,missingPolicy:'fallback'});assert.equal(m.records['asset:frost-key'].primary_visual.role,'fallback')});
 test('缺失视觉严格模式失败',()=>{const p=structuredClone(project);const a=p.assets.registry['asset:frost-key'];a.files=[];a.preview_url=null;assert.throws(()=>bakeAssets({project:p,projectFile,outDir:temp(),embed:true,missingPolicy:'error'}),/ASSET_BAKE_FAILED/)});
 test('文本资产在 CRLF 工作树中保持规范哈希',()=>{const root=temp(),fixtureProject=path.join(root,'project.json'),assetFile=path.join(root,'assets','fixture.svg'),source='<svg>\r\n  <text>fixture</text>\r\n</svg>\r\n',normalized=source.replaceAll('\r\n','\n');fs.mkdirSync(path.dirname(assetFile),{recursive:true});fs.writeFileSync(assetFile,source,'utf8');const fixture={assets:{order:['asset:fixture'],registry:{'asset:fixture':{asset_id:'asset:fixture',name:'fixture',kind:'image',files:[{role:'concept-svg',path:'assets/fixture.svg',mime:'image/svg+xml',sha256:sha256(normalized)}]}}}};fs.writeFileSync(fixtureProject,JSON.stringify(fixture),'utf8');const out=temp(),manifest=bakeAssets({project:fixture,projectFile:fixtureProject,outDir:out,embed:true}),record=manifest.records['asset:fixture'],stored=fs.readFileSync(path.join(out,record.files[0].store_path),'utf8');assert.equal(manifest.errors.length,0);assert.equal(stored,normalized);assert.equal(record.files[0].size,Buffer.byteLength(normalized));});
+test('embedded asset bytes and their digest survive baking and copying', t => {
+  const output = temp();
+  t.after(() => fs.rmSync(output, {recursive: true, force: true}));
+  const inputProject = path.join(output, 'project.json');
+  const baked = path.join(output, 'baked');
+  const deployed = path.join(output, 'deployed');
+  const id = 'asset:embedded';
+  const bytes = Buffer.from('<svg>\r\n  <text>asset</text>\r\n</svg>\r\n');
+  const source = {role:'preview', path:'embedded.svg', mime:'image/svg+xml', sha256:sha256(bytes), embedded_base64:bytes.toString('base64')};
+  const fixture = {assets:{order:[id], registry:{[id]:{asset_id:id, name:'Embedded', kind:'image', files:[source]}}}};
+  fs.writeFileSync(path.join(output, source.path), 'An unrelated file with the same path');
+  const manifest = bakeAssets({project:fixture, projectFile:inputProject, outDir:baked, embed:true});
+  const [record] = manifest.records[id].files;
+  assert.equal(record.source_kind, 'embedded');
+  assert.equal(record.sha256, source.sha256);
+  assert.equal(record.embedded_uri, `data:image/svg+xml;base64,${source.embedded_base64}`);
+  assert.deepEqual(copyBakedAssets(manifest,baked,deployed), [record.store_path]);
+  assert.deepEqual(fs.readFileSync(path.join(deployed, record.store_path)), bytes);
+  source.embedded_base64 = Buffer.from('modified').toString('base64');
+  assert.throws(() => bakeAssets({project:fixture, projectFile:inputProject, outDir:baked}),
+    error => error.code === 'ASSET_BAKE_FAILED' && error.details.errors.some(item => item.code === 'ASSET_HASH_MISMATCH'));
+});
