@@ -109,7 +109,8 @@ export class RealityNetworkRuntime {
       if(!sourceMatches(checkpoint.source,compilation))throw new Error('NETWORK_CHECKPOINT_SOURCE_ROOT_MISMATCH');
     }else if(compilation)throw new Error('NETWORK_CHECKPOINT_UNEXPECTED_SOURCE_COMPILATION');
     const server=await ServerAuthoritativeWorld.fromCheckpoint({checkpoint,clock});
-    const ctx=createSessionContext({sessionId:checkpoint.sessionId,server,network,transportProfile,transportNodeId,sourceCompilation:compilation});
+    const conditions=compilation?{...compiledNetworkOptions(compilation.network_profile),...network}:network;
+    const ctx=createSessionContext({sessionId:checkpoint.sessionId,server,network:conditions,transportProfile,transportNodeId,sourceCompilation:compilation});
     this.sessions.set(checkpoint.sessionId,ctx);
     return{sessionId:checkpoint.sessionId,version:NETWORK_VERSION,protocol:NETWORK_PROTOCOL,checkpointRoot:checkpoint.checkpointRoot,stateRoot:server.lastSnapshot.stateRoot,tick:server.rsrWorld.tick,source:networkCheckpointCompilationSource(compilation)};
   }

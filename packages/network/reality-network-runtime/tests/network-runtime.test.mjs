@@ -200,7 +200,8 @@ test('network session checkpoint restores through a new Node process',async()=>{
 
 // 14
 test('compiled checkpoint requires source roots and supports authority resume',async()=>{
-  const {compilation}=createStudioNetworkWorld(),id='session:compiled-checkpoint',runtime=new RealityNetworkRuntime();
+  const {compilation}=createStudioNetworkWorld({transport:{seed:137,fixedLatencyTicks:4,jitterTicks:2,lossRatePpm:200000,duplicateRatePpm:100000,reorderRatePpm:50000}});
+  const id='session:compiled-checkpoint',runtime=new RealityNetworkRuntime();
   await runtime.createSessionFromCompilation({sessionId:id,compilation});
   const joined=await runtime.joinCompiledSlotAuthority({sessionId:id,slotId:'slot:blue',subjectId:'subject:blue'});
   assert.equal(joined.playerId,'blue');
@@ -209,8 +210,14 @@ test('compiled checkpoint requires source roots and supports authority resume',a
   const restored=new RealityNetworkRuntime();
   await assert.rejects(()=>restored.createSessionFromCheckpoint({checkpoint}),/NETWORK_CHECKPOINT_SOURCE_COMPILATION_REQUIRED/);
   await restored.createSessionFromCheckpoint({checkpoint,compilation});
+  const conditions=runtime.require(id).transport.condition.options;
+  assert.equal(conditions.fixedLatencyTicks,4);
+  assert.deepEqual(restored.require(id).transport.condition.options,conditions);
   const resumed=await restored.joinCompiledSlotAuthority({sessionId:id,slotId:'slot:blue',subjectId:'subject:blue'});
   assert.equal(resumed.resumed,true);assert.equal(resumed.snapshot.stateRoot,checkpoint.stateRoot);assert.equal(restored.getSessionHealth({sessionId:id}).server.players,1);
+  const overridden=new RealityNetworkRuntime();
+  await overridden.createSessionFromCheckpoint({checkpoint,compilation,network:{fixedLatencyTicks:7}});
+  assert.deepEqual(overridden.require(id).transport.condition.options,{...conditions,fixedLatencyTicks:7});
 });
 
 // 15
