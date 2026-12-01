@@ -78,11 +78,21 @@ test('tampered authoritative delta is rejected before state mutation', () => {
 test('bounded authoritative history evicts oldest ticks and creates exact deltas', () => {
   const world = new SpatialEmbodimentWorld(config());
   const history = new AuthoritativeStateHistory(3);
-  history.push(world.snapshot());
-  for (let i = 0; i < 4; i++) history.push(world.step().snapshot);
+  const snapshots = [world.snapshot()];
+  for (let i = 0; i < 4; i++) snapshots.push(world.step().snapshot);
+  for (const snapshot of snapshots) history.push(snapshot);
   assert.deepEqual(history.ticks(), [2, 3, 4]);
   const delta = history.delta(2, 4);
   assert.equal(applyAuthoritativeStateDelta(history.get(2)!, delta).stateRoot, history.get(4)!.stateRoot);
+  const persisted: SpatialEmbodimentSnapshot[] = JSON.parse(JSON.stringify(snapshots));
+  const expectedRestore = new AuthoritativeStateHistory(3);
+  for (const snapshot of persisted) expectedRestore.push(SpatialEmbodimentWorld.fromSnapshot(snapshot).snapshot());
+  const restored = AuthoritativeStateHistory.fromSnapshots(persisted, 3);
+  assert.deepEqual(restored.ticks(), history.ticks());
+  assert.deepEqual(restored.delta(2, 4), expectedRestore.delta(2, 4));
+  persisted.at(-1)!.bodies[0]!.position.y += 1;
+  assert.deepEqual(restored.latest(), expectedRestore.latest());
+  assert.throws(() => AuthoritativeStateHistory.fromSnapshots(persisted, 3), /SPATIAL_SNAPSHOT_INTEGRITY_MISMATCH/);
 });
 
 test('prediction reconciliation restores authority then deterministically replays pending commands', () => {

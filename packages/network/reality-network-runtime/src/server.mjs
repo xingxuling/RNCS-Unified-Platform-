@@ -99,9 +99,16 @@ export class ServerAuthoritativeWorld {
     server.lastSnapshot=clone(canonical);
     const capacity=Number(checkpoint.authorityHistory.capacity??256);
     if(!Number.isSafeInteger(capacity)||capacity<2)throw new Error('NETWORK_CHECKPOINT_HISTORY_CAPACITY_INVALID');
-    server.authorityHistory=new AuthoritativeStateHistory(capacity);
-    for(const snapshot of checkpoint.authorityHistory.snapshots){
-      try{const restored=SpatialEmbodimentWorld.fromSnapshot(snapshot).snapshot();server.authorityHistory.push(restored)}catch(error){throw new Error(`NETWORK_CHECKPOINT_HISTORY_INVALID:${error.message}`)}
+    try {
+      const snapshots=checkpoint.authorityHistory.snapshots;
+      if (typeof AuthoritativeStateHistory.fromSnapshots === 'function') {
+        server.authorityHistory=AuthoritativeStateHistory.fromSnapshots(snapshots,capacity);
+      } else {
+        server.authorityHistory=new AuthoritativeStateHistory(capacity);
+        for (const snapshot of snapshots) server.authorityHistory.push(SpatialEmbodimentWorld.fromSnapshot(snapshot).snapshot());
+      }
+    } catch (error) {
+      throw new Error(`NETWORK_CHECKPOINT_HISTORY_INVALID:${error.message}`, {cause:error});
     }
     if(!server.authorityHistory.get(canonical.tick))server.authorityHistory.push(canonical);
     server.recoveryCandidates=[];

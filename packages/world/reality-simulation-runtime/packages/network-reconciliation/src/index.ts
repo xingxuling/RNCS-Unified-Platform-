@@ -238,6 +238,16 @@ export class AuthoritativeStateHistory {
   readonly capacity: number;
   private readonly snapshots = new Map<number, SpatialEmbodimentSnapshot>();
 
+  static fromSnapshots(snapshots: readonly SpatialEmbodimentSnapshot[], capacity = 128): AuthoritativeStateHistory {
+    const history = new AuthoritativeStateHistory(capacity);
+    for (const snapshot of snapshots) {
+      // Restoration verifies the input and produces a new, independently owned snapshot.
+      const restored = SpatialEmbodimentWorld.fromSnapshot(snapshot).snapshot();
+      history.storeSnapshot(restored);
+    }
+    return history;
+  }
+
   constructor(capacity = 128) {
     if (!Number.isInteger(capacity) || capacity < 2) throw new Error('RSR_HISTORY_CAPACITY_INVALID');
     this.capacity = capacity;
@@ -245,7 +255,11 @@ export class AuthoritativeStateHistory {
 
   push(snapshot: SpatialEmbodimentSnapshot): void {
     if (!verifySpatialEmbodimentSnapshot(snapshot)) throw new Error('RSR_HISTORY_SNAPSHOT_INTEGRITY_MISMATCH');
-    this.snapshots.set(snapshot.tick, deepClone(snapshot));
+    this.storeSnapshot(deepClone(snapshot));
+  }
+
+  private storeSnapshot(snapshot: SpatialEmbodimentSnapshot): void {
+    this.snapshots.set(snapshot.tick, snapshot);
     while (this.snapshots.size > this.capacity) {
       const oldest = [...this.snapshots.keys()].sort((a, b) => a - b)[0];
       if (oldest === undefined) break;
