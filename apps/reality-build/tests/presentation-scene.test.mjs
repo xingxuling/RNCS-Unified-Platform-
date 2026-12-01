@@ -5,6 +5,7 @@ import {createSpatialPresentationCandidate,createSpatialSequenceFrameProjection,
 import {compileBoundPresentationScene} from '../src/runtime-evidence.mjs';
 import {normalizeSequence,evaluateSequence} from '@taowind/reality-studio-native';
 import {seal} from '../src/canonical.mjs';
+import {createSpatialSequenceCameraPlayback, selectSequenceCameraCut, verifySpatialSequenceCameraPlayback} from '../src/sequence-camera-playback.mjs';
 
 test('Reality Build binds external VSR presentation scene to authoritative RSR body',()=>{
   const scene=createSpatialShowcaseScene();
@@ -198,4 +199,44 @@ test('a packaged Sequence projection binds the authored timeline and the Studio 
   assert.equal(verifySpatialSequenceFrameProjection(projection, scene), true);
   const inconsistent = seal({...projection, frame: {...frame, presentation_root: '0'.repeat(64)}}, 'projection_root');
   assert.equal(verifySpatialSequenceFrameProjection(inconsistent, scene), false);
+});
+
+test('Studio camera cuts select the same VSR camera at fixed ticks and return to the scene camera between clips', () => {
+  const scene = createSpatialShowcaseScene();
+  const defaultCameraId = scene.activeCameraId;
+  const template = scene.cameras.find(camera => camera.id === defaultCameraId);
+  scene.cameras.push({...template, id: 'camera:left'}, {...template, id: 'camera:right'});
+  const sequence = normalizeSequence({ sequence_id: 'sequence:fixed-camera-cuts', duration: .3, tracks: [{
+    track_id: 'camera-track', type: 'camera', clips: [
+      {clip_id: 'left', start: 0, duration: .1, payload: {camera_id: 'camera:left'}},
+      {clip_id: 'right', start: .15, duration: .12, payload: {camera_id: 'camera:right'}},
+    ],
+  }] });
+  const playback = createSpatialSequenceCameraPlayback({ scene, sequence });
+  assert.equal(verifySpatialSequenceCameraPlayback(playback, scene), true);
+  const extraFields = seal({
+    ...playback,
+    cuts: [{...playback.cuts[0], authority_events: []}, ...playback.cuts.slice(1)],
+  }, 'playback_root');
+  assert.equal(verifySpatialSequenceCameraPlayback(extraFields, scene), false);
+  assert.throws(() => selectSequenceCameraCut(playback, .5), /SEQUENCE_CAMERA_PLAYBACK_TICK_INVALID/);
+  assert.deepEqual(playback.cuts.map(cut => [cut.tick, cut.camera_binding?.camera_id ?? null]), [
+    [0, 'camera:left'], [7, null], [9, 'camera:right'], [17, null],
+  ]);
+  for (const cut of playback.cuts) {
+    const time = cut.tick / playback.step_hz;
+    assert.equal(cut.studio_frame_root, evaluateSequence(sequence, time, {previousTime: time}).frame_root);
+  }
+  const candidate = createSpatialPresentationCandidate({projectRoot: 'project:camera-playback', scene, source: {kind: 'studio-sequence'}, sequenceCameraPlayback: playback});
+  assert.equal(verifySpatialPresentationCandidate(candidate), true);
+  for (const [tick, cameraId] of [[0, 'camera:left'], [6, 'camera:left'], [7, defaultCameraId], [9, 'camera:right'], [16, 'camera:right'], [17, defaultCameraId], [25, defaultCameraId]]) {
+    const compiled = compileBoundPresentationScene({}, {tick, stepHz: 60, bodies: []}, null, null, candidate);
+    assert.equal(compiled.frame_plan.camera.id, cameraId);
+    assert.equal(compiled.sequence_camera_cut, selectSequenceCameraCut(compiled.sequence_camera_playback, tick));
+  }
+  assert.throws(() => compileBoundPresentationScene({}, {tick: 0, stepHz: 30, bodies: []}, null, null, candidate), /SEQUENCE_CAMERA_PLAYBACK_CLOCK_MISMATCH/);
+
+  const overlap = structuredClone(sequence);
+  overlap.tracks[0].clips[1].start = .1;
+  assert.throws(() => createSpatialSequenceCameraPlayback({scene, sequence: normalizeSequence(overlap)}), {code: 'SEQUENCE_CAMERA_PLAYBACK_AMBIGUOUS'});
 });

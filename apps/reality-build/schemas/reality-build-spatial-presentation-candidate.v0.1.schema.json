@@ -92,6 +92,50 @@
           },
           "additionalProperties": true
         },
+        "sequence_camera_playback": {
+          "type": "object",
+          "required": ["format", "version", "authority", "source", "sequence_id", "sequence_root", "step_hz", "duration_seconds", "end_tick", "default_camera_id", "cuts", "playback_root"],
+          "properties": {
+            "format": {"const": "reality-build.sequence-camera-playback.v0.1"},
+            "version": {"const": "0.1.0"},
+            "authority": {"const": "candidate-build-presentation-only"},
+            "source": {"const": "reality-studio.evaluateSequence"},
+            "sequence_id": {"type": "string", "minLength": 1},
+            "sequence_root": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+            "step_hz": {"type": "integer", "minimum": 1},
+            "duration_seconds": {"type": "number", "minimum": 0},
+            "end_tick": {"type": "integer", "minimum": 0},
+            "default_camera_id": {"type": "string", "minLength": 1},
+            "cuts": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": ["tick", "camera_binding", "studio_frame_root"],
+                "properties": {
+                  "tick": {"type": "integer", "minimum": 0},
+                  "camera_binding": {"anyOf": [
+                    {"type": "null"},
+                    {
+                      "type": "object",
+                      "required": ["track_id", "clip_id", "camera_id"],
+                      "properties": {
+                        "track_id": {"type": "string", "minLength": 1},
+                        "clip_id": {"type": "string", "minLength": 1},
+                        "camera_id": {"type": "string", "minLength": 1}
+                      },
+                      "additionalProperties": false
+                    }
+                  ]},
+                  "studio_frame_root": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+                },
+                "additionalProperties": false
+              }
+            },
+            "playback_root": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+          },
+          "additionalProperties": false
+        },
         "presentation_source_root": {"type": "string", "minLength": 1},
         "presentation_root": {"type": "string", "minLength": 1}
       },

@@ -4,6 +4,7 @@ import {compileSpatialFrame,verifySpatialFrame} from '@taowind/visual-state-runt
 import {resolveSpatialAssetStreaming} from '@taowind/visual-state-runtime/spatial-asset-streaming';
 import {clone,rootHash,seal} from './canonical.mjs';
 import {selectBuildWorldBodyEventPlan} from './world-body-candidate.mjs';
+import {selectSequenceCameraCut, verifySpatialSequenceCameraPlayback} from './sequence-camera-playback.mjs';
 
 export const RUNTIME_EVIDENCE_FORMAT='reality-build.runtime-evidence.v0.1';
 export const RUNTIME_EVIDENCE_VERSION='0.1.0-alpha.1';
@@ -47,7 +48,7 @@ function presentationSpec(project,externalCandidate=null){
   const scene=candidate?.scene??spatial?.presentation_scene;
   if(!scene||typeof scene!=='object')return null;
   const bindings=Array.isArray(candidate?.bindings)?candidate.bindings:Array.isArray(spatial?.presentation_bindings)?spatial.presentation_bindings:[];
-  return{scene:clone(scene),bindings:clone(bindings),asset_bundle:candidate?.asset_bundle??spatial?.presentation_asset_bundle??null,asset_bindings:clone(candidate?.asset_bindings??spatial?.presentation_asset_bindings??[]),animation_policy:clone(candidate?.animation_policy??spatial?.presentation_animation_policy??null),sequence_frame_projection:clone(candidate?.sequence_frame_projection??spatial?.sequence_frame_projection??null),source_root:candidate?.presentation_source_root??spatial?.presentation_source_root??scene.sceneRoot??null};
+  return{scene:clone(scene),bindings:clone(bindings),asset_bundle:candidate?.asset_bundle??spatial?.presentation_asset_bundle??null,asset_bindings:clone(candidate?.asset_bindings??spatial?.presentation_asset_bindings??[]),animation_policy:clone(candidate?.animation_policy??spatial?.presentation_animation_policy??null),sequence_frame_projection:clone(candidate?.sequence_frame_projection??spatial?.sequence_frame_projection??null),sequence_camera_playback:clone(candidate?.sequence_camera_playback??null),source_root:candidate?.presentation_source_root??spatial?.presentation_source_root??scene.sceneRoot??null};
 }
 function presentationAnimationOptions(policy,tick=0){
   if(!policy)return{};
@@ -61,8 +62,8 @@ function presentationAnimationOptions(policy,tick=0){
 function sequenceFrameAnimationOptions(projection){
   return{animationLayers:(projection?.animation_layers??[]).map(layer=>({clipId:String(layer.clip_id??''),timeSeconds:Number(layer.time_seconds??0),weight:Number(layer.weight??1),loop:layer.loop!==false,mode:String(layer.mode??'override'),...(Array.isArray(layer.node_ids)?{nodeIds:layer.node_ids.map(String)}:{})}))};
 }
-function sequenceFrameCameraScene(scene,projection){
-  const cameraId=String(projection?.camera_binding?.camera_id??'').trim();
+function sequenceCameraScene(scene,selectedCameraId){
+  const cameraId=String(selectedCameraId??'').trim();
   if(!cameraId)return scene;
   if(!(scene?.cameras??[]).some(camera=>String(camera?.id??'')===cameraId))throw new Error(`PRESENTATION_SEQUENCE_CAMERA_MISSING:${cameraId}`);
   return{...scene,activeCameraId:cameraId};
@@ -94,7 +95,12 @@ function presentationAssetStreaming(scene){
 export function compileBoundPresentationScene(project,snapshot,fallbackScene,fallbackFramePlan,externalCandidate=null){
   const spec=presentationSpec(project,externalCandidate);
   if(!spec)return{scene:fallbackScene,frame_plan:fallbackFramePlan,bound:false,binding_count:0,asset_binding_count:0,source_root:null};
-  const scene=sequenceFrameCameraScene(bindPresentationScene(spec.scene,snapshot,spec.bindings),spec.sequence_frame_projection);
+  const playback = spec.sequence_camera_playback;
+  if (playback && !verifySpatialSequenceCameraPlayback(playback, spec.scene)) throw new Error('SEQUENCE_CAMERA_PLAYBACK_INVALID');
+  if (playback && snapshot?.stepHz !== undefined && playback.step_hz !== snapshot.stepHz) throw new Error('SEQUENCE_CAMERA_PLAYBACK_CLOCK_MISMATCH');
+  const cameraCut = selectSequenceCameraCut(playback, snapshot?.tick ?? 0);
+  const selectedCameraId = playback ? cameraCut?.camera_binding?.camera_id ?? playback.default_camera_id : spec.sequence_frame_projection?.camera_binding?.camera_id;
+  const scene=sequenceCameraScene(bindPresentationScene(spec.scene,snapshot,spec.bindings),selectedCameraId);
   const assetStreaming=presentationAssetStreaming(scene);
   const animationOptions=spec.sequence_frame_projection?sequenceFrameAnimationOptions(spec.sequence_frame_projection):presentationAnimationOptions(spec.animation_policy,snapshot?.tick??0);
   const framePlan=compileSpatialFrame(scene,{
@@ -106,7 +112,7 @@ export function compileBoundPresentationScene(project,snapshot,fallbackScene,fal
   });
   const verification=verifySpatialFrame(framePlan);
   if(!verification?.ok)throw new Error(`PRESENTATION_SPATIAL_FRAME_INVALID:${JSON.stringify(verification)}`);
-  return{scene,frame_plan:framePlan,asset_streaming:assetStreaming,asset_bundle:spec.asset_bundle??null,asset_bindings:spec.asset_bindings,animation_policy:spec.animation_policy,sequence_frame_projection:spec.sequence_frame_projection,animation_options:animationOptions,bound:true,binding_count:spec.bindings.length,asset_binding_count:spec.asset_bindings.length,source_root:spec.source_root};
+  return{scene,frame_plan:framePlan,asset_streaming:assetStreaming,asset_bundle:spec.asset_bundle??null,asset_bindings:spec.asset_bindings,animation_policy:spec.animation_policy,sequence_frame_projection:spec.sequence_frame_projection,sequence_camera_playback:playback,sequence_camera_cut:cameraCut,animation_options:animationOptions,bound:true,binding_count:spec.bindings.length,asset_binding_count:spec.asset_bindings.length,source_root:spec.source_root};
 }
 
 export function buildRuntimeEvidence({project,request,identity,presentationCandidate=null}={}){
@@ -202,6 +208,11 @@ export function buildRuntimeEvidence({project,request,identity,presentationCandi
     presentation_sequence_animation_layer_count:presentation.sequence_frame_projection?.animation_layers?.length??0,
     presentation_sequence_camera_binding_root:presentation.sequence_frame_projection?.camera_binding?rootHash(presentation.sequence_frame_projection.camera_binding):null,
     presentation_sequence_camera_id:presentation.sequence_frame_projection?.camera_binding?.camera_id??null,
+    ...(presentation.sequence_camera_playback ? {
+      presentation_sequence_camera_playback_root: presentation.sequence_camera_playback.playback_root,
+      presentation_sequence_camera_playback_cut_count: presentation.sequence_camera_playback.cuts.length,
+      presentation_sequence_camera_playback_initial_cut_root: presentation.sequence_camera_cut.studio_frame_root,
+    } : {}),
     presentation_camera_id:spatialFramePlan.camera?.id??null,
     presentation_event_delivery_plan_root:eventPlan?.deliveryPlanRoot??null,
     presentation_event_delivery_count:eventRoutes.length,
@@ -252,6 +263,11 @@ export function runtimeEvidenceSummary(runtimeEvidence){
     presentation_sequence_projection_root:e.presentation_sequence_projection_root,presentation_sequence_time_seconds:e.presentation_sequence_time_seconds,
     presentation_sequence_animation_layer_count:e.presentation_sequence_animation_layer_count,
     presentation_sequence_camera_binding_root:e.presentation_sequence_camera_binding_root,presentation_sequence_camera_id:e.presentation_sequence_camera_id,
+    ...(e.presentation_sequence_camera_playback_root ? {
+      presentation_sequence_camera_playback_root: e.presentation_sequence_camera_playback_root,
+      presentation_sequence_camera_playback_cut_count: e.presentation_sequence_camera_playback_cut_count,
+      presentation_sequence_camera_playback_initial_cut_root: e.presentation_sequence_camera_playback_initial_cut_root,
+    } : {}),
     presentation_camera_id:e.presentation_camera_id,
     presentation_event_delivery_plan_root:e.presentation_event_delivery_plan_root,
     presentation_event_delivery_count:e.presentation_event_delivery_count,

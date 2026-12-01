@@ -1,5 +1,6 @@
 import {rootHash,sha256} from './canonical.mjs';
 import {verifySequenceFrame} from '@taowind/reality-studio-native';
+import {verifySpatialSequenceCameraPlayback} from './sequence-camera-playback.mjs';
 
 export const REALITY_BUILD_SPATIAL_PRESENTATION_FORMAT = 'reality-build.spatial-presentation-candidate.v0.1';
 export const REALITY_BUILD_SPATIAL_PRESENTATION_VERSION = '0.1.0-alpha.1';
@@ -439,7 +440,7 @@ function normalizeBindings(bindings, nodeIds) {
   return normalized;
 }
 
-export function createSpatialPresentationCandidate({projectRoot, scene, source, bindings = [], assetBundle = null, assetBindings = [], animationPolicy = null, sequenceFrameProjection = null} = {}) {
+export function createSpatialPresentationCandidate({projectRoot, scene, source, bindings = [], assetBundle = null, assetBindings = [], animationPolicy = null, sequenceFrameProjection = null, sequenceCameraPlayback = null} = {}) {
   const normalizedProjectRoot = String(projectRoot ?? '').trim();
   if (!normalizedProjectRoot) fail('REALITY_BUILD_SPATIAL_PRESENTATION_PROJECT_ROOT_INVALID', 'Build presentation candidate requires a project root');
   if (!isRecord(source)) fail('REALITY_BUILD_SPATIAL_PRESENTATION_SOURCE_INVALID', 'Build presentation candidate requires a structured source reference');
@@ -450,6 +451,9 @@ export function createSpatialPresentationCandidate({projectRoot, scene, source, 
   const normalizedAnimationPolicy = normalizeAnimationPolicy(animationPolicy, normalizedScene.scene);
   const normalizedSequenceFrameProjection = sequenceFrameProjection === null || sequenceFrameProjection === undefined ? null : normalizeSequenceFrameProjection(sequenceFrameProjection, normalizedScene.scene);
   if (normalizedAnimationPolicy && normalizedSequenceFrameProjection) fail('REALITY_BUILD_PRESENTATION_ANIMATION_OWNER_CONFLICT', 'A presentation candidate cannot mix fixed animation_policy with a Studio sequence frame projection');
+  const hasCameraPlayback = sequenceCameraPlayback !== null && sequenceCameraPlayback !== undefined;
+  if (hasCameraPlayback && !verifySpatialSequenceCameraPlayback(sequenceCameraPlayback, normalizedScene.scene)) fail('SEQUENCE_CAMERA_PLAYBACK_INVALID', 'Camera playback must retain its Studio sequence and VSR camera bindings');
+  if (hasCameraPlayback && normalizedSequenceFrameProjection?.camera_binding) fail('REALITY_BUILD_PRESENTATION_CAMERA_OWNER_CONFLICT', 'A frame camera and camera playback cannot control the same presentation');
   const sourceBase = {
     format: REALITY_BUILD_SPATIAL_PRESENTATION_FORMAT,
     version: REALITY_BUILD_SPATIAL_PRESENTATION_VERSION,
@@ -461,7 +465,8 @@ export function createSpatialPresentationCandidate({projectRoot, scene, source, 
     ...(normalizedAssetBundle ? {asset_bundle: normalizedAssetBundle} : {}),
     ...(normalizedAssetBindings.length ? {asset_bindings: normalizedAssetBindings} : {}),
     ...(normalizedAnimationPolicy ? {animation_policy: normalizedAnimationPolicy} : {}),
-    ...(normalizedSequenceFrameProjection ? {sequence_frame_projection: normalizedSequenceFrameProjection} : {})
+    ...(normalizedSequenceFrameProjection ? {sequence_frame_projection: normalizedSequenceFrameProjection} : {}),
+    ...(hasCameraPlayback ? {sequence_camera_playback: clone(sequenceCameraPlayback)} : {}),
   };
   const presentationSourceRoot = rootHash(sourceBase);
   const presentation = {
@@ -503,6 +508,10 @@ export function verifySpatialPresentationCandidate(value, {projectRoot = null} =
     if (presentationBase.sequence_frame_projection !== undefined) {
       if (presentationBase.animation_policy !== undefined) return false;
       if (!verifySpatialSequenceFrameProjection(presentationBase.sequence_frame_projection, normalizedScene.scene)) return false;
+    }
+    if (presentationBase.sequence_camera_playback !== undefined) {
+      if (presentationBase.sequence_frame_projection?.camera_binding) return false;
+      if (!verifySpatialSequenceCameraPlayback(presentationBase.sequence_camera_playback, normalizedScene.scene)) return false;
     }
     return normalizeBindings(presentationBase.bindings, normalizedScene.nodeIds).every((binding, index) => rootHash(binding) === rootHash(presentationBase.bindings[index]));
   } catch {
