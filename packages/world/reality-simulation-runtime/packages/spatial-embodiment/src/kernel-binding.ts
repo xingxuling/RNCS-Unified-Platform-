@@ -5,6 +5,7 @@ import {
   type SpatialBodyKind,
   type SpatialCharacterSpec,
   type SpatialEmbodimentWorldConfig,
+  type SpatialFixtureSpec,
   type SpatialJointSpec,
   type SpatialListenerSpec,
   type SpatialMaterialSpec,
@@ -64,6 +65,7 @@ export interface KernelSpatialFixtureFields {
   body_zone?: string;
   category_bits?: string;
   mask_bits?: string;
+  one_way?: string;
   tags?: string;
 }
 
@@ -290,6 +292,7 @@ function materializeBody(
     const fixtureTags = optionalStringList(fixtureFragment, fixtureFields.tags, `entity:${bodyId}`);
     const categoryBits = optionalUnsignedInteger(fixtureFragment, fixtureFields.category_bits, `entity:${bodyId}`);
     const maskBits = optionalUnsignedInteger(fixtureFragment, fixtureFields.mask_bits, `entity:${bodyId}`);
+    const oneWayValue = fixtureFields.one_way ? fixtureFragment[fixtureFields.one_way] : undefined;
     return {
       id: fixtureId,
       shape: shape(fixtureFragment[fixtureFields.shape], `entity:${bodyId}.${fixtureFields.shape}`),
@@ -299,6 +302,7 @@ function materializeBody(
       ...(fixtureFields.body_zone && fixtureFragment[fixtureFields.body_zone] !== undefined ? { bodyZone: text(fixtureFragment[fixtureFields.body_zone], `entity:${bodyId}.${fixtureFields.body_zone}`) } : {}),
       ...(categoryBits === undefined ? {} : { categoryBits }),
       ...(maskBits === undefined ? {} : { maskBits }),
+      ...(oneWayValue === undefined ? {} : {oneWay: materializeOneWayRule(oneWayValue, `entity:${bodyId}.${fixtureFields.one_way}`)}),
       tags: uniqueSorted([...kernelTags, ...rowTags, ...fixtureTags]),
       data: { kernel_entity_id: bodyId, kernel_entity_root: row.entity_root, kernel_state_root: source.state_root }
     };
@@ -388,6 +392,14 @@ function optionalIntegers<Field extends string>(item: Record<string, unknown>, f
   return values;
 }
 
+function materializeOneWayRule(value: unknown, path: string): NonNullable<SpatialFixtureSpec['oneWay']> {
+  const rule = record(value, path);
+  return {
+    ...(rule.normal === undefined ? {} : {normal: vector(rule.normal, `${path}.normal`)}),
+    ...optionalIntegers(rule, ['minApproachSpeed', 'skin'] as const, path),
+  };
+}
+
 function materializeJoint(value: unknown, path: string, owner: string, bodyIds: Set<string>): SpatialJointSpec {
   const joint = record(value, path);
   const id = text(joint.id, `${path}.id`);
@@ -466,7 +478,7 @@ export function materializeKernelStateBatch(batch: KernelStateBatch, options: Ke
   const settingFields = [...Object.values(BODY_NUMERIC_SETTINGS), ...Object.values(BODY_BOOLEAN_SETTINGS)];
   const defaultSettings = Object.fromEntries(settingFields.map(field => [field, field]));
   const bodyFields: KernelSpatialBodyFields = { kind: 'kind', position: 'position', mass_q: 'mass_q', rotation: 'rotation', velocity: 'velocity', angular_velocity: 'angular_velocity', tags: 'tags', enabled: 'enabled', ...defaultSettings, ...options.body_fields };
-  const fixtureFields: KernelSpatialFixtureFields = { id: 'fixture_id', shape: 'shape', local_position: 'local_position', sensor: 'sensor', material_id: 'material_id', body_zone: 'body_zone', category_bits: 'category_bits', mask_bits: 'mask_bits', tags: 'tags', ...options.fixture_fields };
+  const fixtureFields: KernelSpatialFixtureFields = { id: 'fixture_id', shape: 'shape', local_position: 'local_position', sensor: 'sensor', material_id: 'material_id', body_zone: 'body_zone', category_bits: 'category_bits', mask_bits: 'mask_bits', one_way: 'one_way', tags: 'tags', ...options.fixture_fields };
   const characterFields: KernelSpatialCharacterFields = { id: 'character_id', body_id: 'body_id', walk_speed: 'walk_speed', acceleration: 'acceleration', air_control_q: 'air_control_q', jump_speed: 'jump_speed', ground_probe: 'ground_probe', max_slope_deg: 'max_slope_deg', footstep_distance: 'footstep_distance', left_foot_zone: 'left_foot_zone', right_foot_zone: 'right_foot_zone', step_height: 'step_height', ground_snap_distance: 'ground_snap_distance', skin_width: 'skin_width', platform_inheritance_q: 'platform_inheritance_q', coyote_ticks: 'coyote_ticks', jump_buffer_ticks: 'jump_buffer_ticks', ...options.character_fields };
   const rows = [...batch.rows].sort((a, b) => a.entity_id.localeCompare(b.entity_id));
   const seen = new Set<string>();

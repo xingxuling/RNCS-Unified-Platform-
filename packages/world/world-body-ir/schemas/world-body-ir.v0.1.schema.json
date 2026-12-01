@@ -162,6 +162,15 @@
         "localPositionMm": { "$ref": "#/$defs/vector3" },
         "sensor": { "type": "boolean" },
         "bodyZone": { "$ref": "#/$defs/id" },
+        "oneWay": {
+          "type": "object",
+          "properties": {
+            "normal": { "$ref": "#/$defs/vector3" },
+            "minApproachSpeedMmPerSecond": { "type": "integer" },
+            "skinMm": { "type": "integer" }
+          },
+          "additionalProperties": false
+        },
         "collisionFilter": {
           "type": "object",
           "required": ["categoryBits", "maskBits"],

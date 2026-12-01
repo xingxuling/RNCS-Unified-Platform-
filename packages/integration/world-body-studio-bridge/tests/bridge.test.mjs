@@ -312,6 +312,39 @@ test('Studio convex, heightfield and zero-length capsule fixtures remain executa
   assert.ok(errors.includes('WBIR_CONVEX_INDICES_INVALID'));
 });
 
+test('Studio one-way collision rules let rising bodies pass and catch downward bodies after projection', async () => {
+  const {project} = fixture();
+  const world = project.spatial3d.worlds[project.spatial3d.active_world_id];
+  world.gravity = {x: 0, y: 0, z: 0};
+  world.floorY = -100000;
+  const rule = {normal: {x: 0, y: 1000000, z: 0}, minApproachSpeed: 40, skin: 30};
+  const platform = world.bodies.find(body => body.id === 'pillar');
+  platform.position = {x: 0, y: 1000, z: 0};
+  platform.fixtures[0].shape = {type: 'box', halfExtents: {x: 1200, y: 100, z: 1200}};
+  platform.fixtures[0].oneWay = rule;
+  for (const [id, x, y, vy] of [['crate-a', -500, 600, 30000], ['orb', 500, 1400, -30000]]) {
+    const body = world.bodies.find(candidate => candidate.id === id);
+    body.position = {x, y, z: 0};
+    body.velocity = {x: 0, y: vy, z: 0};
+    body.fixtures[0].shape = {type: 'sphere', radius: 100};
+  }
+  const bundle = compileStudioWorldBodyCandidate(sealUnifiedProject(project));
+  const generated = compileRsrWorldConfig({ir: bundle.worldBody.ir}, bundle.declaration);
+  assert.deepEqual(generated.bodies.find(body => body.id === 'pillar').fixtures[0].oneWay, rule);
+  const projection = compileStudioWorldBodyAetherProjection(bundle, {allowLossyProjection: true});
+  const result = await projectStudioWorldBodyCandidateToRealityCell(bundle, {
+    allowLossyProjection: true, advance_ticks: 3,
+    cellCatalog: [{id: 'cell:studio-world', center: [0, 0, 0], radius: 1000000, bodyIds: projection.batch.entity_ids}],
+    maxObjects: projection.batch.entity_ids.length, width: 160, height: 96,
+  });
+  const snapshot = result.runtime.snapshot;
+  const body = id => snapshot.bodies.find(item => item.id === `entity:studio:${id}`);
+  assert.deepEqual(body('pillar').fixtures[0].oneWay, rule);
+  assert.ok(body('crate-a').position.y > 1600);
+  assert.ok(body('orb').position.y > 1050);
+  assert.equal(verifyStudioWorldBodyAetherProjection(result), true);
+});
+
 test('closed asset-kind lowering and 2D transform preservation are explicit', () => {
   const { project, networkCompilation } = fixture();
   const bundle = compileStudioWorldBodyCandidate(project, { networkCompilation });

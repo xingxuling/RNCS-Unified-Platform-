@@ -38,6 +38,7 @@ function fixtureFromDeclaration(fixture) {
     ...(fixture.sensor === undefined ? {} : { sensor: fixture.sensor }),
     ...(fixture.bodyZone === undefined ? {} : { bodyZone: fixture.bodyZone }),
     ...(fixture.collisionFilter === undefined ? {} : { collisionFilter: fixture.collisionFilter }),
+    ...(fixture.oneWay === undefined ? {} : { oneWay: fixture.oneWay }),
   });
 }
 
@@ -182,6 +183,23 @@ export function compileRsrFixtureShape(shape) {
   throw new Error(`WORLD_BODY_RSR_SHAPE_UNSUPPORTED:${String(shape.type)}`);
 }
 
+export function compileRsrFixture(fixture) {
+  const rule = fixture.oneWay;
+  return {
+    id: fixture.id,
+    shape: compileRsrFixtureShape(fixture.shape),
+    ...(fixture.localPositionMm === undefined ? {} : {localPosition: fixture.localPositionMm}),
+    ...(fixture.sensor === undefined ? {} : {sensor: fixture.sensor}),
+    ...(fixture.collisionFilter === undefined ? {} : {categoryBits: fixture.collisionFilter.categoryBits, maskBits: fixture.collisionFilter.maskBits}),
+    ...(fixture.bodyZone === undefined ? {} : {bodyZone: fixture.bodyZone}),
+    ...(rule === undefined ? {} : {oneWay: {
+      ...(rule.normal === undefined ? {} : {normal: rule.normal}),
+      ...(rule.minApproachSpeedMmPerSecond === undefined ? {} : {minApproachSpeed: rule.minApproachSpeedMmPerSecond}),
+      ...(rule.skinMm === undefined ? {} : {skin: rule.skinMm}),
+    }}),
+  };
+}
+
 export function compileRsrWorldConfig(compilation, declaration) {
   const ir = compilation.ir;
   return canonicalClone({
@@ -204,17 +222,7 @@ export function compileRsrWorldConfig(compilation, declaration) {
       ...(body.angularVelocityMilliDegPerSecond === undefined ? {} : { angularVelocityDeg: body.angularVelocityMilliDegPerSecond }),
       ...(body.kind !== 'dynamic' ? {} : { massQ: Math.round(body.massGrams * 1_000_000 / 1000) }),
       ...(body.fixedRotation === undefined ? {} : { fixedRotation: body.fixedRotation }),
-      fixtures: body.fixtures.map(fixture => ({
-        id: fixture.id,
-        shape: compileRsrFixtureShape(fixture.shape),
-        ...(fixture.localPositionMm === undefined ? {} : { localPosition: fixture.localPositionMm }),
-        ...(fixture.sensor === undefined ? {} : { sensor: fixture.sensor }),
-        ...(fixture.collisionFilter === undefined ? {} : {
-          categoryBits: fixture.collisionFilter.categoryBits,
-          maskBits: fixture.collisionFilter.maskBits,
-        }),
-        ...(fixture.bodyZone === undefined ? {} : { bodyZone: fixture.bodyZone }),
-      })),
+      fixtures: body.fixtures.map(compileRsrFixture),
       ...(body.tags === undefined ? {} : { tags: body.tags }),
       data: {
         worldBodyEntityId: body.entityId,

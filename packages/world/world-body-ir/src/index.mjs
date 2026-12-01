@@ -333,6 +333,17 @@ function validatePhysical(ir, errors) {
         'WBIR_HEIGHTFIELD_BODY_INVALID', shapePath, 'RSR heightfields require an unrotated static body or a kinematic body with fixed rotation');
       }
       if (fixture.localPositionMm !== undefined) validateVector3(fixture.localPositionMm, `/physicalBodyState/bodies/${id}/fixtures/${fixtureId}/localPositionMm`, errors);
+      if (fixture.oneWay !== undefined) {
+        const path = `/physicalBodyState/bodies/${id}/fixtures/${fixtureId}/oneWay`;
+        const rule = fixture.oneWay;
+        push(errors, isRecord(rule), 'WBIR_ONE_WAY_RULE_INVALID', path, 'oneWay must be an object');
+        if (isRecord(rule)) {
+          if (rule.normal !== undefined) validateVector3(rule.normal, `${path}/normal`, errors);
+          for (const field of ['minApproachSpeedMmPerSecond', 'skinMm']) {
+            if (rule[field] !== undefined) push(errors, Number.isSafeInteger(rule[field]), 'WBIR_ONE_WAY_RULE_INVALID', `${path}/${field}`, 'expected a safe integer');
+          }
+        }
+      }
       if (fixture.collisionFilter !== undefined) {
         push(errors, Number.isSafeInteger(fixture.collisionFilter.categoryBits) && fixture.collisionFilter.categoryBits >= 0 && fixture.collisionFilter.categoryBits <= 0xffff_ffff, 'WBIR_COLLISION_FILTER_INVALID', `/physicalBodyState/bodies/${id}/fixtures/${fixtureId}/collisionFilter/categoryBits`, 'categoryBits must be an unsigned 32-bit integer');
         push(errors, Number.isSafeInteger(fixture.collisionFilter.maskBits) && fixture.collisionFilter.maskBits >= 0 && fixture.collisionFilter.maskBits <= 0xffff_ffff, 'WBIR_COLLISION_FILTER_INVALID', `/physicalBodyState/bodies/${id}/fixtures/${fixtureId}/collisionFilter/maskBits`, 'maskBits must be an unsigned 32-bit integer');

@@ -38,4 +38,8 @@ generated RSR and Aether. Terrain preserves integer heights and sample
 spacing. RSR accepts terrain on unrotated static bodies and fixed-rotation
 kinematic bodies.
 
+One-way fixture rules carry their normal, approach speed, and contact skin
+through both projections. The RSR solver preserves passage from below and
+collisions when a body approaches from above.
+
 The `model-3d` Studio asset kind is explicitly lowered to the closed World Body `mesh` kind. The original kind, asset root, file root, and mapping reason remain in the sidecar. Studio's 2D scene transform is also preserved as source metadata; it is not silently treated as a 3D transform.

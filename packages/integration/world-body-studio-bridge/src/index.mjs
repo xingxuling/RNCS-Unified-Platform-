@@ -8,7 +8,7 @@ import {
 import { createWorldBodyEventDeliveryPlan } from '@taowind/world-body-ir/event-runtime';
 import { rootHash } from '@taowind/rncs-core-contract';
 import {
-  compileRsrFixtureShape,
+  compileRsrFixture,
   compileWorldDeclaration,
   generateWorldBodyArtifacts,
   verifyGeneratedArtifactBundle,
@@ -153,6 +153,16 @@ function mapShape(shape, bodyId, fixtureId) {
     };
   }
   fail('STUDIO_WB_SHAPE_UNSUPPORTED', `Studio fixture ${fixtureId} uses unsupported shape ${String(shape.type)}`, { bodyId, fixtureId, shapeType: shape.type });
+}
+
+function mapOneWayRule(value, fixtureId) {
+  const code = 'STUDIO_WB_ONE_WAY_RULE_INVALID';
+  const rule = requiredRecord(value, code, `Studio fixture ${fixtureId} needs a one-way collision rule`);
+  return {
+    ...(rule.normal === undefined ? {} : {normal: mapVector3(rule.normal, code, `Studio fixture ${fixtureId} needs an integer collision normal`)}),
+    ...(rule.minApproachSpeed === undefined ? {} : {minApproachSpeedMmPerSecond: integer(rule.minApproachSpeed, code, `Studio fixture ${fixtureId} needs an integer approach speed`)}),
+    ...(rule.skin === undefined ? {} : {skinMm: integer(rule.skin, code, `Studio fixture ${fixtureId} needs an integer contact skin`)}),
+  };
 }
 
 function mapAsset(source, assetId) {
@@ -320,6 +330,7 @@ function createDeclaration(project, options = {}) {
       ...(fixture.sensor === undefined ? {} : { sensor: Boolean(fixture.sensor) }),
       ...(fixture.bodyZone === undefined ? {} : { bodyZone: String(fixture.bodyZone) }),
       ...(fixture.collisionFilter === undefined ? {} : { collisionFilter: clone(fixture.collisionFilter) }),
+      ...(fixture.oneWay === undefined ? {} : { oneWay: mapOneWayRule(fixture.oneWay, fixture.id) }),
     }));
     if (fixtures.length === 0) fail('STUDIO_WB_BODY_FIXTURE_REQUIRED', `Studio body ${body.id} has no fixtures`);
     const scaleMilli = node?.components?.spatial_scale_milli ?? 1000;
@@ -538,18 +549,20 @@ function requireStudioWorldBodyCandidate(bundle) {
 }
 
 function aetherFixture(fixture, source) {
+  const rsr = compileRsrFixture(fixture);
   const materialId = fixture.materialId ?? source?.materialId ?? undefined;
   return {
-    fixture_id: fixture.id,
-    shape: compileRsrFixtureShape(fixture.shape),
-    local_position: fixture.localPositionMm ?? { x: 0, y: 0, z: 0 },
-    sensor: fixture.sensor ?? false,
+    fixture_id: rsr.id,
+    shape: rsr.shape,
+    local_position: rsr.localPosition ?? { x: 0, y: 0, z: 0 },
+    sensor: rsr.sensor ?? false,
     ...(materialId === undefined ? {} : { material_id: materialId }),
-    ...(fixture.bodyZone === undefined ? {} : { body_zone: fixture.bodyZone }),
-    ...(fixture.collisionFilter === undefined ? {} : {
-      category_bits: fixture.collisionFilter.categoryBits,
-      mask_bits: fixture.collisionFilter.maskBits,
+    ...(rsr.bodyZone === undefined ? {} : { body_zone: rsr.bodyZone }),
+    ...(rsr.categoryBits === undefined ? {} : {
+      category_bits: rsr.categoryBits,
+      mask_bits: rsr.maskBits,
     }),
+    ...(rsr.oneWay === undefined ? {} : {one_way: rsr.oneWay}),
     tags: fixture.tags ?? [],
   };
 }
