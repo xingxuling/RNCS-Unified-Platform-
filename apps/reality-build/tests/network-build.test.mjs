@@ -40,7 +40,9 @@ async function requestJson(url, method = 'GET', payload) {
 
 test('Reality Build carries the existing network compilation into a runnable local headless target', async () => {
   const { session, compilation } = createStudioNetworkWorld();
-  const directory = fs.mkdtempSync(path.join(appRoot, 'output', 'network-build-test-'));
+  const outputRoot = path.join(appRoot, 'output');
+  fs.mkdirSync(outputRoot, {recursive: true});
+  const directory = fs.mkdtempSync(path.join(outputRoot, 'network-build-test-'));
   const projectFile = path.join(directory, 'project.json');
   const outputDir = path.join(directory, 'output');
   fs.writeFileSync(projectFile, `${JSON.stringify(session.project)}\n`);

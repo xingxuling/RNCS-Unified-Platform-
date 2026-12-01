@@ -44,7 +44,15 @@ function firstLine(text){return String(text??'').trim().split(/\r?\n/).find(Bool
 function probe(name,args=['--version'],options={}){
   const command=findCommand(name,options);if(!command)return{name,available:false,version:null};
   const invocation=commandInvocation(command,args,options),r=spawnSync(invocation.command,invocation.args,{encoding:'utf8',timeout:5000,windowsHide:true,windowsVerbatimArguments:process.platform==='win32'&&path.basename(invocation.command).toLowerCase()==='cmd.exe',env:options.env??process.env});
-  return{name,available:r.status===0||Boolean(r.stdout)||Boolean(r.stderr),version:firstLine(r.stdout)||firstLine(r.stderr),command};
+  const version=firstLine(r.stdout)||firstLine(r.stderr);
+  const available=options.versionPattern
+    ? r.status===0&&options.versionPattern.test(version??'')
+    : r.status===0||Boolean(r.stdout)||Boolean(r.stderr);
+  return{name,available,version:available?version:null,command};
+}
+
+export function inspectGoToolchain({env=process.env}={}){
+  return probe('go',['version'],{env,versionPattern:/^go version (?:go\d|devel\b)/});
 }
 
 function androidSdkRoot(env=process.env){
@@ -67,7 +75,7 @@ function findSdkTool(root,name){
 }
 
 export function inspectToolchains({env=process.env,includePaths=false}={}){
-  const go=probe('go',['version'],{env}),java=probe('java',['-version'],{env}),gradle=probe('gradle',['--version'],{env});
+  const go=inspectGoToolchain({env}),java=probe('java',['-version'],{env}),gradle=probe('gradle',['--version'],{env});
   const sdkRoot=androidSdkRoot(env),apksigner=findSdkTool(sdkRoot,'apksigner'),adb=findSdkTool(sdkRoot,'adb');
   const clean=t=>includePaths?t:(({command,...rest})=>rest)(t);
   return{
