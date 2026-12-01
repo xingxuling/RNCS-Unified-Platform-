@@ -125,6 +125,25 @@ test('interpolation never modifies authoritative state',async()=>{
   const {ctx}=await setup({id:'session:t11'});const root=ctx.server.lastSnapshot.stateRoot;const i=new SnapshotInterpolator();i.push(ctx.server.pullSnapshot());i.sample('player-blue',ctx.server.rsrWorld.tick+10);assert.equal(ctx.server.lastSnapshot.stateRoot,root);
 });
 
+test('interpolation uses the authoritative tick frequency and respects despawn boundaries', () => {
+  const interpolator = new SnapshotInterpolator({interpolationDelay: 2, maximumPredictionWindow: 4});
+  const moving = x => ({objectId: 'body:one', position: {x, y: 0, z: 0}, velocity: {x: 1200, y: 0, z: 0}});
+  interpolator.push({tick: 0, stepHz: 120, fullSnapshot: true, objects: [moving(0)]});
+  interpolator.push({tick: 1, stepHz: 120, fullSnapshot: true, objects: [moving(10)]});
+  assert.equal(interpolator.sample('body:one', 4).position.x, 20);
+  assert.equal(interpolator.sample('body:one', 40).position.x, 50);
+  interpolator.push({tick: 2, stepHz: 120, fullSnapshot: true, objects: []});
+  assert.equal(interpolator.sample('body:one', 3).position.x, 10);
+  assert.equal(interpolator.sample('body:one', 4), null);
+  interpolator.push({tick: 3, stepHz: 120, objects: [moving(30)]});
+  assert.equal(interpolator.sample('body:one', 4), null);
+  assert.equal(interpolator.sample('body:one', 5).position.x, 30);
+  const newcomer = {...moving(40), objectId: 'body:new'};
+  interpolator.push({tick: 4, stepHz: 120, fullSnapshot: true, objects: [moving(40), newcomer]});
+  assert.equal(interpolator.sample('body:new', 5), null);
+  assert.equal(interpolator.sample('body:new', 6).position.x, 40);
+});
+
 // 12
 test('severe desync creates isolated RBF recovery candidate',async()=>{
   const {runtime,ctx,id}=await setup({id:'session:t12'});drain(runtime,id,3);const c=runtime.createRecovery({sessionId:id,playerId:'a',reportedRoot:'fnv1a64:badbadbadbadbadb'});assert.equal(c.status,'candidate');assert.equal(c.workspace.branches[0].tags.includes('network-recovery'),true);assert.equal(ctx.server.lastSnapshot.stateRoot,c.trustedStateRoot);
@@ -322,6 +341,30 @@ test('client verifies received RSR state before adopting a snapshot or acknowled
   assert.equal(client.unacknowledged.length, 1);
   assert.equal(client.receiveAck(authority.acks[0], authority.snapshot).converged, true);
   assert.equal(client.lastConfirmed.stateRoot, authority.snapshot.stateRoot);
+});
+
+test('confirmed acknowledgement and recovery snapshots refresh presentation from verified RSR state', async () => {
+  const {ctx} = await setup({id: 'session:authority-presentation', joinB: false});
+  const client = ctx.clients.get('a');
+  const input = client.createInput({type: 'move', x: 1_000_000, z: 0});
+  assert.equal(ctx.server.submitInput(input).accepted, true);
+  const first = ctx.server.advanceTick();
+  const altered = structuredClone(first.snapshot);
+  altered.objects.find(item => item.objectId === 'player-blue').position.x += 2000;
+  assert.equal(client.receiveAck(first.acks[0], altered).converged, true);
+  const latestPosition = () => client.interpolator.sample('player-blue', client.lastConfirmed.tick + client.interpolator.interpolationDelay).position;
+  const positionOf = packet => packet.rsrSnapshot.bodies.find(body => body.id === 'player-blue').position;
+  assert.deepEqual(latestPosition(), positionOf(first.snapshot));
+  assert.equal(client.interpolator.latestTick, first.tick);
+
+  ctx.server.advanceTick();
+  const recovered = ctx.server.advanceTick();
+  client.reconcile(recovered.snapshot);
+  assert.equal(client.interpolator.latestTick, recovered.tick);
+  assert.deepEqual(latestPosition(), positionOf(recovered.snapshot));
+  assert.equal(client.receiveAck(first.acks[0], first.snapshot).converged, true);
+  assert.equal(client.interpolator.latestTick, recovered.tick);
+  assert.deepEqual(latestPosition(), positionOf(recovered.snapshot));
 });
 
 // 23

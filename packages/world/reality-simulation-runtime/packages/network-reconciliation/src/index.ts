@@ -105,6 +105,10 @@ function bodyToObject(body: RuntimeSpatialBody): AuthoritativeObjectState {
   return { ...base, bodyRoot: semanticHash(base) };
 }
 
+export function projectAuthoritativeBodies(bodies: RuntimeSpatialBody[]): AuthoritativeObjectState[] {
+  return bodies.map(bodyToObject).sort((a, b) => a.objectId.localeCompare(b.objectId));
+}
+
 function roots(snapshot: SpatialEmbodimentSnapshot): RsrAuthoritativeStateFrame['roots'] {
   return {
     bodyRoot: snapshot.bodyRoot,
@@ -129,7 +133,7 @@ export function createAuthoritativeStateFrame(
     reason: options.reason ?? 'tick',
     sourceStateRoot: snapshot.stateRoot,
     previousStateRoot: options.previousStateRoot ?? ZERO_ROOT,
-    objects: snapshot.bodies.map(bodyToObject).sort((a, b) => a.objectId.localeCompare(b.objectId)),
+    objects: projectAuthoritativeBodies(snapshot.bodies),
     events: deepClone(snapshot.events),
     diagnostics: deepClone(snapshot.diagnostics),
     roots: roots(snapshot),

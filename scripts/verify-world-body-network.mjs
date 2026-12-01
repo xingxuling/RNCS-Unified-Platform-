@@ -75,6 +75,8 @@ send('snapshot', authority, authority.rsrFrame);
 transport.advance(8);
 
 const recovered = client.currentSnapshot();
+const observedBody = recovered.bodies.find(body => body.id === 'body:hero');
+const interpolated = client.interpolator.sample(observedBody.id, authority.tick + client.interpolator.interpolationDelay);
 const presentationFrame = presentation.sampleFrame(authority.tick);
 const project = snapshot => compileSpatialFrame(applyWorldBodyVisualBindings(spatialEmbodimentSnapshotToVSRScene(snapshot)));
 const referenceFrame = project(reference.snapshot());
@@ -88,6 +90,7 @@ const checks = {
   lateSnapshotPreservesHead: deliveries.some(delivery => delivery.type === 'snapshot' && delivery.receivedTick === 0 && delivery.beforeTick === authority.tick && delivery.afterTick === authority.tick && delivery.beforeRoot === delivery.afterRoot),
   confirmedTicksMonotonic: deliveries.every(delivery => delivery.beforeTick <= delivery.afterTick),
   recoveredAuthorityVerified: verifySpatialEmbodimentSnapshot(recovered) && recovered.tick === authority.tick && recovered.stateRoot === authority.stateRoot,
+  networkInterpolatorMatchesRsr: client.interpolator.latestTick === authority.tick && Boolean(interpolated) && semanticHash(interpolated.position) === semanticHash(observedBody.position),
   temporalAndRenderRootsMatch: presentationFrame.authorityStateRoot === authority.stateRoot && verifySpatialFrame(recoveredFrame).ok && recoveredFrame.frameRoot === referenceFrame.frameRoot,
   projectionPreservesServer: server.lastSnapshot.stateRoot === authority.stateRoot
 };
