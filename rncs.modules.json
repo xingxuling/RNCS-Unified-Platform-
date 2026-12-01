@@ -827,6 +827,21 @@
       ]
     },
     {
+      "id": "urrf-vsr-art-asset-bridge",
+      "name": "URRF Visual State Runtime Art Asset Bridge",
+      "version": "0.1.0-alpha.1",
+      "path": "packages/integration/urrf-vsr-art-asset-bridge",
+      "layer": "integration",
+      "runtime": "rncs.urrf-vsr-art-asset-bridge",
+      "dependsOn": [
+        "large-world-runtime",
+        "ragf",
+        "rncs-core",
+        "vsr"
+      ],
+      "test": "npm test --workspace @taowind/urrf-vsr-art-asset-bridge"
+    },
+    {
       "id": "large-world-rsr-bridge",
       "name": "Large World RSR Terrain Lowering and Residency Bridge",
       "version": "0.1.0-alpha.1",

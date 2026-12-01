@@ -13,6 +13,7 @@
     "README.md"
   ],
   "scripts": {
+    "pretest": "npm run build --workspace @taowind/visual-state-runtime",
     "test": "node --test --test-concurrency=1 tests/*.test.mjs"
   },
   "dependencies": {
