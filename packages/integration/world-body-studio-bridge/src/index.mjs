@@ -629,7 +629,50 @@ function aetherAssetBindingReady(bundle, options = {}, instances = aetherAssetIn
   }));
 }
 
-function aetherProjectionLosses(bundle, { assetBindingReady = false, networkBindingReady = false } = {}) {
+function aetherJointBindings(bundle) {
+  const ids = new Map(bundle.worldBody.ir.physicalBodyState.bodies.map(body => [body.id, body.entityId]));
+  const {joints: sourceJoints, joint_count: expectedCount = 0} = bundle.sidecar.preserved_source_facets ?? {};
+  const joints = Array.isArray(sourceJoints) ? sourceJoints : [];
+  const byOwner = new Map();
+  const unbound = [];
+  const counts = new Map();
+  for (const joint of joints) counts.set(joint?.id, (counts.get(joint?.id) ?? 0) + 1);
+  for (const source of joints) {
+    const bodyA = ids.get(source?.bodyA);
+    const bodyB = ids.get(source?.bodyB);
+    if (typeof source?.id !== 'string' || !source.id || counts.get(source.id) !== 1 || !['distance', 'ball', 'hinge'].includes(source.type) || !bodyA || !bodyB || bodyA === bodyB) {
+      unbound.push(source?.id ?? null);
+      continue;
+    }
+    const owner = byOwner.get(bodyA) ?? [];
+    owner.push({...clone(source), bodyA, bodyB});
+    byOwner.set(bodyA, owner);
+  }
+  for (const attached of byOwner.values()) attached.sort((left, right) => left.id.localeCompare(right.id));
+  return {byOwner, unbound, expectedCount, recordedCount: joints.length};
+}
+
+function projectedJointSpecs(batch) {
+  return batch.rows.flatMap(row => row.fragments['spatial.joints']?.items ?? []).sort((left, right) => left.id.localeCompare(right.id));
+}
+
+function verifyRuntimeJointBindings(batch, runtime) {
+  const expected = projectedJointSpecs(batch);
+  if (expected.length === 0) return true;
+  const joints = runtime?.snapshot?.joints;
+  const configuredJoints = runtime?.binding?.config?.joints;
+  if (!Array.isArray(joints) || joints.length !== expected.length || !Array.isArray(configuredJoints)
+    || semanticHash(configuredJoints) !== semanticHash(expected)
+    || runtime.roots?.rsr_joint_root !== runtime.snapshot.jointRoot) return false;
+  return expected.every((spec, index) => {
+    const {enabled, ...authored} = spec;
+    const joint = joints[index];
+    const snapshotFields = Object.fromEntries(Object.keys(authored).map(field => [field, joint?.[field]]));
+    return semanticHash(authored) === semanticHash(snapshotFields) && joint.enabled === (enabled ?? true);
+  });
+}
+
+function aetherProjectionLosses(bundle, { assetBindingReady = false, networkBindingReady = false, jointBindings = aetherJointBindings(bundle) } = {}) {
   const ir = bundle.worldBody.ir;
   const losses = [];
   const assetBindings = ir.visualBodyState.bodies.flatMap(body => body.nodes
@@ -645,7 +688,6 @@ function aetherProjectionLosses(bundle, { assetBindingReady = false, networkBind
       bindings: assetBindings,
     });
   }
-  const sourceFacets = bundle.sidecar.preserved_source_facets;
   const characterBindings = aetherCharacterBindings(bundle);
   const unboundCharacters = characterBindings
     .filter(item => !item.body || typeof item.character.id !== 'string' || item.character.id.length === 0)
@@ -660,14 +702,16 @@ function aetherProjectionLosses(bundle, { assetBindingReady = false, networkBind
       characters: unboundCharacters,
     });
   }
-  if ((sourceFacets?.joint_count ?? 0) > 0) {
+  if (jointBindings.unbound.length > 0 || jointBindings.recordedCount !== jointBindings.expectedCount) {
     losses.push({
       code: 'RCL_GAP_WB_AETHER_JOINT_FACETS',
       severity: 'blocking-loss',
       sourceFacet: 'Studio source joints',
-      target: 'Aether Reality Cell causal islands',
-      detail: 'World Body joints are not represented by the current EntityStateBatch spatial fragments.',
-      count: sourceFacets.joint_count,
+      target: 'Aether Reality Cell joint constraints',
+      detail: 'Some Studio joints lack a unique supported constraint or reference physical bodies outside the projected world.',
+      unbound_joint_ids: jointBindings.unbound,
+      expected_count: jointBindings.expectedCount,
+      recorded_count: jointBindings.recordedCount,
     });
   }
   if (bundle.sidecar.network?.supplied && !networkBindingReady) {
@@ -705,13 +749,15 @@ function createAetherEntityStateProjection(bundle, options = {}) {
   const networkBinding = aetherNetworkBindingPlan(bundle);
   const assetBindingReady = options.assetBindingReady === true;
   const networkBindingReady = options.networkBindingReady === true && networkBinding !== null;
-  const losses = aetherProjectionLosses(bundle, { assetBindingReady, networkBindingReady });
+  const jointBindings = aetherJointBindings(bundle);
+  const losses = aetherProjectionLosses(bundle, { assetBindingReady, networkBindingReady, jointBindings });
   if (losses.length > 0 && options.allowLossyProjection !== true) {
     fail('STUDIO_WB_AETHER_LOSSY_PROJECTION_BLOCKED', 'Aether projection would discard World Body facets; set allowLossyProjection:true for an explicit candidate experiment', { losses });
   }
   const characterByBodyId = new Map(aetherCharacterBindings(bundle).filter(item => item.body).map(item => [item.body.id, item.character]));
   const rows = ir.physicalBodyState.bodies.map(body => {
     const character = characterByBodyId.get(body.id);
+    const joints = jointBindings.byOwner.get(body.entityId);
     const fragments = {
       'spatial.body': {
         kind: body.kind,
@@ -724,6 +770,7 @@ function createAetherEntityStateProjection(bundle, options = {}) {
         enabled: true,
       },
       'spatial.fixtures': { items: body.fixtures.map(fixture => aetherFixture(fixture, body.id)) },
+      ...(joints ? { 'spatial.joints': { items: joints } } : {}),
       ...(character ? {
         'spatial.character': {
           character_id: character.id,
@@ -770,7 +817,7 @@ function createAetherEntityStateProjection(bundle, options = {}) {
     tick: ir.temporalPresentationState.clock.tick,
     state_root: stateRoot,
     entity_ids: rows.map(row => row.entity_id),
-    fragment_ids: ['spatial.body', 'spatial.fixtures', ...(rows.some(row => row.fragments['spatial.character']) ? ['spatial.character'] : [])],
+    fragment_ids: ['spatial.body', 'spatial.fixtures', ...(rows.some(row => row.fragments['spatial.character']) ? ['spatial.character'] : []), ...(jointBindings.byOwner.size > 0 ? ['spatial.joints'] : [])],
     rows,
   };
   const batch = { ...batchBase, batch_root: rootHash(batchBase) };
@@ -792,6 +839,7 @@ function createAetherEntityStateProjection(bundle, options = {}) {
       rotation_unit: 'milli-degree-euler-lowered-from-canonical-quaternion',
       mass_unit: 'grams-to-rsr-mass-q-by-multiply-1000',
       fixture_binding: 'all-fixtures-via-spatial.fixtures.items',
+      ...(jointBindings.byOwner.size > 0 ? { joint_binding: 'constraints-via-spatial.joints.items' } : {}),
       source_facet_retention: assetBindingReady || networkBindingReady ? 'sidecar-plus-executable-aether-bindings-and-loss-list' : 'sidecar-and-loss-list-only',
     },
     losses,
@@ -839,6 +887,7 @@ export async function projectStudioWorldBodyCandidateToRealityCell(bundle, optio
     } : {}),
   };
   const runtime = await projectKernelStateToRealityCell(projection.batch, runtimeOptionsWithBindings);
+  if (!verifyRuntimeJointBindings(projection.batch, runtime)) fail('STUDIO_WB_AETHER_JOINT_BINDING_INCOMPLETE', 'Aether Reality Cell joint constraints differ from the projected batch');
   const cellVerification = verifyRealityCellState(runtime.cellState);
   if (!cellVerification.ok) fail('STUDIO_WB_AETHER_CELL_VERIFICATION_FAILED', 'Aether Reality Cell did not verify after projection', { diagnostics: cellVerification.diagnostics });
   if (assetBindingReady) {
@@ -878,6 +927,7 @@ export function verifyStudioWorldBodyAetherProjection(result) {
     if (rootHash(batchBase) !== batchRoot) return false;
     const { projectionRoot, runtime, receipt, ...projectionBase } = result;
     if (rootHash(projectionBase) !== projectionRoot) return false;
+    if (!verifyRuntimeJointBindings(result.batch, runtime)) return false;
     if (result.assetBindingPlan) {
       const expected = new Set(result.assetBindingPlan.instances.map(instance => instance.instanceId));
       const actual = new Set((runtime?.assetBinding?.assetBindings ?? []).map(binding => binding.instanceId ?? binding.assetId));

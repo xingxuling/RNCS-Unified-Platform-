@@ -13,7 +13,7 @@ import {
   verifyStudioWorldBodyCandidate,
 } from '../src/index.mjs';
 
-function fixture({ secondaryFixture = false } = {}) {
+function fixture({ secondaryFixture = false, authoredJoints = false } = {}) {
   const created = createStudioNetworkWorld();
   if (secondaryFixture) {
     const world = created.session.project.spatial3d.worlds[created.session.project.spatial3d.active_world_id];
@@ -33,7 +33,15 @@ function fixture({ secondaryFixture = false } = {}) {
       ],
     });
   }
-  return { project: created.session.project, networkCompilation: secondaryFixture ? created.session.networkCompile() : created.compilation };
+  if (authoredJoints) {
+    const bodyA = 'studio-player-blue';
+    const bodyB = 'studio-player-red';
+    for (const type of ['distance', 'ball', 'hinge']) {
+      created.session.spatialAddJoint({id: `joint:studio:${type}`, type, bodyA, bodyB, restLength: 25, axis: {x: 1000000, y: 0, z: 0}});
+      if (type !== 'distance') created.session.spatialPatchJoint(`joint:studio:${type}`, {enabled: false});
+    }
+  }
+  return { project: created.session.project, networkCompilation: secondaryFixture || authoredJoints ? created.session.networkCompile() : created.compilation };
 }
 
 function assetRuntime(project, assetId) {
@@ -153,8 +161,8 @@ test('Aether projection preserves every World Body fixture through the shared co
   assert.equal(verifyStudioWorldBodyAetherProjection(result), true);
 });
 
-test('Aether projection lowers verified Studio asset instances and network observer relevance', async () => {
-  const { project, networkCompilation } = fixture();
+test('Aether projection lowers verified Studio assets, joint constraints and network observer relevance', async () => {
+  const { project, networkCompilation } = fixture({authoredJoints: true});
   const bundle = compileStudioWorldBodyCandidate(project, { networkCompilation });
   const asset = assetRuntime(project, 'asset:studio-network-player');
   const bodyIds = bundle.worldBody.ir.physicalBodyState.bodies.map(body => body.entityId);
@@ -169,6 +177,7 @@ test('Aether projection lowers verified Studio asset instances and network obser
     width: 320,
     height: 180,
     qualityTier: 'balanced',
+    advance_ticks: 1,
   });
   assert.deepEqual(result.losses, []);
   assert.equal(result.assetBindingPlan.instances.length, 2);
@@ -182,8 +191,18 @@ test('Aether projection lowers verified Studio asset instances and network obser
   ]);
   assert.equal(result.runtime.cellState.relevanceView.profile.observerId, result.networkBinding.observerId);
   assert.equal(result.runtime.cellState.relevanceView.sessionId, result.networkBinding.sessionId);
+  assert.ok(result.batch.fragment_ids.includes('spatial.joints'));
+  const joints = result.runtime.snapshot.joints;
+  assert.deepEqual(joints.map(joint => [joint.type, joint.bodyA, joint.bodyB]), ['ball', 'distance', 'hinge'].map(type => [type, 'entity:studio:studio-player-blue', 'entity:studio:studio-player-red']));
+  assert.equal(joints.find(joint => joint.type === 'distance').restLength, 25);
+  assert.ok(joints.find(joint => joint.type === 'distance').lastForce > 0);
+  assert.equal(joints.find(joint => joint.type === 'ball').enabled, false);
+  assert.deepEqual(joints.find(joint => joint.type === 'hinge').axis, {x: 1000000, y: 0, z: 0});
+  assert.equal(result.receipt.runtimeRoots.rsr_joint_root, result.runtime.snapshot.jointRoot);
   assert.equal(result.receipt.losses.length, 0);
   assert.equal(verifyStudioWorldBodyAetherProjection(result), true);
+  const editedJoints = joints.map(joint => joint.type === 'distance' ? {...joint, restLength: joint.restLength + 1} : joint);
+  assert.equal(verifyStudioWorldBodyAetherProjection({...result, runtime: {...result.runtime, snapshot: {...result.runtime.snapshot, joints: editedJoints}}}), false);
   asset.runtime.release(result.runtime.assetBinding.receipt.leasedAssetIds);
   asset.runtime.evict(result.runtime.assetBinding.receipt.leasedAssetIds);
 });

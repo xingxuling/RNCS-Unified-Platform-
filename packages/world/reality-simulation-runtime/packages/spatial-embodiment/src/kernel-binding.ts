@@ -5,6 +5,7 @@ import {
   type SpatialBodyKind,
   type SpatialCharacterSpec,
   type SpatialEmbodimentWorldConfig,
+  type SpatialJointSpec,
   type SpatialShape
 } from './index.js';
 
@@ -83,6 +84,7 @@ export interface KernelSpatialBindingOptions {
   fixture_fields?: Partial<KernelSpatialFixtureFields>;
   character_fragment_id?: string;
   character_fields?: Partial<KernelSpatialCharacterFields>;
+  joints_fragment_id?: string;
   step_hz?: number;
   floor_y?: number;
   gravity?: IntVector3;
@@ -347,6 +349,33 @@ function materializeCharacter(
   };
 }
 
+function jointNumbers<Field extends string>(joint: Record<string, unknown>, fields: readonly Field[], path: string): Partial<Record<Field, number>> {
+  const values: Partial<Record<Field, number>> = {};
+  for (const field of fields) if (joint[field] !== undefined) values[field] = integer(joint[field], `${path}.${field}`);
+  return values;
+}
+
+function materializeJoint(value: unknown, path: string, owner: string, bodyIds: Set<string>): SpatialJointSpec {
+  const joint = record(value, path);
+  const id = text(joint.id, `${path}.id`);
+  const bodyA = text(joint.bodyA, `${path}.bodyA`);
+  const bodyB = text(joint.bodyB, `${path}.bodyB`);
+  fail(bodyA === owner && bodyA !== bodyB && bodyIds.has(bodyB), 'KERNEL_BINDING_JOINT_BODY_INVALID', id);
+  const base = {id, bodyA, bodyB, ...jointNumbers(joint, ['breakForce'] as const, path), ...(joint.enabled === undefined ? {} : {enabled: booleanValue(joint.enabled, `${path}.enabled`)})};
+  const stiffness = ['stiffnessQ', 'dampingQ'] as const;
+  const anchors = ['localAnchorA', 'localAnchorB'] as const;
+  const hinge = ['motorSpeedDeg', 'maxMotorTorque', 'lowerAngleDeg', 'upperAngleDeg'] as const;
+  const variantFields = joint.type === 'distance' ? ['restLength', ...stiffness] : joint.type === 'ball' ? [...anchors, ...stiffness]
+    : joint.type === 'hinge' ? [...anchors, 'axis', ...hinge] : null;
+  fail(variantFields, 'KERNEL_BINDING_JOINT_TYPE_INVALID', id);
+  const columns = new Set(['id', 'type', 'bodyA', 'bodyB', 'breakForce', 'enabled', ...variantFields]);
+  fail(Object.keys(joint).every(field => columns.has(field)), 'KERNEL_BINDING_JOINT_FIELD_INVALID', id);
+  if (joint.type === 'distance') return {...base, type: 'distance', restLength: integer(joint.restLength, `${path}.restLength`), ...jointNumbers(joint, stiffness, path)};
+  const anchored = {...base, ...(joint.localAnchorA === undefined ? {} : {localAnchorA: vector(joint.localAnchorA, `${path}.localAnchorA`)}), ...(joint.localAnchorB === undefined ? {} : {localAnchorB: vector(joint.localAnchorB, `${path}.localAnchorB`)})};
+  if (joint.type === 'ball') return {...anchored, type: 'ball', ...jointNumbers(joint, stiffness, path)};
+  return {...anchored, type: 'hinge', ...(joint.axis === undefined ? {} : {axis: vector(joint.axis, `${path}.axis`)}), ...jointNumbers(joint, hinge, path)};
+}
+
 export function materializeKernelStateBatch(batch: KernelStateBatch, options: KernelSpatialBindingOptions = {}): KernelSpatialMaterialization {
   fail(batch?.format === 'rncs.entity-state-batch.v0.1', 'KERNEL_BINDING_BATCH_FORMAT_INVALID');
   fail(typeof batch.version === 'string' && batch.version.length > 0, 'KERNEL_BINDING_BATCH_VERSION_INVALID');
@@ -363,6 +392,7 @@ export function materializeKernelStateBatch(batch: KernelStateBatch, options: Ke
   const fixturesFragmentId = options.fixtures_fragment_id ?? 'spatial.fixtures';
   const fixturesCollectionField = options.fixtures_collection_field ?? 'items';
   const characterFragmentId = options.character_fragment_id ?? 'spatial.character';
+  const jointsFragmentId = options.joints_fragment_id ?? 'spatial.joints';
   const bodyFields: KernelSpatialBodyFields = { kind: 'kind', position: 'position', mass_q: 'mass_q', rotation: 'rotation', velocity: 'velocity', angular_velocity: 'angular_velocity', tags: 'tags', enabled: 'enabled', ...options.body_fields };
   const fixtureFields: KernelSpatialFixtureFields = { id: 'fixture_id', shape: 'shape', local_position: 'local_position', sensor: 'sensor', material_id: 'material_id', body_zone: 'body_zone', category_bits: 'category_bits', mask_bits: 'mask_bits', tags: 'tags', ...options.fixture_fields };
   const characterFields: KernelSpatialCharacterFields = { id: 'character_id', body_id: 'body_id', walk_speed: 'walk_speed', acceleration: 'acceleration', air_control_q: 'air_control_q', jump_speed: 'jump_speed', ground_probe: 'ground_probe', max_slope_deg: 'max_slope_deg', footstep_distance: 'footstep_distance', left_foot_zone: 'left_foot_zone', right_foot_zone: 'right_foot_zone', step_height: 'step_height', ground_snap_distance: 'ground_snap_distance', skin_width: 'skin_width', platform_inheritance_q: 'platform_inheritance_q', coyote_ticks: 'coyote_ticks', jump_buffer_ticks: 'jump_buffer_ticks', ...options.character_fields };
@@ -394,6 +424,14 @@ export function materializeKernelStateBatch(batch: KernelStateBatch, options: Ke
     });
     return body;
   });
+  const joints = rows.flatMap(row => {
+    const path = `entity:${row.entity_id}.${jointsFragmentId}`;
+    const collection = optionalFragment(row, jointsFragmentId, `entity:${row.entity_id}`);
+    if (!collection) return [];
+    fail(Array.isArray(collection.items) && collection.items.length > 0, 'KERNEL_BINDING_JOINT_COLLECTION_REQUIRED', path);
+    return collection.items.map((joint, index) => materializeJoint(joint, `${path}.items[${index}]`, row.entity_id, seen));
+  }).sort((left, right) => left.id.localeCompare(right.id));
+  fail(new Set(joints.map(joint => joint.id)).size === joints.length, 'KERNEL_BINDING_JOINT_DUPLICATE');
   const config: SpatialEmbodimentWorldConfig = {
     format: SPATIAL_EMBODIMENT_FORMAT,
     worldId: source.world_id,
@@ -405,6 +443,7 @@ export function materializeKernelStateBatch(batch: KernelStateBatch, options: Ke
     maxSubsteps: options.max_substeps ?? 16,
     bodies,
     ...(characters.length > 0 ? { characters: characters.sort((a, b) => a.id.localeCompare(b.id)) } : {}),
+    ...(joints.length > 0 ? { joints } : {}),
     reality: { generation: source.generation, realityRoot: source.state_root, evidenceRoot: source.batch_root }
   };
   const base = { format: KERNEL_RSR_BINDING_FORMAT, version: '0.1.0' as const, source, entity_bindings: entityBindings, config: deepClone(config) };
