@@ -191,6 +191,54 @@ test('an oblique floor leaves the depth and color of nearer geometry visible', (
   assert.ok(foregroundSamples > 80);
   assert.equal(occludedSamples, 0);
 });
+test('near-plane crossings preserve visible textured fragments behind the clipping plane', () => {
+  const scene = minimalScene();
+  const options = {width: 128, height: 96, enableShadows: false};
+  scene.cameras[0]!.near = 1;
+  scene.cameras[0]!.transform.translation = [0, 0, 0];
+  scene.materials[0] = {id: 'mat', baseColor: '#ffffff', baseColorTextureId: 'checker', doubleSided: true};
+  scene.textures = [{id: 'checker', width: 2, height: 2, pixels: [255, 30, 55, 255, 90, 255, 50, 255, 70, 60, 255, 255, 255, 244, 40, 255]}];
+  type Vertex = [number, number, number, number, number];
+  const pointsAtNear = (a: Vertex, b: Vertex): Vertex => {
+    const t = (-1 - a[2]) / (b[2] - a[2]);
+    return [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), -1,
+      a[3] + t * (b[3] - a[3]), a[4] + t * (b[4] - a[4])];
+  };
+  const draw = (vertices: Vertex[], indices: number[]) => {
+    scene.meshes = [{id: 'cube', positions: vertices.flatMap(vertex => vertex.slice(0, 3)),
+      normals: vertices.flatMap(() => [0, 0, 1]), uvs: vertices.flatMap(vertex => vertex.slice(3)), indices}];
+    return renderSpatialReference(scene, options);
+  };
+  const a: Vertex = [-1.1, -0.8, -3, 0, 1];
+  const b: Vertex = [1.3, -0.65, -2.5, 1, 1];
+  const c: Vertex = [0.1, 0.35, 0.6, 0.5, 0];
+  const bNear: Vertex = [b[0], b[1], -0.25, b[3], b[4]];
+  const oneClipped = draw([a, b, c], [0, 1, 2]);
+  const quad = draw([pointsAtNear(c, a), a, b, pointsAtNear(b, c)], [0, 1, 2, 0, 2, 3]);
+  assert.ok(quad.temporalHistory.depth!.filter(Number.isFinite).length > 200);
+  assert.equal(oneClipped.pixelRoot, quad.pixelRoot);
+  const twoClipped = draw([a, bNear, c], [0, 1, 2]);
+  const triangle = draw([pointsAtNear(c, a), a, pointsAtNear(a, bNear)], [0, 1, 2]);
+  assert.ok(triangle.temporalHistory.depth!.filter(Number.isFinite).length > 200);
+  assert.equal(twoClipped.pixelRoot, triangle.pixelRoot);
+  const hidden = draw([[-1.1, -0.8, -0.5, 0, 1], bNear, c], [0, 1, 2]);
+  assert.equal(hidden.temporalHistory.depth!.some(Number.isFinite), false);
+});
+test('near clipping blends a transparent triangle once along its internal edge', () => {
+  const scene = minimalScene();
+  scene.cameras[0]!.near = 1;
+  scene.cameras[0]!.transform.translation = [0, 0, 0];
+  scene.meshes = [{id: 'cube', positions: [-1, -0.8, -3, 0, -0.4, -2, 0.75, 0.6, 0.5], indices: [0, 1, 2]}];
+  scene.materials = [{id: 'mat', baseColor: '#000000', emissive: '#ffffff', emissiveStrength: 1,
+    alphaMode: 'BLEND', opacity: 0.4, doubleSided: true}];
+  scene.lights = [];
+  for (const transparencyMode of ['sorted', 'weighted-blended-oit'] as const) {
+    const {temporalHistory} = renderSpatialReference(scene, {width: 128, height: 96, enableShadows: false, transparencyMode});
+    const covered = temporalHistory.pixels.filter((value, index) => index % 4 === 0 && value > 0);
+    assert.ok(covered.length > 100);
+    assert.ok(Math.max(...covered) - Math.min(...covered) < 0.00001, transparencyMode);
+  }
+});
 test('camera movement changes frame and pixels but preserves source reality root',()=>{const scene=minimalScene(),a=renderSpatialReference(scene,{width:160,height:90});scene.cameras[0]!.transform.translation=[2,0,5];const b=renderSpatialReference(scene,{width:160,height:90});assert.equal(a.framePlan.sourceRealityRoot,b.framePlan.sourceRealityRoot);assert.notEqual(a.framePlan.frameRoot,b.framePlan.frameRoot);assert.notEqual(a.pixelRoot,b.pixelRoot)});
 test('environment lighting changes presentation roots and pixels without changing geometry or authority',()=>{const scene=minimalScene(),base=renderSpatialReference(scene,{width:160,height:90,enableShadows:false});scene.environment={diffuseColor:'#234a72',specularColor:'#d9e7ff',intensity:1.5};const lit=renderSpatialReference(scene,{width:160,height:90,enableShadows:false});assert.equal(base.framePlan.sourceRealityRoot,lit.framePlan.sourceRealityRoot);assert.equal(base.framePlan.geometryRoot,lit.framePlan.geometryRoot);assert.notEqual(base.framePlan.environmentRoot,lit.framePlan.environmentRoot);assert.notEqual(base.framePlan.frameRoot,lit.framePlan.frameRoot);assert.notEqual(base.pixelRoot,lit.pixelRoot)});
 test('material changes preserve geometry root but change material and pixel roots',()=>{const scene=minimalScene(),a=renderSpatialReference(scene,{width:160,height:90});scene.materials[0]!.baseColor='#00ff00';const b=renderSpatialReference(scene,{width:160,height:90});assert.equal(a.framePlan.geometryRoot,b.framePlan.geometryRoot);assert.notEqual(a.framePlan.materialRoot,b.framePlan.materialRoot);assert.notEqual(a.pixelRoot,b.pixelRoot)});

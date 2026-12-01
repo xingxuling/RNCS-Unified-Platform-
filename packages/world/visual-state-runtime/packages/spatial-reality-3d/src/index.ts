@@ -1008,7 +1008,9 @@ export function verifySpatialFrame(plan:VSRSpatialFramePlan):VSRSpatialFrameVeri
 }
 
 interface SpatialMotionVector {x:number;y:number;previousDepth:number;alpha:number}
-interface ScreenVertex {x:number;y:number;depth:number;world:Vec3;local:Vec3;normal:Vec3;uv:Vec2;lightmapUv:Vec2;invW:number;motion:SpatialMotionVector}
+interface SpatialVertexVaryings {world:Vec3;normal:Vec3;uv:Vec2;lightmapUv:Vec2}
+interface ClipVertex extends SpatialVertexVaryings {clip:Vec4;previousClip:Vec4}
+interface ScreenVertex extends SpatialVertexVaryings {x:number;y:number;depth:number;invW:number;motion:SpatialMotionVector}
 interface ShadowContext {size:number;depth:Float32Array;viewProjection:Mat4;bias:number}
 function materialColor(color:string):Vec3{const parsed=parseColor(color);return[parsed[0]/255,parsed[1]/255,parsed[2]/255]}
 const mix3=(a:Vec3,b:Vec3,t:number):Vec3=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t];
@@ -1023,7 +1025,61 @@ function linearToSrgb(value:number):number{return value<=.0031308?12.92*value:1.
 function aces(value:number):number{const a=2.51,b=.03,c=2.43,d=.59,e=.14;return clamp((value*(a*value+b))/(value*(c*value+d)+e),0,1)}
 export function weightedTransparencyWeight(depth:number):number{return clamp(.03/(.00001+Math.pow(Math.abs(depth),4)),.01,3000)}
 function edge(a:ScreenVertex,b:ScreenVertex,x:number,y:number):number{return(x-a.x)*(b.y-a.y)-(y-a.y)*(b.x-a.x)}
-function projectVertex(position:Vec3,normal:Vec3,uv:Vec2,world:Mat4,viewProjection:Mat4,width:number,height:number,lightmapUv:Vec2=[0,0],previousWorld:Mat4=world,previousViewProjection:Mat4=viewProjection):ScreenVertex|null{const world4=transformVec4(world,[...position,1]),clip=transformVec4(viewProjection,world4);if(clip[3]<=EPS)return null;const invW=1/clip[3],ndcX=clip[0]*invW,ndcY=clip[1]*invW,ndcZ=clip[2]*invW,previousClip=transformVec4(previousViewProjection,transformVec4(previousWorld,[...position,1]));const previousInvW=Math.abs(previousClip[3])>EPS?1/previousClip[3]:0,previousNdcX=previousClip[0]*previousInvW,previousNdcY=previousClip[1]*previousInvW,previousDepth=previousClip[2]*previousInvW*.5+.5;return{x:(ndcX*.5+.5)*(width-1),y:(1-(ndcY*.5+.5))*(height-1),depth:ndcZ*.5+.5,world:[world4[0],world4[1],world4[2]],local:[...position],normal:transformDirection3(world,normal),uv,lightmapUv,invW,motion:{x:ndcX-previousNdcX,y:ndcY-previousNdcY,previousDepth,alpha:previousInvW>0?1:0}}}
+function projectClipVertex(position:Vec3, normal:Vec3, uv:Vec2, world:Mat4, viewProjection:Mat4,
+  lightmapUv:Vec2 = [0,0], previousWorld:Mat4 = world, previousViewProjection:Mat4 = viewProjection):ClipVertex {
+  const local:Vec4 = [...position,1];
+  const world4 = transformVec4(world,local);
+  return {
+    clip: transformVec4(viewProjection,world4),
+    previousClip: transformVec4(previousViewProjection,transformVec4(previousWorld,local)),
+    world: [world4[0],world4[1],world4[2]], normal: transformDirection3(world,normal), uv, lightmapUv,
+  };
+}
+function screenVertex(vertex:ClipVertex, width:number, height:number):ScreenVertex {
+  const {clip,previousClip,world,normal,uv,lightmapUv} = vertex;
+  const invW=1/clip[3],ndcX=clip[0]*invW,ndcY=clip[1]*invW,ndcZ=clip[2]*invW;
+  const previousInvW=Math.abs(previousClip[3])>EPS?1/previousClip[3]:0;
+  const previousNdcX=previousClip[0]*previousInvW,previousNdcY=previousClip[1]*previousInvW;
+  return {
+    x:(ndcX*.5+.5)*(width-1), y:(1-(ndcY*.5+.5))*(height-1), depth:ndcZ*.5+.5,
+    world,normal,uv,lightmapUv,invW,
+    motion:{x:ndcX-previousNdcX,y:ndcY-previousNdcY,previousDepth:previousClip[2]*previousInvW*.5+.5,alpha:previousInvW>0?1:0},
+  };
+}
+function projectVertex(position:Vec3, normal:Vec3, uv:Vec2, world:Mat4, viewProjection:Mat4,width:number,height:number):ScreenVertex|null {
+  const vertex=projectClipVertex(position,normal,uv,world,viewProjection);
+  return vertex.clip[3]<=EPS?null:screenVertex(vertex,width,height);
+}
+function nearPlaneIntersection(a:ClipVertex, b:ClipVertex, t:number):ClipVertex {
+  const mix4 = (from:Vec4,to:Vec4):Vec4 => [
+    from[0]+(to[0]-from[0])*t,from[1]+(to[1]-from[1])*t,
+    from[2]+(to[2]-from[2])*t,from[3]+(to[3]-from[3])*t,
+  ];
+  const mix2 = (from:Vec2,to:Vec2):Vec2 => [from[0]+(to[0]-from[0])*t,from[1]+(to[1]-from[1])*t];
+  const clip=mix4(a.clip,b.clip);
+  clip[2]=-clip[3];
+  return {
+    clip, previousClip:mix4(a.previousClip,b.previousClip),
+    world:mix3(a.world,b.world,t), normal:mix3(a.normal,b.normal,t), uv:mix2(a.uv,b.uv), lightmapUv:mix2(a.lightmapUv,b.lightmapUv),
+  };
+}
+function clipCameraNearPlane(vertices:ClipVertex[]):ClipVertex[] {
+  // The projection matrices map the camera near plane to z = -w.
+  const distances=vertices.map(({clip})=>clip[2]+clip[3]);
+  if(distances.every(distance=>distance>=-EPS))return vertices;
+  const clipped:ClipVertex[]=[];
+  for(const [index,vertex] of vertices.entries()) {
+    const previous=(index+vertices.length-1)%vertices.length;
+    const distance=distances[index]!,previousDistance=distances[previous]!;
+    const inside=distance>=-EPS,previousInside=previousDistance>=-EPS;
+    if(inside!==previousInside) {
+      const t=clamp(previousDistance/(previousDistance-distance),0,1);
+      clipped.push(nearPlaneIntersection(vertices[previous]!,vertex,t));
+    }
+    if(inside)clipped.push(vertex);
+  }
+  return clipped;
+}
 export interface VSRSpatialShadowCamera {size:number;viewProjection:Mat4;bias:number}
 export function resolveSpatialShadowCamera(plan:VSRSpatialFramePlan):VSRSpatialShadowCamera|undefined{const light=plan.lights.find(entry=>entry.kind==='directional'&&entry.castShadow),packets=plan.drawPackets.filter(packet=>packet.castShadow);if(!plan.budget.shadows||!light||!packets.length)return undefined;let min:Vec3=[Infinity,Infinity,Infinity],max:Vec3=[-Infinity,-Infinity,-Infinity];for(const packet of packets)for(const instance of packetInstances(packet)){min=[Math.min(min[0],instance.worldBounds.min[0]),Math.min(min[1],instance.worldBounds.min[1]),Math.min(min[2],instance.worldBounds.min[2])];max=[Math.max(max[0],instance.worldBounds.max[0]),Math.max(max[1],instance.worldBounds.max[1]),Math.max(max[2],instance.worldBounds.max[2])]}const center:Vec3=[(min[0]+max[0])/2,(min[1]+max[1])/2,(min[2]+max[2])/2],radius=Math.max(1,distance3(min,max)/2),direction=normalize3(light.direction??[-.5,-1,-.35]),eye=sub3(center,scale3(direction,radius*2.5)),view=lookAtMat4(eye,center,[0,1,0]),projection=orthographicMat4(radius*2.4,1,.01,radius*6);return{size:plan.budget.shadowMapSize,viewProjection:multiplyMat4(projection,view),bias:.0025}}
 function buildShadow(scene:VSRSpatialScene3D,plan:VSRSpatialFramePlan,meshById:Map<string,VSRSpatialMesh>):ShadowContext|undefined{const camera=resolveSpatialShadowCamera(plan);if(!camera)return undefined;const depth=new Float32Array(camera.size*camera.size);depth.fill(Infinity);for(const packet of plan.drawPackets.filter(entry=>entry.castShadow))for(const instance of packetInstances(packet)){const mesh=deformSpatialMesh(meshById.get(packet.meshId)!,packet);for(let i=0;i<mesh.indices.length;i+=3){const vertices=[] as ScreenVertex[];for(const index of [mesh.indices[i]!,mesh.indices[i+1]!,mesh.indices[i+2]!]){const base=index*3,v=projectVertex([mesh.positions[base]!,mesh.positions[base+1]!,mesh.positions[base+2]!],[0,1,0],[0,0],instance.worldMatrix,camera.viewProjection,camera.size,camera.size);if(v)vertices.push(v)}if(vertices.length!==3)continue;const [a,b,c]=vertices as [ScreenVertex,ScreenVertex,ScreenVertex],area=edge(a,b,c.x,c.y);if(Math.abs(area)<EPS)continue;const minX=Math.max(0,Math.floor(Math.min(a.x,b.x,c.x))),maxX=Math.min(camera.size-1,Math.ceil(Math.max(a.x,b.x,c.x))),minY=Math.max(0,Math.floor(Math.min(a.y,b.y,c.y))),maxY=Math.min(camera.size-1,Math.ceil(Math.max(a.y,b.y,c.y)));for(let y=minY;y<=maxY;y++)for(let x=minX;x<=maxX;x++){const px=x+.5,py=y+.5,w0=edge(b,c,px,py)/area,w1=edge(c,a,px,py)/area,w2=1-w0-w1;if(w0<0||w1<0||w2<0)continue;const z=w0*a.depth+w1*b.depth+w2*c.depth,idx=y*camera.size+x;if(z<depth[idx]!)depth[idx]=z}}}return{size:camera.size,depth,viewProjection:camera.viewProjection,bias:camera.bias}}
@@ -1084,18 +1140,44 @@ export function renderSpatialReference(scene:VSRSpatialScene3D,options:VSRSpatia
   const meshById=new Map(scene.meshes.map(mesh=>[mesh.id,{...mesh,normals:mesh.normals??calculateMeshNormals(mesh)}])),materialById=new Map(scene.materials.map(material=>[material.id,material])),textureById=new Map((scene.textures??[]).map(texture=>[texture.id,texture])),shadow=buildShadow(scene,plan,new Map([...meshById.entries()].map(([id,mesh])=>[id,mesh])));
   for(const packet of [...plan.drawPackets].sort((a,b)=>{const aBlend=(materialById.get(a.materialId)?.alphaMode??'OPAQUE')==='BLEND',bBlend=(materialById.get(b.materialId)?.alphaMode??'OPAQUE')==='BLEND';if(aBlend!==bBlend)return aBlend?1:-1;if(plan.transparencyMode==='weighted-blended-oit')return a.nodeId.localeCompare(b.nodeId);return(aBlend?b.distanceToCamera-a.distanceToCamera:a.distanceToCamera-b.distanceToCamera)||a.nodeId.localeCompare(b.nodeId)})){
     const mesh=deformSpatialMesh(meshById.get(packet.meshId)!,packet),material=materialById.get(packet.materialId)??{id:packet.materialId},sanitized=sanitizeMaterial(material);
-    for(const instance of packetInstances(packet)){const worldMatrix=instance.worldMatrix;
-      for(let i=0;i<mesh.indices.length;i+=3){
-        const vertices=[] as ScreenVertex[];for(const index of [mesh.indices[i]!,mesh.indices[i+1]!,mesh.indices[i+2]!]){const p=index*3,n=index*3,v=projectVertex([mesh.positions[p]!,mesh.positions[p+1]!,mesh.positions[p+2]!],[mesh.normals![n]!,mesh.normals![n+1]!,mesh.normals![n+2]!],[mesh.uvs?.[index*2]??0,mesh.uvs?.[index*2+1]??0],worldMatrix,plan.camera.viewProjectionMatrix,width,height,[mesh.uvs1?.[index*2]??mesh.uvs?.[index*2]??0,mesh.uvs1?.[index*2+1]??mesh.uvs?.[index*2+1]??0],instance.previousWorldMatrix??worldMatrix,options.temporalHistory?.viewProjectionMatrix??plan.camera.viewProjectionMatrix);if(v)vertices.push(v)}
-        if(vertices.length!==3)continue;const [a,b,c]=vertices as [ScreenVertex,ScreenVertex,ScreenVertex],area=edge(a,b,c.x,c.y);if(Math.abs(area)<EPS)continue;if(area<0&&!sanitized.doubleSided)continue;const transparent=sanitized.alphaMode==='BLEND';
-        const faceNormal=normalize3(cross3(sub3(b.world,a.world),sub3(c.world,a.world))),basis=triangleTangentFrame(a,b,c,faceNormal),minX=Math.max(0,Math.floor(Math.min(a.x,b.x,c.x))),maxX=Math.min(width-1,Math.ceil(Math.max(a.x,b.x,c.x))),minY=Math.max(0,Math.floor(Math.min(a.y,b.y,c.y))),maxY=Math.min(height-1,Math.ceil(Math.max(a.y,b.y,c.y)));
-        for(let y=minY;y<=maxY;y++)for(let x=minX;x<=maxX;x++){
-          const px=x+.5,py=y+.5,w0=edge(b,c,px,py)/area,w1=edge(c,a,px,py)/area,w2=1-w0-w1;if(w0<0||w1<0||w2<0)continue;const inv=w0*a.invW+w1*b.invW+w2*c.invW;if(inv<=0)continue;
-          // Projected depth is affine in screen space. Varyings below still use perspective correction.
-        const z=w0*a.depth+w1*b.depth+w2*c.depth,index=y*width+x;if(z<0||z>1||z>=depth[index]!)continue;
-        const p0=w0*a.invW/inv,p1=w1*b.invW/inv,p2=w2*c.invW/inv;
-           const world:Vec3=[p0*a.world[0]+p1*b.world[0]+p2*c.world[0],p0*a.world[1]+p1*b.world[1]+p2*c.world[1],p0*a.world[2]+p1*b.world[2]+p2*c.world[2]],normal=normalize3([p0*a.normal[0]+p1*b.normal[0]+p2*c.normal[0],p0*a.normal[1]+p1*b.normal[1]+p2*c.normal[1],p0*a.normal[2]+p1*b.normal[2]+p2*c.normal[2]]),uv:Vec2=[p0*a.uv[0]+p1*b.uv[0]+p2*c.uv[0],p0*a.uv[1]+p1*b.uv[1]+p2*c.uv[1]],lightmapUv:Vec2=[p0*a.lightmapUv[0]+p1*b.lightmapUv[0]+p2*c.lightmapUv[0],p0*a.lightmapUv[1]+p1*b.lightmapUv[1]+p2*c.lightmapUv[1]],motion:SpatialMotionVector={x:p0*a.motion.x+p1*b.motion.x+p2*c.motion.x,y:p0*a.motion.y+p1*b.motion.y+p2*c.motion.y,previousDepth:p0*a.motion.previousDepth+p1*b.motion.previousDepth+p2*c.motion.previousDepth,alpha:p0*a.motion.alpha+p1*b.motion.alpha+p2*c.motion.alpha},sample=sampleSpatialMaterial(material,textureById,uv,lightmapUv,normal,basis.tangent,basis.bitangent);sample.reactive=Math.max(sample.reactive,packet.temporalReactive);if(sample.discarded)continue;
-           reactiveMask[index]=Math.max(reactiveMask[index]!,sample.reactive*sample.opacity);if(!transparent)depth[index]=z;const rgb=shade(material,sample,world,plan.camera.position,plan.environment,textureById,plan.lights,shadow,packet.receiveShadow),opacity=sample.opacity;if(transparent&&plan.transparencyMode==='weighted-blended-oit'&&oitAccumulation&&oitRevealage&&oitVelocity){const weight=weightedTransparencyWeight(z);oitAccumulation[index*4]=oitAccumulation[index*4]!+rgb[0]*opacity*weight;oitAccumulation[index*4+1]=oitAccumulation[index*4+1]!+rgb[1]*opacity*weight;oitAccumulation[index*4+2]=oitAccumulation[index*4+2]!+rgb[2]*opacity*weight;oitAccumulation[index*4+3]=oitAccumulation[index*4+3]!+opacity*weight;oitVelocity[index*4]=oitVelocity[index*4]!+motion.x*opacity*weight;oitVelocity[index*4+1]=oitVelocity[index*4+1]!+motion.y*opacity*weight;oitVelocity[index*4+2]=oitVelocity[index*4+2]!+motion.previousDepth*opacity*weight;oitVelocity[index*4+3]=oitVelocity[index*4+3]!+opacity*weight;oitRevealage[index]=oitRevealage[index]!*Math.max(0,1-opacity)}else{color[index*4]=rgb[0]*opacity+color[index*4]!*(1-opacity);color[index*4+1]=rgb[1]*opacity+color[index*4+1]!*(1-opacity);color[index*4+2]=rgb[2]*opacity+color[index*4+2]!*(1-opacity);color[index*4+3]=1;velocity[index*4]=motion.x*opacity+velocity[index*4]!*(1-opacity);velocity[index*4+1]=motion.y*opacity+velocity[index*4+1]!*(1-opacity);velocity[index*4+2]=motion.previousDepth*opacity+velocity[index*4+2]!*(1-opacity);velocity[index*4+3]=Math.max(velocity[index*4+3]!,motion.alpha*opacity)}
+    const transparent=sanitized.alphaMode==='BLEND';
+    for(const instance of packetInstances(packet)) {
+      const worldMatrix=instance.worldMatrix;
+      for(let i=0;i<mesh.indices.length;i+=3) {
+        const vertices:ClipVertex[]=[];
+        for(const index of [mesh.indices[i]!,mesh.indices[i+1]!,mesh.indices[i+2]!]) {
+          const p=index*3,u=index*2;
+          vertices.push(projectClipVertex([mesh.positions[p]!,mesh.positions[p+1]!,mesh.positions[p+2]!],
+            [mesh.normals![p]!,mesh.normals![p+1]!,mesh.normals![p+2]!],
+            [mesh.uvs?.[u]??0,mesh.uvs?.[u+1]??0],worldMatrix,plan.camera.viewProjectionMatrix,
+            [mesh.uvs1?.[u]??mesh.uvs?.[u]??0,mesh.uvs1?.[u+1]??mesh.uvs?.[u+1]??0],
+            instance.previousWorldMatrix??worldMatrix,options.temporalHistory?.viewProjectionMatrix??plan.camera.viewProjectionMatrix));
+        }
+        const clipped=clipCameraNearPlane(vertices);
+        if(clipped.length<3||clipped.some(vertex=>vertex.clip[3]<=EPS))continue;
+        const projected=clipped.map(vertex=>screenVertex(vertex,width,height));
+        const a=projected[0]!;
+        for(let vertex=1;vertex+1<projected.length;vertex++) {
+          const b=projected[vertex]!,c=projected[vertex+1]!,area=edge(a,b,c.x,c.y);
+          if(Math.abs(area)<EPS||(area<0&&!sanitized.doubleSided))continue;
+          const internalEdge=vertex>1;
+          const faceNormal=normalize3(cross3(sub3(b.world,a.world),sub3(c.world,a.world))),basis=triangleTangentFrame(a,b,c,faceNormal);
+          const minX=Math.max(0,Math.floor(Math.min(a.x,b.x,c.x))),maxX=Math.min(width-1,Math.ceil(Math.max(a.x,b.x,c.x)));
+          const minY=Math.max(0,Math.floor(Math.min(a.y,b.y,c.y))),maxY=Math.min(height-1,Math.ceil(Math.max(a.y,b.y,c.y)));
+          for(let y=minY;y<=maxY;y++)for(let x=minX;x<=maxX;x++) {
+            const px=x+.5,py=y+.5,w0=edge(b,c,px,py)/area,w1=edge(c,a,px,py)/area;
+            // The first triangle owns the generated diagonal, including for translucent draws.
+            const w2=internalEdge?edge(a,b,px,py)/area:1-w0-w1;
+            if(w0<0||w1<0||w2<0||(internalEdge&&w2===0))continue;
+            const inv=w0*a.invW+w1*b.invW+w2*c.invW;
+            if(inv<=0)continue;
+            // Projected depth is affine in screen space. Varyings below still use perspective correction.
+            const z=w0*a.depth+w1*b.depth+w2*c.depth,index=y*width+x;
+            if(z<0||z>1||z>=depth[index]!)continue;
+            const p0=w0*a.invW/inv,p1=w1*b.invW/inv,p2=w2*c.invW/inv;
+            const world:Vec3=[p0*a.world[0]+p1*b.world[0]+p2*c.world[0],p0*a.world[1]+p1*b.world[1]+p2*c.world[1],p0*a.world[2]+p1*b.world[2]+p2*c.world[2]],normal=normalize3([p0*a.normal[0]+p1*b.normal[0]+p2*c.normal[0],p0*a.normal[1]+p1*b.normal[1]+p2*c.normal[1],p0*a.normal[2]+p1*b.normal[2]+p2*c.normal[2]]),uv:Vec2=[p0*a.uv[0]+p1*b.uv[0]+p2*c.uv[0],p0*a.uv[1]+p1*b.uv[1]+p2*c.uv[1]],lightmapUv:Vec2=[p0*a.lightmapUv[0]+p1*b.lightmapUv[0]+p2*c.lightmapUv[0],p0*a.lightmapUv[1]+p1*b.lightmapUv[1]+p2*c.lightmapUv[1]],motion:SpatialMotionVector={x:p0*a.motion.x+p1*b.motion.x+p2*c.motion.x,y:p0*a.motion.y+p1*b.motion.y+p2*c.motion.y,previousDepth:p0*a.motion.previousDepth+p1*b.motion.previousDepth+p2*c.motion.previousDepth,alpha:p0*a.motion.alpha+p1*b.motion.alpha+p2*c.motion.alpha},sample=sampleSpatialMaterial(material,textureById,uv,lightmapUv,normal,basis.tangent,basis.bitangent);sample.reactive=Math.max(sample.reactive,packet.temporalReactive);if(sample.discarded)continue;
+            reactiveMask[index]=Math.max(reactiveMask[index]!,sample.reactive*sample.opacity);if(!transparent)depth[index]=z;const rgb=shade(material,sample,world,plan.camera.position,plan.environment,textureById,plan.lights,shadow,packet.receiveShadow),opacity=sample.opacity;if(transparent&&plan.transparencyMode==='weighted-blended-oit'&&oitAccumulation&&oitRevealage&&oitVelocity){const weight=weightedTransparencyWeight(z);oitAccumulation[index*4]=oitAccumulation[index*4]!+rgb[0]*opacity*weight;oitAccumulation[index*4+1]=oitAccumulation[index*4+1]!+rgb[1]*opacity*weight;oitAccumulation[index*4+2]=oitAccumulation[index*4+2]!+rgb[2]*opacity*weight;oitAccumulation[index*4+3]=oitAccumulation[index*4+3]!+opacity*weight;oitVelocity[index*4]=oitVelocity[index*4]!+motion.x*opacity*weight;oitVelocity[index*4+1]=oitVelocity[index*4+1]!+motion.y*opacity*weight;oitVelocity[index*4+2]=oitVelocity[index*4+2]!+motion.previousDepth*opacity*weight;oitVelocity[index*4+3]=oitVelocity[index*4+3]!+opacity*weight;oitRevealage[index]=oitRevealage[index]!*Math.max(0,1-opacity)}else{color[index*4]=rgb[0]*opacity+color[index*4]!*(1-opacity);color[index*4+1]=rgb[1]*opacity+color[index*4+1]!*(1-opacity);color[index*4+2]=rgb[2]*opacity+color[index*4+2]!*(1-opacity);color[index*4+3]=1;velocity[index*4]=motion.x*opacity+velocity[index*4]!*(1-opacity);velocity[index*4+1]=motion.y*opacity+velocity[index*4+1]!*(1-opacity);velocity[index*4+2]=motion.previousDepth*opacity+velocity[index*4+2]!*(1-opacity);velocity[index*4+3]=Math.max(velocity[index*4+3]!,motion.alpha*opacity)}
+          }
         }
       }
     }
