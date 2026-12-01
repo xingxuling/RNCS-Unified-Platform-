@@ -1,7 +1,6 @@
 import { createEntityCommandBatch, rootHash, assertEntityCommandBatch } from '@taowind/rncs-core-contract';
 import {
   assertRclSpatialCommandPlan,
-  assertRclPhysicalCommandProfile,
   RCL_PHYSICAL_COMMAND_PROFILE,
   RCL_SPATIAL_COMMAND_PLAN_FORMAT,
   RCL_SPATIAL_COMMAND_PLAN_VERSION,
@@ -24,11 +23,11 @@ function authorityPlanParts(authorityPlan) {
   if (!plan || typeof plan !== 'object' || plan.source?.language !== 'RCL') throw new Error('RCL_RSR_SPATIAL_AUTHORITY_PLAN_REQUIRED');
   if (!commandPlan || typeof commandPlan !== 'object') throw new Error('RCL_RSR_SPATIAL_COMMAND_PLAN_REQUIRED');
   if (plan.source.rcl_spatial_command_plan_root !== commandPlan.root) throw new Error('RCL_RSR_SPATIAL_SOURCE_ROOT_MISMATCH');
-  if (plan.source.rcl_physical_command_profile_root !== undefined && plan.source.rcl_physical_command_profile_root !== physicalCommandProfile.root) throw new Error('RCL_RSR_SPATIAL_PROFILE_ROOT_MISMATCH');
+  assertRclSpatialCommandPlan(commandPlan, physicalCommandProfile);
+  const sourceProfileRoot = plan.source.rcl_physical_command_profile_root;
+  if ((sourceProfileRoot !== undefined || physicalCommandProfile.version !== RCL_PHYSICAL_COMMAND_PROFILE.version) && sourceProfileRoot !== physicalCommandProfile.root) throw new Error('RCL_RSR_SPATIAL_PROFILE_ROOT_MISMATCH');
   if (authorityPlan?.stateRoot !== undefined && authorityPlan.stateRoot !== plan.source.rcl_native_state_root) throw new Error('RCL_RSR_SPATIAL_STATE_ROOT_MISMATCH');
   if (!(plan.authority_requirements ?? []).some(requirement => requirement.action === 'simulate_spatial_candidate' && requirement.scope === 'rncs.rsr.simulate')) throw new Error('RCL_RSR_SPATIAL_AUTHORITY_REQUIREMENT_MISSING');
-  assertRclSpatialCommandPlan(commandPlan);
-  assertRclPhysicalCommandProfile(physicalCommandProfile);
   return { plan, commandPlan, physicalCommandProfile };
 }
 
@@ -106,21 +105,22 @@ export function assertRclRsrSpatialLowering(lowering) {
   if (lowering.target_format !== RSR_SPATIAL_COMMAND_PLAN_FORMAT) throw new Error('RCL_RSR_SPATIAL_TARGET_FORMAT_INVALID');
   if (lowering.authority?.candidate_only !== true || lowering.authority?.authoritative !== false || lowering.authority?.canonical_write_authorized !== false || lowering.authority?.commit_requires_explicit_rncs_authority !== true) throw new Error('RCL_RSR_SPATIAL_AUTHORITY_BOUNDARY_INVALID');
   if (!Array.isArray(lowering.commands) || lowering.commands.length === 0) throw new Error('RCL_RSR_SPATIAL_COMMANDS_INVALID');
-  assertRclPhysicalCommandProfile(lowering.profile);
-  if (lowering.source_profile_root !== lowering.profile.root) throw new Error('RCL_RSR_SPATIAL_PROFILE_ROOT_MISMATCH');
   assertRclSpatialCommandPlan({
     format: RCL_SPATIAL_COMMAND_PLAN_FORMAT,
     version: RCL_SPATIAL_COMMAND_PLAN_VERSION,
     commands: lowering.commands,
     root: lowering.source_command_plan_root,
-  });
+  }, lowering.profile ?? {});
+  if (lowering.source_profile_root !== lowering.profile.root) throw new Error('RCL_RSR_SPATIAL_PROFILE_ROOT_MISMATCH');
   if (lowering.target_command_root !== rootHash(lowering.commands)) throw new Error('RCL_RSR_SPATIAL_TARGET_ROOT_MISMATCH');
   if (lowering.kernel_command_batch !== undefined) {
     assertEntityCommandBatch(lowering.kernel_command_batch);
     if (lowering.kernel_command_batch.source.plan_id !== lowering.source_plan_id) throw new Error('RCL_RSR_SPATIAL_KERNEL_PLAN_ID_MISMATCH');
     if (lowering.kernel_command_batch.source.state_root !== lowering.source_state_root) throw new Error('RCL_RSR_SPATIAL_KERNEL_STATE_ROOT_MISMATCH');
     if (lowering.kernel_command_batch.source.command_plan_root !== lowering.source_command_plan_root) throw new Error('RCL_RSR_SPATIAL_KERNEL_SOURCE_ROOT_MISMATCH');
-    if (lowering.kernel_command_batch.profile.root !== lowering.profile.root) throw new Error('RCL_RSR_SPATIAL_KERNEL_PROFILE_ROOT_MISMATCH');
+    const { profile } = lowering.kernel_command_batch;
+    if (profile.root !== lowering.profile.root) throw new Error('RCL_RSR_SPATIAL_KERNEL_PROFILE_ROOT_MISMATCH');
+    if (profile.format !== lowering.profile.format || profile.version !== lowering.profile.version || profile.domain !== lowering.profile.domain) throw new Error('RCL_RSR_SPATIAL_KERNEL_PROFILE_IDENTITY_MISMATCH');
     if (lowering.kernel_command_batch.command_root !== lowering.target_command_root) throw new Error('RCL_RSR_SPATIAL_KERNEL_COMMAND_ROOT_MISMATCH');
     if (JSON.stringify(lowering.kernel_command_batch.commands) !== JSON.stringify(lowering.commands)) throw new Error('RCL_RSR_SPATIAL_KERNEL_COMMANDS_MISMATCH');
   }

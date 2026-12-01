@@ -19,7 +19,7 @@
   ],
   "properties": {
     "format": { "const": "rcl.physical-command-profile.v0.1" },
-    "version": { "const": "0.1.0" },
+    "version": { "enum": ["0.1.0", "0.1.1"] },
     "profile_id": { "type": "string", "minLength": 1 },
     "domain": { "const": "spatial" },
     "candidate_only": { "const": true },

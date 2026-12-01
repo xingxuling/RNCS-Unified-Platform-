@@ -4,7 +4,7 @@
 
 RCL native self-host compiler 现在是该控制平面的生产编译权威；JavaScript 只作为 reference parity oracle，旧 JavaScript/Python/Rust 实现继续作为 Provider/adapter。控制平面可通过长驻 daemon 或 `librclvm` 同进程热执行，提交回执记录 compiler artifact、bytecode、domain state 与 parity 证据。
 
-对于空间世界，控制面还可从 native `Sequence` facet 声明提取受限的 `rncs.rcl-spatial-command-plan.v0.1`，并附带 rooted `rcl.physical-command-profile.v0.1`。当前 profile 覆盖已存在 RSR 执行路径的 `patch-heightfield`（world editing / destructible surface）与 `set-velocity`（correction / replay）；进入 RSR 必须经过独立的 `@taowind/rcl-rsr-spatial-bridge`，再由 `rncs.entity-command-batch.v0.1` 封存 Kernel source/profile/target roots。这仍不等于 RCL 已有一等 typed spatial primitive。
+空间命令通过 `rncs.spatial.command.<alias>.*` facet 声明，由 native RCL 提取为 `rncs.rcl-spatial-command-plan.v0.1`，并绑定 `rcl.physical-command-profile.v0.1` 根。Profile `0.1.0` 支持 `patch-heightfield` 和 `set-velocity`。包含 `set-joint-motor` 的计划使用 profile `0.1.1`，提供 `joint_id`、以毫度每秒表示的有符号整数 `motor_speed_mdeg_per_second`，以及可选的非负整数 `max_motor_torque`（RSR 求解器参数）。`@taowind/rcl-rsr-spatial-bridge` 把来源、profile 和目标根写入 `rncs.entity-command-batch.v0.1`，交给 RSR 执行候选仿真与回放。
 
 ```bash
 npm test

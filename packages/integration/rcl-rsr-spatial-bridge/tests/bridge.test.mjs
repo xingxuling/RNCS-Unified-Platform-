@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { verifyEntityCommandBatch } from '@taowind/rncs-core-contract';
-import { compileRclAuthorityPlan } from '@taowind/rncs-rcl-control-plane';
+import { compileRclAuthorityPlan, RCL_PHYSICAL_COMMAND_PROFILE } from '@taowind/rncs-rcl-control-plane';
 import {
   createRclSpatialEngineProposalInput,
   createRclSpatialRealityEngineSession,
@@ -136,4 +136,48 @@ test('Kernel command batch carries the RCL correction profile into RSR execution
   const simulation = session.simulate();
   assert.equal(simulation.spatial.plan.commands[0].type, 'set-velocity');
   assert.notEqual(simulation.spatial.rsrAfterStateRoot, simulation.spatial.rsrBeforeStateRoot);
+});
+
+test('native RCL drives a bounded RSR hinge through the candidate command batch and replay', async () => {
+  const plan = await compileRclAuthorityPlan(`reality RclRsrHingeCandidate {
+    facet rncs.world.world_id : Text = "world:rcl-rsr-spatial-bridge"
+    facet rncs.spatial.command.turn.type : Text = "set-joint-motor"
+    facet rncs.spatial.command.turn.id : Text = "command:rcl-turn"
+    facet rncs.spatial.command.turn.tick : Number = 1
+    facet rncs.spatial.command.turn.joint_id : Text = "joint:arm"
+    facet rncs.spatial.command.turn.motor_speed_mdeg_per_second : Number = 90000
+    facet rncs.spatial.command.turn.max_motor_torque : Number = 360000
+  }`);
+  assert.equal(plan.physicalCommandProfile.version, '0.1.1');
+  const cfg = spatialConfig();
+  cfg.gravity = {x: 0, y: 0, z: 0};
+  cfg.floorY = -100_000;
+  cfg.bodies = ['base', 'arm'].map(id => ({
+    id, kind: id === 'base' ? 'static' : 'dynamic', position: {x: 0, y: 2000, z: 0},
+    angularDampingQ: 0, fixtures: [{id: id + ':shape', maskBits: 0, shape: {type: 'sphere', radius: 100}}],
+  }));
+  cfg.joints = [{id: 'joint:arm', type: 'hinge', bodyA: 'base', bodyB: 'arm', lowerAngleDeg: -5000, upperAngleDeg: 5000}];
+  const {session, lowering} = createRclSpatialRealityEngineSession({authorityPlan: plan, spatialConfig: cfg, spatialTicks: 8});
+  assert.deepEqual(lowering.kernel_command_batch.commands[0], {
+    id: 'command:rcl-turn', tick: 1, type: 'set-joint-motor', jointId: 'joint:arm', motorSpeedDeg: 90000, maxMotorTorque: 360000,
+  });
+  assert.equal(verifyRclRsrSpatialLowering(JSON.parse(JSON.stringify(lowering))), true);
+  const unbound = structuredClone(plan);
+  delete unbound.plan.source.rcl_physical_command_profile_root;
+  assert.throws(() => lowerRclSpatialCommandPlan(unbound), /RCL_RSR_SPATIAL_PROFILE_ROOT_MISMATCH/);
+  const before = session.spatialSnapshot();
+  session.propose(createRclSpatialEngineProposalInput({authorityPlan: plan, snapshot: before, ticks: 8, baseGenerationRoot: GENERATION_ROOT}));
+  const simulation = session.simulate();
+  assert.equal(simulation.spatial.snapshot.joints[0].hingeAngleDeg, 5000);
+  assert.equal(simulation.spatial.snapshot.bodies.find(body => body.id === 'arm').rotationDeg.y, 5000);
+  assert.equal(simulation.spatial.frameVerification.ok, true);
+  assert.equal(session.spatialSnapshot().stateRoot, before.stateRoot);
+  const replay = session.createReplayBundle({commands: lowering.commands, ticks: 8, checkpointEvery: 2});
+  assert.equal(verifySpatialReplayBundle(replay).valid, true);
+  assert.equal(replaySpatialReplayBundle(replay).final_state_root, simulation.spatial.rsrAfterStateRoot);
+
+  const legacy = structuredClone(plan);
+  legacy.physicalCommandProfile = RCL_PHYSICAL_COMMAND_PROFILE;
+  legacy.plan.source.rcl_physical_command_profile_root = RCL_PHYSICAL_COMMAND_PROFILE.root;
+  assert.throws(() => lowerRclSpatialCommandPlan(legacy), /RCL_SPATIAL_COMMAND_PLAN_PROFILE_COMMAND_UNSUPPORTED:set-joint-motor/);
 });

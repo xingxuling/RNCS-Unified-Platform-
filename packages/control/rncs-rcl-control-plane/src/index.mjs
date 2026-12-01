@@ -565,6 +565,20 @@ export const RCL_PHYSICAL_COMMAND_PROFILE = Object.freeze({
 });
 export const RCL_PHYSICAL_COMMAND_PROFILE_ROOT = RCL_PHYSICAL_COMMAND_PROFILE.root;
 
+const RCL_HINGE_COMMAND_PROFILE_PAYLOAD = {
+  ...RCL_PHYSICAL_COMMAND_PROFILE_PAYLOAD,
+  version: '0.1.1',
+  command_families: [...RCL_PHYSICAL_COMMAND_PROFILE_PAYLOAD.command_families, {id: 'joint-actuation', command_types: ['set-joint-motor']}],
+  command_types: [...RCL_PHYSICAL_COMMAND_PROFILE_PAYLOAD.command_types, {
+    type: 'set-joint-motor', root_bound: true, candidate_only: true,
+    required_fields: ['id', 'tick', 'joint_id', 'motor_speed_mdeg_per_second'],
+  }],
+};
+const RCL_HINGE_COMMAND_PROFILE = Object.freeze({
+  ...RCL_HINGE_COMMAND_PROFILE_PAYLOAD,
+  root: rclJsonRoot(RCL_HINGE_COMMAND_PROFILE_PAYLOAD),
+});
+
 export function rclPhysicalCommandProfileRoot(profile = RCL_PHYSICAL_COMMAND_PROFILE) {
   const payload = { ...profile };
   delete payload.root;
@@ -572,12 +586,14 @@ export function rclPhysicalCommandProfileRoot(profile = RCL_PHYSICAL_COMMAND_PRO
 }
 
 export function assertRclPhysicalCommandProfile(profile) {
-  if (!profile || profile.format !== RCL_PHYSICAL_COMMAND_PROFILE_FORMAT || profile.version !== RCL_PHYSICAL_COMMAND_PROFILE_VERSION) throw new Error('RCL_PHYSICAL_COMMAND_PROFILE_FORMAT_INVALID');
+  const expected = profile?.version === RCL_HINGE_COMMAND_PROFILE.version ? RCL_HINGE_COMMAND_PROFILE : RCL_PHYSICAL_COMMAND_PROFILE;
+  if (!profile || profile.format !== expected.format || profile.version !== expected.version) throw new Error('RCL_PHYSICAL_COMMAND_PROFILE_FORMAT_INVALID');
   if (profile.root !== rclPhysicalCommandProfileRoot(profile)) throw new Error('RCL_PHYSICAL_COMMAND_PROFILE_ROOT_MISMATCH');
-  if (profile.profile_id !== RCL_PHYSICAL_COMMAND_PROFILE.profile_id || profile.domain !== 'spatial' || profile.candidate_only !== true) throw new Error('RCL_PHYSICAL_COMMAND_PROFILE_IDENTITY_INVALID');
-  if (JSON.stringify(profile.command_families) !== JSON.stringify(RCL_PHYSICAL_COMMAND_PROFILE.command_families)) throw new Error('RCL_PHYSICAL_COMMAND_PROFILE_FAMILIES_INVALID');
-  if (JSON.stringify(profile.command_types) !== JSON.stringify(RCL_PHYSICAL_COMMAND_PROFILE.command_types)) throw new Error('RCL_PHYSICAL_COMMAND_PROFILE_COMMAND_TYPES_INVALID');
-  if (JSON.stringify(profile.limits) !== JSON.stringify(RCL_PHYSICAL_COMMAND_PROFILE.limits)) throw new Error('RCL_PHYSICAL_COMMAND_PROFILE_LIMITS_INVALID');
+  if (profile.profile_id !== expected.profile_id || profile.domain !== 'spatial' || profile.candidate_only !== true) throw new Error('RCL_PHYSICAL_COMMAND_PROFILE_IDENTITY_INVALID');
+  if (JSON.stringify(profile.command_families) !== JSON.stringify(expected.command_families)) throw new Error('RCL_PHYSICAL_COMMAND_PROFILE_FAMILIES_INVALID');
+  if (JSON.stringify(profile.command_types) !== JSON.stringify(expected.command_types)) throw new Error('RCL_PHYSICAL_COMMAND_PROFILE_COMMAND_TYPES_INVALID');
+  if (JSON.stringify(profile.limits) !== JSON.stringify(expected.limits)) throw new Error('RCL_PHYSICAL_COMMAND_PROFILE_LIMITS_INVALID');
+  if (profile.root !== expected.root) throw new Error('RCL_PHYSICAL_COMMAND_PROFILE_CONTENT_INVALID');
   return profile;
 }
 
@@ -617,6 +633,17 @@ function normalizeRclSpatialCommandDeclaration(command, alias) {
   const id = requireSpatialText(command.id, `RCL_RNCS_SPATIAL_COMMAND_ID_REQUIRED:${alias}`);
   const type = requireSpatialText(command.type, `RCL_RNCS_SPATIAL_COMMAND_TYPE_REQUIRED:${alias}`);
   const tick = requireSpatialSafeInteger(command.tick, `RCL_RNCS_SPATIAL_COMMAND_TICK_INVALID:${alias}`, 1);
+  if (type === 'set-joint-motor') {
+    const allowed = new Set(['id', 'type', 'tick', 'joint_id', 'motor_speed_mdeg_per_second', 'max_motor_torque']);
+    for (const key of Object.keys(command)) if (!allowed.has(key)) throw new Error(`RCL_RNCS_SPATIAL_COMMAND_FIELD_UNSUPPORTED:${alias}:${key}`);
+    const jointId = requireSpatialText(command.joint_id, `RCL_RNCS_SPATIAL_COMMAND_JOINT_REQUIRED:${alias}`);
+    const motorSpeedDeg = requireSpatialSafeInteger(command.motor_speed_mdeg_per_second, `RCL_RNCS_SPATIAL_COMMAND_MOTOR_SPEED_INVALID:${alias}`);
+    const normalized = {id, tick, type, jointId, motorSpeedDeg};
+    if (command.max_motor_torque !== undefined) {
+      normalized.maxMotorTorque = requireSpatialSafeInteger(command.max_motor_torque, `RCL_RNCS_SPATIAL_COMMAND_MOTOR_TORQUE_INVALID:${alias}`, 0);
+    }
+    return normalized;
+  }
   const bodyId = requireSpatialText(command.body_id, `RCL_RNCS_SPATIAL_COMMAND_BODY_REQUIRED:${alias}`);
   if (type === 'patch-heightfield') {
     const allowed = new Set(['id', 'type', 'tick', 'body_id', 'fixture_id', 'indices', 'heights', 'expected_heightfield_root']);
@@ -654,9 +681,9 @@ function validateRclSpatialCommand(command) {
   const id = requireSpatialText(command.id, 'RCL_SPATIAL_COMMAND_PLAN_ID_REQUIRED');
   const type = requireSpatialText(command.type, 'RCL_SPATIAL_COMMAND_PLAN_TYPE_REQUIRED');
   const tick = requireSpatialSafeInteger(command.tick, 'RCL_SPATIAL_COMMAND_PLAN_TICK_INVALID', 1);
-  const bodyId = requireSpatialText(command.bodyId, 'RCL_SPATIAL_COMMAND_PLAN_BODY_REQUIRED');
   let normalized;
   if (type === 'patch-heightfield') {
+    const bodyId = requireSpatialText(command.bodyId, 'RCL_SPATIAL_COMMAND_PLAN_BODY_REQUIRED');
     const fixtureId = requireSpatialText(command.fixtureId, 'RCL_SPATIAL_COMMAND_PLAN_FIXTURE_REQUIRED');
     if (!Array.isArray(command.samples) || command.samples.length === 0 || command.samples.length > RCL_SPATIAL_PATCH_SAMPLE_MAX) throw new Error('RCL_SPATIAL_COMMAND_PLAN_SAMPLES_INVALID');
     let previous = -1;
@@ -668,11 +695,19 @@ function validateRclSpatialCommand(command) {
     normalized = { id, tick, type, bodyId, fixtureId, samples };
     if (command.expectedHeightfieldRoot !== undefined) normalized.expectedHeightfieldRoot = requireSpatialText(command.expectedHeightfieldRoot, 'RCL_SPATIAL_COMMAND_PLAN_EXPECTED_ROOT_INVALID');
   } else if (type === 'set-velocity') {
+    const bodyId = requireSpatialText(command.bodyId, 'RCL_SPATIAL_COMMAND_PLAN_BODY_REQUIRED');
     const allowed = new Set(['id', 'tick', 'type', 'bodyId', 'velocity']);
     for (const key of Object.keys(command)) if (!allowed.has(key)) throw new Error(`RCL_SPATIAL_COMMAND_PLAN_FIELD_UNSUPPORTED:${key}`);
     const velocity = command.velocity;
     if (!velocity || typeof velocity !== 'object' || Array.isArray(velocity) || !Number.isSafeInteger(velocity.x) || !Number.isSafeInteger(velocity.y) || !Number.isSafeInteger(velocity.z)) throw new Error('RCL_SPATIAL_COMMAND_PLAN_VELOCITY_INVALID');
     normalized = { id, tick, type, bodyId, velocity: { x: velocity.x, y: velocity.y, z: velocity.z } };
+  } else if (type === 'set-joint-motor') {
+    const jointId = requireSpatialText(command.jointId, 'RCL_SPATIAL_COMMAND_PLAN_JOINT_REQUIRED');
+    const motorSpeedDeg = requireSpatialSafeInteger(command.motorSpeedDeg, 'RCL_SPATIAL_COMMAND_PLAN_MOTOR_SPEED_INVALID');
+    normalized = {id, tick, type, jointId, motorSpeedDeg};
+    if (command.maxMotorTorque !== undefined) {
+      normalized.maxMotorTorque = requireSpatialSafeInteger(command.maxMotorTorque, 'RCL_SPATIAL_COMMAND_PLAN_MOTOR_TORQUE_INVALID', 0);
+    }
   } else {
     throw new Error(`RCL_SPATIAL_COMMAND_PLAN_TYPE_UNSUPPORTED:${type}`);
   }
@@ -680,12 +715,14 @@ function validateRclSpatialCommand(command) {
   return normalized;
 }
 
-export function assertRclSpatialCommandPlan(commandPlan) {
+export function assertRclSpatialCommandPlan(commandPlan, profile = null) {
   if (!commandPlan || commandPlan.format !== RCL_SPATIAL_COMMAND_PLAN_FORMAT || commandPlan.version !== RCL_SPATIAL_COMMAND_PLAN_VERSION) throw new Error('RCL_SPATIAL_COMMAND_PLAN_FORMAT_INVALID');
   if (!Array.isArray(commandPlan.commands) || commandPlan.commands.length === 0 || commandPlan.commands.length > RCL_SPATIAL_COMMAND_MAX) throw new Error('RCL_SPATIAL_COMMAND_PLAN_COMMANDS_INVALID');
+  const allowed = profile && new Set(assertRclPhysicalCommandProfile(profile).command_types.map(command => command.type));
   const ids = new Set();
   const commands = commandPlan.commands.map(command => {
     const normalized = validateRclSpatialCommand(command);
+    if (allowed && !allowed.has(normalized.type)) throw new Error(`RCL_SPATIAL_COMMAND_PLAN_PROFILE_COMMAND_UNSUPPORTED:${normalized.type}`);
     if (ids.has(normalized.id)) throw new Error(`RCL_SPATIAL_COMMAND_PLAN_ID_DUPLICATE:${normalized.id}`);
     ids.add(normalized.id);
     return normalized;
@@ -869,7 +906,10 @@ export async function compileRclAuthorityPlan(source, options = {}) {
   }
   const worldModel = rclWorldChanges(execution.native?.state);
   const spatialCommandPlan = collectRclSpatialCommandPlan(execution.native?.state);
-  const physicalCommandProfile = spatialCommandPlan ? RCL_PHYSICAL_COMMAND_PROFILE : null;
+  const physicalCommandProfile = spatialCommandPlan
+    ? (spatialCommandPlan.commands.some(command => command.type === 'set-joint-motor') ? RCL_HINGE_COMMAND_PROFILE : RCL_PHYSICAL_COMMAND_PROFILE)
+    : null;
+  if (spatialCommandPlan) assertRclSpatialCommandPlan(spatialCommandPlan, physicalCommandProfile);
   const changes = worldModel.changes;
   if (!changes.length && !spatialCommandPlan) throw new Error('RCL_RNCS_WORLD_CHANGE_REQUIRED');
   const sourceRoot = execution.bytecodeHash;

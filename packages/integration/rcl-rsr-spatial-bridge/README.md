@@ -13,7 +13,7 @@ RCL native self-host execution
   → candidate simulation and replay
 ```
 
-The bridge admits the existing bounded `patch-heightfield` and `set-velocity` command paths. It does not own terrain generation, canonical world mutation, RFE commit, release promotion, device capability, dynamic-body terrain, continuous full terrain manifolds or production performance. RSR remains the spatial execution owner and VSR remains the presentation owner.
+Profile `0.1.0` covers `patch-heightfield` and `set-velocity`. Plans containing `set-joint-motor` use `0.1.1` and bind its profile root in the RCL source evidence. The motor command names the RSR hinge with `joint_id`, takes a signed integer `motor_speed_mdeg_per_second`, and accepts an optional nonnegative integer `max_motor_torque` in native solver units. RSR applies the command and the authored hinge limits. VSR presents the resulting candidate state. Canonical commits require explicit RNCS authority.
 
 ```bash
 npm test --workspace @taowind/rcl-rsr-spatial-bridge
