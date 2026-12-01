@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Authority Observer</title>
+  <link rel="stylesheet" href="./observer.css">
+  <script type="module" src="./observer.mjs"></script>
+</head>
+<body>
+  <main data-session-id="__RNCS_AUTHORITY_SESSION__" data-world-id="__RNCS_AUTHORITY_WORLD__">
+    <header>
+      <h1>Authority Observer</h1>
+      <button type="button">Refresh</button>
+    </header>
+    <canvas width="640" height="316" role="img" aria-label="Authoritative world viewport"></canvas>
+    <p id="status" role="status">Waiting for snapshot</p>
+    <dl>
+      <div><dt>World</dt><dd id="world">—</dd></div>
+      <div><dt>Tick</dt><dd id="tick">—</dd></div>
+      <div><dt>State root</dt><dd id="state-root">—</dd></div>
+    </dl>
+  </main>
+</body>
+</html>

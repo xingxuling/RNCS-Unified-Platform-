@@ -12,6 +12,7 @@ import {commandInvocation,findCommand,inspectToolchains} from './preflight.mjs';
 import {compileAudioTargetPlan} from '@taowind/audio-target-runtime';
 import {selectBuildWorldBodyEventPlan} from './world-body-candidate.mjs';
 import {buildHeadlessRuntime, HEADLESS_RUNTIME_FILE} from './headless-runtime.mjs';
+import {AUTHORITY_OBSERVER_ENDPOINT,AUTHORITY_SESSION_PREFIX,authorityObserverRoutes,buildAuthorityObserverSources,materializeAuthorityObserver} from './authority-observer.mjs';
 
 function writeText(file,text){ensureDir(path.dirname(file));fs.writeFileSync(file,text);fs.utimesSync(file,new Date(0),new Date(0));return file;}
 function buildDataSource(payload){return `window.__REALITY_BUILD__=${JSON.stringify(payload).replaceAll('<','\\u003c')};\n`;}
@@ -165,7 +166,7 @@ const networkRuntime=new RealityNetworkRuntime();
 const networkSessionId='build-network:'+evidence.build_id;
 let networkReady=null;
 const ensureNetworkSession=async()=>{networkReady??=networkRuntime.createSessionFromCompilation({sessionId:networkSessionId,compilation:networkCompilation});await networkReady;return networkSessionId;};
-const networkAuthoritySessionId='build-network-authority:'+evidence.build_id;
+const networkAuthoritySessionId=${JSON.stringify(AUTHORITY_SESSION_PREFIX)}+evidence.build_id;
 const networkCheckpointPath=String(process.env.RNCS_NETWORK_CHECKPOINT_PATH??'').trim();
 ${acquireHeadlessCheckpointLease.toString()}
 const networkCheckpointLease=networkCheckpointPath?acquireHeadlessCheckpointLease(networkCheckpointPath,hostname()):null;
@@ -184,8 +185,10 @@ const networkAuthority=createHeadlessAuthorityLifecycle(
   },
 );
 const ensureNetworkAuthoritySession=()=>networkAuthority.ensure();
+${authorityObserverRoutes()}
 `:'';
-  const networkRoutes=networkEnabled?`if(req.method==='GET'&&u.pathname==='/network/health'){await ensureNetworkSession();return send(res,200,networkRuntime.getSessionHealth({sessionId:networkSessionId}));}
+  const networkRoutes=networkEnabled?`if(serveAuthorityObserver(req,res,u))return;
+if(req.method==='GET'&&u.pathname==='/network/health'){await ensureNetworkSession();return send(res,200,networkRuntime.getSessionHealth({sessionId:networkSessionId}));}
 if(req.method==='POST'&&u.pathname==='/network/join'){const input=await body(req);await ensureNetworkSession();return send(res,200,await networkRuntime.joinCompiledSlot({sessionId:networkSessionId,slotId:input.slot_id??input.slotId,subjectId:input.subject_id??input.subjectId}));}
 if(req.method==='POST'&&u.pathname==='/network/input'){const input=await body(req);await ensureNetworkSession();return send(res,200,networkRuntime.submitInput({sessionId:networkSessionId,playerId:input.player_id??input.playerId,command:input.command??{},targetServerTick:input.target_server_tick??input.targetServerTick}));}
 if(req.method==='POST'&&u.pathname==='/network/tick'){const input=await body(req);await ensureNetworkSession();return send(res,200,networkRuntime.advanceServerTick({sessionId:networkSessionId,ticks:Math.max(1,Math.min(120,Number(input.ticks??1)))}));}
@@ -301,20 +304,24 @@ export function buildWindowsNative({project,request,identity,outRoot,assetManife
 }
 
 export function buildHeadlessServer({project,request,identity,outRoot,runtimeEvidence,assetDatabase,publicAssetManifest,networkCompilation,
-  headlessRuntime=buildHeadlessRuntime({networkEnabled:Boolean(networkCompilation)})}){
+  headlessRuntime=buildHeadlessRuntime({networkEnabled:Boolean(networkCompilation)}),authorityObserverSources}){
   const dir=emptyDir(path.join(outRoot,'headless-server'));
   const networkEnabled=Boolean(networkCompilation);
   writeJson(path.join(dir,'project.json'),artifactProject(project));
   writeRuntimeEvidenceFiles(dir,runtimeEvidence);
   writeTargetAssetEvidence(dir,assetDatabase,publicAssetManifest);
   if(networkCompilation)writeJson(path.join(dir,'network-world-compilation.json'),networkCompilation);
+  const observer=networkEnabled?materializeAuthorityObserver(authorityObserverSources??buildAuthorityObserverSources(),{
+    buildId:identity.build_id,worldId:networkCompilation.world_id,
+  }):null;
+  for(const [entry,source] of Object.entries(observer?.files??{}))writeText(path.join(dir,entry),source);
   writeText(path.join(dir,HEADLESS_RUNTIME_FILE),headlessRuntime.source);
   writeText(path.join(dir,'server.mjs'),headlessServerSource({networkEnabled}));
   writeText(path.join(dir,'verify-replay.mjs'),replayVerifierSource());
   writeJson(path.join(dir,'package.json'),{name:`${safeName(request.app.title,'reality-app').toLowerCase().replace(/[^a-z0-9]+/g,'-')}-headless-server`,version:request.app.version_name,private:true,type:'module',engines:{node:'>=20'},scripts:{start:'node server.mjs',verify:'node verify-replay.mjs'}});
-  const networkEndpoints=networkEnabled?['/network/health','/network/join','/network/input','/network/tick','/network/disconnect','/network/reconnect','/network/authority/health','/network/authority/join','/network/authority/input','/network/authority/tick','/network/authority/snapshot','/network/authority/delta','/network/authority/checkpoint','/network/authority/recover']:[];
-  writeJson(path.join(dir,'server-manifest.json'),seal({format:'reality-build.headless-server-manifest.v0.2',version:'0.2.0-alpha.1',build_id:identity.build_id,project_root:project.project_root,entry:'server.mjs',verification_entry:'verify-replay.mjs',runtime_bundle:{entry:HEADLESS_RUNTIME_FILE,sha256:headlessRuntime.sha256},health_endpoint:'/health',inspect_endpoint:'/inspect',spatial_inspect_endpoint:'/spatial-inspect',step_endpoint:'/step',spatial_step_endpoint:'/spatial-step',replay_endpoint:'/replay',network_runtime_mode:networkEnabled?'loopback-local-candidate':null,network_checkpoint_mode:networkEnabled?'node-local-file-candidate':null,network_checkpoint_path_env:networkEnabled?'RNCS_NETWORK_CHECKPOINT_PATH':null,network_compilation_root:networkCompilation?.compilation_root??null,network_endpoints:networkEndpoints,runtime_evidence:runtimeEvidenceSummary(runtimeEvidence),spatial_runtime_manifest_root:runtimeEvidence.spatial_runtime_manifest?.manifest_root??null,gpu_frame_plan_root:runtimeEvidence.evidence.gpu_frame_plan_root,gpu_frame_summary_root:runtimeEvidence.evidence.gpu_frame_summary_root,gpu_viewport_manifest_root:runtimeEvidence.evidence.gpu_viewport_manifest_root,navigation_manifest_root:runtimeEvidence.navigation_manifest?.manifest_root??null,asset_database_root:assetDatabase?.evidence?.database_root??null},'manifest_root'));
-  const networkReadme=networkEnabled?' The /network/* endpoints use the deterministic Reality Network Runtime. The /network/authority/* endpoints expose the compiled authority session over local HTTP and accept verified network.input packets. RNCS_NETWORK_CHECKPOINT_PATH enables candidate file checkpoints and gives one process at a time ownership of that path on the local host. A replacement process can take ownership after the previous process exits.':'';
+  const networkEndpoints=networkEnabled?['/network/health','/network/join','/network/input','/network/tick','/network/disconnect','/network/reconnect','/network/authority/health','/network/authority/join','/network/authority/input','/network/authority/tick','/network/authority/snapshot','/network/authority/delta','/network/authority/checkpoint','/network/authority/recover',AUTHORITY_OBSERVER_ENDPOINT]:[];
+  writeJson(path.join(dir,'server-manifest.json'),seal({format:'reality-build.headless-server-manifest.v0.2',version:'0.2.0-alpha.1',build_id:identity.build_id,project_root:project.project_root,entry:'server.mjs',verification_entry:'verify-replay.mjs',runtime_bundle:{entry:HEADLESS_RUNTIME_FILE,sha256:headlessRuntime.sha256},health_endpoint:'/health',inspect_endpoint:'/inspect',spatial_inspect_endpoint:'/spatial-inspect',step_endpoint:'/step',spatial_step_endpoint:'/spatial-step',replay_endpoint:'/replay',network_runtime_mode:networkEnabled?'loopback-local-candidate':null,network_checkpoint_mode:networkEnabled?'node-local-file-candidate':null,network_checkpoint_path_env:networkEnabled?'RNCS_NETWORK_CHECKPOINT_PATH':null,network_compilation_root:networkCompilation?.compilation_root??null,network_endpoints:networkEndpoints,...(observer?{authority_observer:observer.manifest}:{}),runtime_evidence:runtimeEvidenceSummary(runtimeEvidence),spatial_runtime_manifest_root:runtimeEvidence.spatial_runtime_manifest?.manifest_root??null,gpu_frame_plan_root:runtimeEvidence.evidence.gpu_frame_plan_root,gpu_frame_summary_root:runtimeEvidence.evidence.gpu_frame_summary_root,gpu_viewport_manifest_root:runtimeEvidence.evidence.gpu_viewport_manifest_root,navigation_manifest_root:runtimeEvidence.navigation_manifest?.manifest_root??null,asset_database_root:assetDatabase?.evidence?.database_root??null},'manifest_root'));
+  const networkReadme=networkEnabled?` The /network/* endpoints use the deterministic Reality Network Runtime. The /network/authority/* endpoints expose the compiled authority session over local HTTP and accept verified network.input packets. Open ${AUTHORITY_OBSERVER_ENDPOINT} to view verified snapshots in a browser. RNCS_NETWORK_CHECKPOINT_PATH enables candidate file checkpoints and gives one process at a time ownership of that path on the local host. A replacement process can take ownership after the previous process exits.`:'';
   writeText(path.join(dir,'README.md'),`# ${request.app.title} Headless Server\n\nRun \`node server.mjs\` with Node.js 20 or later. The bundled RNCS runtime is ready to use offline. The server exposes /health, /inspect, /spatial-inspect, /step, /spatial-step, and /replay. Run \`node verify-replay.mjs\` to verify the replay.${networkReadme}\n`);
   return{dir,receipt:manifestForTarget(dir,'headless-server',identity)};
 }

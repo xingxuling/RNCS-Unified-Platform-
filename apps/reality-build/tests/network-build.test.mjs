@@ -10,6 +10,7 @@ import { buildProject, verifyBuild, verifyTarget } from '../src/builder.mjs';
 import { readJson, rootHash, seal, sha256File, verifySeal, writeJson } from '../src/canonical.mjs';
 import { createHeadlessAuthorityLifecycle } from '../src/targets.mjs';
 import {HEADLESS_RUNTIME_FILE} from '../src/headless-runtime.mjs';
+import {AUTHORITY_OBSERVER_ASSETS, AUTHORITY_OBSERVER_ENDPOINT} from '../src/authority-observer.mjs';
 
 function waitForHeadlessAddress(child) {
   return new Promise((resolve, reject) => {
@@ -154,12 +155,20 @@ test('Reality Build boots a bundled headless target outside the workspace and re
     writeJson(targetReceiptPath, seal({...targetReceipt, files:targetReceipt.files.filter(file=>file.path!==HEADLESS_RUNTIME_FILE)}, 'target_root'));
     assert.ok(verifyTarget(targetRoot).errors.some(error=>error.code==='TARGET_ENTRYPOINT_NOT_LISTED'&&error.path===HEADLESS_RUNTIME_FILE));
     writeJson(targetReceiptPath, targetReceipt);
+    const observerScript = 'authority-observer/observer.mjs';
+    assert.deepEqual(targetManifest.authority_observer, {
+      endpoint: AUTHORITY_OBSERVER_ENDPOINT,
+      files: Object.keys(AUTHORITY_OBSERVER_ASSETS).map(entry => ({entry, sha256: sha256File(path.join(targetRoot, entry))})),
+    });
+    writeJson(targetReceiptPath, seal({...targetReceipt, files:targetReceipt.files.filter(file=>file.path!==observerScript)}, 'target_root'));
+    assert.ok(verifyTarget(targetRoot).errors.some(error=>error.code==='TARGET_ENTRYPOINT_NOT_LISTED'&&error.path===observerScript));
+    writeJson(targetReceiptPath, targetReceipt);
     assert.deepEqual(targetManifest.network_endpoints, [
       '/network/health', '/network/join', '/network/input', '/network/tick',
       '/network/disconnect', '/network/reconnect', '/network/authority/health',
       '/network/authority/join', '/network/authority/input', '/network/authority/tick',
       '/network/authority/snapshot', '/network/authority/delta',
-      '/network/authority/checkpoint', '/network/authority/recover',
+      '/network/authority/checkpoint', '/network/authority/recover', AUTHORITY_OBSERVER_ENDPOINT,
     ]);
     assert.equal(targetManifest.network_runtime_mode, 'loopback-local-candidate');
     assert.equal(targetManifest.network_checkpoint_mode, 'node-local-file-candidate');
@@ -176,6 +185,20 @@ test('Reality Build boots a bundled headless target outside the workspace and re
     const health = await requestJson(`${baseUrl}/health`);
     assert.equal(health.deterministic, true);
     assert.equal(health.format, 'reality-build.headless-server.v0.2');
+    const observerUrl = baseUrl + AUTHORITY_OBSERVER_ENDPOINT;
+    const redirect = await fetch(observerUrl.slice(0,-1), {redirect: 'manual'});
+    assert.equal(redirect.status, 308);
+    assert.equal(redirect.headers.get('location'), AUTHORITY_OBSERVER_ENDPOINT);
+    for (const [file, mediaType] of Object.entries(AUTHORITY_OBSERVER_ASSETS)) {
+      const asset = await fetch(new URL(file.split('/').at(-1).replace('index.html',''), observerUrl));
+      assert.equal(asset.status, 200);
+      assert.equal(asset.headers.get('content-type'), mediaType);
+      assert.equal(asset.headers.get('cache-control'), 'no-store');
+      assert.match(asset.headers.get('content-security-policy'), /connect-src 'self'/);
+      assert.equal(await asset.text(), fs.readFileSync(path.join(targetRoot, file), 'utf8'));
+    }
+    assert.equal((await fetch(observerUrl, {method:'POST'})).status, 404);
+    assert.equal((await fetch(`${observerUrl}project.json`)).status, 404);
     contender = spawnServer();
     await assert.rejects(waitForHeadlessAddress(contender), /NETWORK_CHECKPOINT_PATH_IN_USE/);
 

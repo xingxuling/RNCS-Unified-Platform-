@@ -1,32 +1,11 @@
 import {spatial} from '@taowind/reality-simulation-runtime';
 import {clone, FORMATS, frameObjectProjection, hash, makeCorrectionReceipt, NETWORK_PROTOCOL} from './protocol.mjs';
 import {applyAuthoritativeStateDelta, projectAuthoritativeBodies} from '@taowind/reality-simulation-runtime/network-reconciliation';
-import {verifySpatialEmbodimentSnapshot} from '@taowind/reality-simulation-runtime/spatial-embodiment';
 import {SnapshotInterpolator} from './interpolation.mjs';
 import {lowerPlayerCommand} from './player-command.mjs';
+import {authorityOrder, snapshotMatchesPacket, verifyPacketSnapshot} from './authority-snapshot.mjs';
 
 const invalidRsrDeltas = new Set(['RSR_BASE_SNAPSHOT_INTEGRITY_MISMATCH', 'RSR_DELTA_INTEGRITY_MISMATCH', 'RSR_DELTA_TARGET_ROOT_MISMATCH']);
-
-function authorityOrder(packet, current, sessionId) {
-  if (!packet || packet.sessionId !== sessionId || !Number.isSafeInteger(packet.tick) || packet.tick < 0
-    || typeof packet.worldId !== 'string' || !packet.worldId || typeof packet.stateRoot !== 'string' || !packet.stateRoot) return null;
-  if (!current) return 1;
-  if (packet.worldId !== current.worldId || (packet.tick === current.tick && packet.stateRoot !== current.stateRoot)) return null;
-  return Math.sign(packet.tick - current.tick);
-}
-
-function snapshotMatchesPacket(packet, snapshot) {
-  return snapshot?.tick === packet.tick && snapshot.worldId === packet.worldId && snapshot.stateRoot === packet.stateRoot;
-}
-
-function verifyPacketSnapshot(packet, snapshot) {
-  if (!snapshotMatchesPacket(packet, snapshot)) return false;
-  try {
-    return verifySpatialEmbodimentSnapshot(snapshot);
-  } catch {
-    return false;
-  }
-}
 
 export class ClientPredictionRuntime {
   static async create({player,delegation,initialSnapshot}) {

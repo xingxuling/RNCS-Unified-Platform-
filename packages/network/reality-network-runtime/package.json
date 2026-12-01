@@ -6,6 +6,7 @@
   "license": "Apache-2.0",
   "exports": {
     ".": "./src/index.mjs",
+    "./authority-snapshot": "./src/authority-snapshot.mjs",
     "./node": "./src/node.mjs"
   },
   "files": [
