@@ -63,7 +63,8 @@ export class AtomicJsonStore {
       let value;
       try{value=JSON.parse(serialized);}catch(error){return{exists:true,valid:false,value:null,bytes:Buffer.byteLength(serialized,'utf8'),error:`JSON_PARSE:${error.message}`};}
       const verification=this.verifyValue(value);
-      return{exists:true,valid:verification.valid,value:verification.valid?clone(value):null,bytes:Buffer.byteLength(serialized,'utf8'),error:verification.valid?null:verification.errors.join(',')};
+      // The parsed value belongs to this read. The verifier has its own copy.
+      return{exists:true,valid:verification.valid,value:verification.valid?value:null,bytes:Buffer.byteLength(serialized,'utf8'),error:verification.valid?null:verification.errors.join(',')};
     }catch(error){
       if(error.code==='ENOENT')return{exists:false,valid:false,value:null,bytes:0,error:null};
       return{exists:true,valid:false,value:null,bytes:0,error:`${error.code??error.name}:${error.message}`};
@@ -74,7 +75,7 @@ export class AtomicJsonStore {
       const primary=await this.readCandidate(this.filePath);
       if(!primary.exists)throw new Error(this.primaryMissingCode);
       if(!primary.valid)throw new Error(`${this.primaryInvalidCode}:${primary.error??'unknown'}`);
-      return clone(primary.value);
+      return primary.value;
     });
   }
   async recover(){

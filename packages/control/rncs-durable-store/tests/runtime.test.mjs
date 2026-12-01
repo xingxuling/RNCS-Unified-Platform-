@@ -42,3 +42,28 @@ test('store instances serialize writes and recovery for the same path', async t 
   assert.equal((await committed).valueRoot, 'root:next');
   assert.equal((await first.recover()).value.root, 'root:next');
 });
+
+test('validators and readers receive isolated values during save, load and recovery', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'rncs-durable-isolated-'));
+  t.after(() => rm(directory, {recursive: true, force: true}));
+  const value = {...bundle('root:read', 1), payload: {counter: 1}};
+  const store = new AtomicJsonStore({
+    filePath: join(directory, 'state.json'),
+    verify(candidate) {
+      candidate.payload.counter += 10;
+      return verify(candidate);
+    },
+    valueRoot(candidate) {
+      candidate.payload.counter += 20;
+      return candidate.root;
+    },
+  });
+  await store.save(value);
+  const loaded = await store.load();
+  assert.deepEqual(loaded, value);
+  loaded.payload.counter = 8;
+  const recovered = await store.recover();
+  assert.deepEqual(recovered.value, value);
+  recovered.value.payload.counter = 9;
+  assert.deepEqual(await store.load(), value);
+});

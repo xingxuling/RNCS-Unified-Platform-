@@ -64,6 +64,6 @@ export class NetworkSessionCheckpointStore {
   async load(){return this.store.load();}
   async recover(){
     const result=await this.store.recover();
-    return{status:result.status,source:result.source,checkpoint:result.value?clone(result.value):null,receipt:result.receipt?checkpointStoreReceipt(result.receipt):null,diagnostics:result.diagnostics};
+    return{status:result.status,source:result.source,checkpoint:result.value??null,receipt:result.receipt?checkpointStoreReceipt(result.receipt):null,diagnostics:result.diagnostics};
   }
 }

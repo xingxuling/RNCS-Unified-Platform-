@@ -41,7 +41,7 @@ export function verifyNetworkSessionCheckpoint(checkpoint){
   const errors=[],check=(condition,code)=>{if(!condition)errors.push(code)};
   if(!checkpoint||typeof checkpoint!=='object')return{valid:false,errors:['NETWORK_CHECKPOINT_NOT_OBJECT']};
   try{
-    const copy=clone(checkpoint),actual=copy.checkpointRoot;delete copy.checkpointRoot;
+    const {checkpointRoot:actual,...copy}=checkpoint;
     check(checkpoint.format===FORMATS.checkpoint,'NETWORK_CHECKPOINT_FORMAT_INVALID');
     check(checkpoint.version===CHECKPOINT_VERSION,'NETWORK_CHECKPOINT_VERSION_INVALID');
     check(checkpoint.protocol===NETWORK_PROTOCOL,'NETWORK_CHECKPOINT_PROTOCOL_INVALID');
