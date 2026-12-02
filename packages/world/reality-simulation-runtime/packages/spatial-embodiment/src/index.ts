@@ -1099,12 +1099,16 @@ function makeRuntimeBody(spec: SpatialBodySpec): RuntimeSpatialBody {
   if (hasHeightfield && (rotation.x !== 0 || rotation.y !== 0 || rotation.z !== 0)) throw new Error(`body ${spec.id} heightfield rotation is unsupported`);
   if (hasHeightfield && spec.kind === 'dynamic') throw new Error(`body ${spec.id} heightfield must be static or kinematic`);
   if (hasHeightfield && spec.kind === 'kinematic' && spec.fixedRotation !== true) throw new Error(`body ${spec.id} kinematic heightfield requires fixedRotation=true`);
+  const velocity = cloneVec(spec.velocity);
+  const angularVelocityDeg = cloneVec(spec.angularVelocityDeg);
+  const movingKinematic = spec.kind === 'kinematic'
+    && (length(velocity) > 0 || (!spec.fixedRotation && length(angularVelocityDeg) > 0));
   return {
-    ...deepClone(spec), rotationDeg: rotation, velocity: cloneVec(spec.velocity), angularVelocityDeg: cloneVec(spec.angularVelocityDeg),
+    ...deepClone(spec), rotationDeg: rotation, velocity, angularVelocityDeg,
     fixtures: spec.fixtures.map(f => ({ ...deepClone(f), localPosition: cloneVec(f.localPosition), categoryBits: f.categoryBits ?? 1, maskBits: f.maskBits ?? 0xffff_ffff })),
     inverseMassQ: bodyMassInverseQ(spec), gravityScaleQ: spec.gravityScaleQ ?? Q, linearDampingQ: spec.linearDampingQ ?? 12_000, angularDampingQ: spec.angularDampingQ ?? 20_000,
     frictionQ: spec.frictionQ ?? 500_000, restitutionQ: spec.restitutionQ ?? 0, enabled: spec.enabled ?? true, allowSleep: spec.allowSleep ?? true,
-    sleepSpeedThreshold: spec.sleepSpeedThreshold ?? 8, sleepTicks: spec.sleepTicks ?? 60, awake: spec.kind === 'dynamic', sleepCounter: 0, grounded: false, groundNormal: v3(0, Q, 0), accumulatedImpulse: v3(), accumulatedTorque: v3()
+    sleepSpeedThreshold: spec.sleepSpeedThreshold ?? 8, sleepTicks: spec.sleepTicks ?? 60, awake: spec.kind === 'dynamic' || movingKinematic, sleepCounter: 0, grounded: false, groundNormal: v3(0, Q, 0), accumulatedImpulse: v3(), accumulatedTorque: v3()
   };
 }
 function makeCharacter(spec: SpatialCharacterSpec): RuntimeSpatialCharacter { const coyoteTicks=Math.max(0,Math.round(spec.coyoteTicks??6)),jumpBufferTicks=Math.max(0,Math.round(spec.jumpBufferTicks??6));return { ...deepClone(spec), airControlQ: spec.airControlQ ?? 250_000, groundProbe: spec.groundProbe ?? 80, maxSlopeDeg: spec.maxSlopeDeg ?? 50, footstepDistance: spec.footstepDistance ?? 900, stepHeight: spec.stepHeight ?? 450, groundSnapDistance: spec.groundSnapDistance ?? 180, skinWidth: spec.skinWidth ?? 8, platformInheritanceQ: spec.platformInheritanceQ ?? Q, coyoteTicks, jumpBufferTicks, ticksSinceGrounded:coyoteTicks+1, jumpBufferRemaining:0, desiredDirection: v3(), desiredSpeedQ: Q, jumpQueued: false, grounded: false, distanceSinceFootstep: 0, nextFoot: 'left', supportVelocity: v3() }; }

@@ -147,6 +147,7 @@ test('rotating kinematic surfaces transfer contact motion to opted-in rigid bodi
   assert.deepEqual(actuated.bodies.find(body=>body.id==='actor'),actor);
   assert.deepEqual(actuated.contacts,driven.contacts);
   assert.equal(actuated.bodies.find(body=>body.id==='rotor')!.rotationDeg.z,1500);
+  assert.equal(actuated.stateRoot,driven.stateRoot);
   const stopped = controlled.step([{...actuation,id:'stop',tick:2,angularVelocityDeg:{x:0,y:0,z:0}}]).snapshot;
   const stoppedRotor = stopped.bodies.find(body=>body.id==='rotor')!;
   assert.equal(stoppedRotor.rotationDeg.z,1500);
@@ -162,6 +163,25 @@ test('rotating kinematic surfaces transfer contact motion to opted-in rigid bodi
   }
   const resumed = SpatialEmbodimentWorld.fromSnapshot(JSON.parse(JSON.stringify(driven)));
   assert.equal(resumed.run(5).stateRoot, spinning.run(5).stateRoot);
+});
+
+test('authored kinematic velocities advance immediately and survive snapshot restoration', () => {
+  const motion = {velocity:{x:600,y:0,z:-1200},angularVelocityDeg:{x:0,y:0,z:90_000}};
+  const world = new SpatialEmbodimentWorld(config([
+    {...sphere('moving',0,3000,0,'kinematic'),...motion},
+    {...sphere('locked',5000,3000,0,'kinematic'),angularVelocityDeg:motion.angularVelocityDeg,fixedRotation:true},
+    sphere('resting',10_000,3000,0,'kinematic'),
+  ],{gravity:{x:0,y:0,z:0},floorY:-100_000}));
+  assert.equal(world.getBody('moving')?.awake,true);
+  assert.equal(world.getBody('locked')?.awake,false);
+  assert.equal(world.getBody('resting')?.awake,false);
+  const frame = world.step().snapshot;
+  const moving = frame.bodies.find(body=>body.id==='moving')!;
+  assert.deepEqual(moving.position,{x:10,y:3000,z:-20});
+  assert.deepEqual(moving.rotationDeg,{x:0,y:0,z:1500});
+  assert.deepEqual(world.getBody('locked')?.rotationDeg,{x:0,y:0,z:0});
+  const restored = SpatialEmbodimentWorld.fromSnapshot(JSON.parse(JSON.stringify(frame)));
+  assert.equal(restored.run(5).stateRoot,world.run(5).stateRoot);
 });
 
 // 11
