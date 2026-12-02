@@ -46,6 +46,10 @@
   const tickOutput = find('output');
   const canvas = find('canvas');
   const context = canvas.getContext('2d', {alpha:false});
+  const controls = document.querySelector('#spatialReplayControls');
+  const recordButton = document.querySelector('#spatialReplayRecordBtn');
+  const cancelRecordingButton = document.querySelector('#spatialReplayCancelBtn');
+  const recordingStatus = document.querySelector('#spatialReplayRecordingStatus');
 
   let mounted = null;
   let opening = false;
@@ -54,6 +58,10 @@
   let closing = Promise.resolve();
   let renderer = null;
   let useWorker = typeof Worker === 'function';
+  let recordingSession = null;
+  let recording = null;
+  let closedRecording = null;
+  let recordingBusy = false;
 
   function showStatus(message, failed = false) {
     status.textContent = message;
@@ -69,6 +77,67 @@
     const result = await response.json();
     if (!response.ok) throw new Error(result.error?.code ?? `HTTP ${response.status}`);
     return result;
+  }
+
+  function updateRecordingControls() {
+    const inspection = app.getInspection();
+    const sessionId = app.isServer() ? inspection?.session_id ?? null : null;
+    if (recordingSession !== sessionId) {
+      recordingSession = sessionId;
+      recording = null;
+      closedRecording = null;
+    }
+    const observed = inspection?.spatial?.replay_recording;
+    if (sessionId && !recordingBusy && observed && observed.recording_id !== closedRecording
+      && (!recording || observed.recording_id !== recording.recording_id || observed.last_tick >= recording.last_tick)) {
+      recording = observed;
+    }
+    const ticks = recording ? recording.last_tick - recording.first_tick : 0;
+    trigger.hidden = !sessionId;
+    recordButton.hidden = !sessionId;
+    cancelRecordingButton.hidden = !recording;
+    recordingStatus.hidden = !recording;
+    recordButton.textContent = recording ? '保存回放' : '开始录制';
+    recordButton.disabled = recordingBusy || Boolean(recording && ticks === 0);
+    cancelRecordingButton.disabled = recordingBusy;
+    const message = recording ? `${recording.interruption ? '录制已结束' : '正在录制'} · ${ticks} 刻` : '';
+    if (recordingStatus.textContent !== message) recordingStatus.textContent = message;
+  }
+
+  async function changeRecording(cancel = false) {
+    if (!recordingSession || recordingBusy || (cancel && !recording)) return;
+    const sessionId = recordingSession;
+    const current = recording;
+    recordingBusy = true;
+    updateRecordingControls();
+    try {
+      if (!current) {
+        const started = await request(sessionId, 'spatial-replay-record-start', {});
+        if (recordingSession === sessionId) recording = started;
+        return;
+      }
+      const result = await request(sessionId, cancel ? 'spatial-replay-record-cancel' : 'spatial-replay-record-finish', {
+        recording_id:current.recording_id,
+      });
+      if (recordingSession === sessionId) {
+        closedRecording = current.recording_id;
+        recording = null;
+      }
+      if (!cancel) {
+        const first = result.initial_snapshot.tick;
+        const last = result.final_snapshot.tick;
+        app.download(`空间回放-${first}-${last}-${result.bundle_root.slice(0,12)}.json`, result);
+      }
+    } catch (error) {
+      if (recordingSession === sessionId && error.message === 'SPATIAL_REPLAY_RECORDING_NOT_OPEN') {
+        closedRecording = current?.recording_id ?? null;
+        recording = null;
+      }
+      app.toast(`录制操作失败 · ${error.message}`);
+    } finally {
+      recordingBusy = false;
+      updateRecordingControls();
+    }
   }
 
   function updateTimeline(tick) {
@@ -212,7 +281,8 @@
     showStatus('');
     dialog.showModal();
   };
-  window.addEventListener('reality-studio-render', () => {
-    trigger.hidden = !app.isServer() || !app.getInspection()?.session_id;
-  });
+  controls.addEventListener('keydown', event => event.stopPropagation());
+  recordButton.onclick = () => void changeRecording();
+  cancelRecordingButton.onclick = () => void changeRecording(true);
+  window.addEventListener('reality-studio-render', updateRecordingControls);
 })();

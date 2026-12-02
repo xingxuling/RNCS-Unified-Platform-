@@ -23,7 +23,12 @@ function inject(){
           <button data-spatial-action="left">← 左移</button><button data-spatial-action="back">↓ 后退</button><button data-spatial-action="right">右移 →</button>
         </div>
         <div class="nav-actions"><button id="spatialStepBtn">▸ 单步</button><button id="spatialRunBtn" class="primary">▶ 连续运行</button><button id="spatialResetBtn">↺ 重置</button><button id="spatialSnapshotBtn">◇ 快照</button></div>
-        <div class="nav-actions"><button id="spatialReplayBtn" hidden>检查回放档案</button></div>
+        <div class="nav-actions" id="spatialReplayControls">
+          <button id="spatialReplayRecordBtn" hidden>开始录制</button>
+          <button id="spatialReplayCancelBtn" hidden>取消录制</button>
+          <button id="spatialReplayBtn" hidden>检查回放档案</button>
+        </div>
+        <p id="spatialReplayRecordingStatus" class="spatial-replay-status" hidden></p>
         <div class="spatial-sensory"><div class="card-head"><b>多感官事件</b><span id="spatialSensoryMeta">0</span></div><div id="spatialSensoryList"></div></div>
       </div>
     </div>`;
