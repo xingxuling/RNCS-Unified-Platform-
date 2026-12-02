@@ -174,6 +174,11 @@ export async function startStudioServer({host='127.0.0.1',port=17608,dataDir=pat
         else if(b.command==='spatial-snapshot')result=s.spatialSnapshot(b.label??'snapshot');
         else if(b.command==='spatial-restore')result=s.spatialRestore(b.snapshot_id);
         else if(b.command==='spatial-projection')result=s.spatialProjection({width:Number(b.width??480),height:Number(b.height??270),qualityTier:b.quality_tier??'balanced'});
+        else if(b.command==='spatial-replay-create')result=s.spatial.createReplayBundle(b.options??{});
+        else if(b.command==='spatial-replay-sample')result=s.spatial.verifyReplayBundle(b.bundle,{sampleTick:b.tick??null});
+        else if(b.command==='spatial-replay-branch')result=s.spatial.createReplayBranch(b.bundle,b.options??{});
+        else if(b.command==='spatial-replay-compare')result=s.spatial.compareReplayBranches(b.left,b.right,b.options??{});
+        else if(b.command==='spatial-replay-verify-branch')result=s.spatial.verifyReplayBranch(b.parent,b.branch);
         else if(b.command==='sequence-seek')result=s.sequenceSeek(Number(b.time??0));
         else if(b.command==='sequence-step')result=s.sequenceStep(Number(b.frames??1));
         else if(b.command==='sequence-play')result=s.sequencePlay(Number(b.frames??1));

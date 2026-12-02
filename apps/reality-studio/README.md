@@ -88,3 +88,17 @@ npm run verify:v15
 ## 诚实边界
 
 内置RAGF Provider用于验证资产生产协议和运行时闭环，不等同于电影级模型、专业重拓扑、复杂UV、面部绑定、布料或动作捕捉。外部生成模型和DCC仍需通过Provider接入。
+
+### 空间回放 HTTP 接口
+
+通过本地 `POST /api/unified/session/command` 操作空间回放。请求携带 `session_id`、下表的 `command` 和对应字段。
+
+| Command | 请求字段 | 返回内容 |
+|---|---|---|
+| `spatial-replay-create` | `options` 中传入 `ticks`、`checkpointEvery` 和 `commands` | 当前空间状态生成的回放包 |
+| `spatial-replay-sample` | `bundle` 和绝对 `tick` | 校验状态及该 tick 的状态、帧与因果数据 |
+| `spatial-replay-branch` | 父 `bundle` 和含 `fromTick` 或 `fromCheckpoint` 的 `options` | 分叉回放包 |
+| `spatial-replay-compare` | `left`、`right` 和可选的 `options.atTick` | 状态与帧差异 |
+| `spatial-replay-verify-branch` | `parent` 和 `branch` | 分叉来源校验收据 |
+
+客户端保存与传回生成的回放包，以便在另一个会话继续检查。分叉和比较在独立的 RSR 实例中执行。
