@@ -29,9 +29,29 @@ test('navigation grid marks border wall blocked',()=>{const t=generateFrostTrial
 test('world cell conversion is stable',()=>{const t=generateFrostTrialTileMap(),c=worldToCell(t,72,272),w=cellToWorld(t,c.x,c.y);assert.deepEqual(w,{x:72,y:272})});
 test('A star finds route around ruins',()=>{const t=generateFrostTrialTileMap(),g=compileNavigationGrid(t),p=findPath(g,worldToCell(t,72,272),worldToCell(t,568,224));assert.equal(p.status,'ok');assert.ok(p.cells.length>25);assert.ok(p.visited>0)});
 test('path finding is deterministic',()=>{const t=generateFrostTrialTileMap(),g=compileNavigationGrid(t),s=worldToCell(t,72,272),e=worldToCell(t,568,224),a=findPath(g,s,e),b=findPath(g,s,e);assert.equal(a.path_root,b.path_root);assert.deepEqual(a.cells,b.cells)});
+test('diagonal search finds the cheapest route even on unit-cost terrain',()=>{
+  const grid={width:3,height:3,allow_diagonal:true,navigation_root:'weighted-grid',
+    walkable:[1,1,1,1,1,1,0,1,1],costs:[1,1,1,1,3,3,1,1,1]};
+  const start={x:0,y:0},end={x:2,y:2};
+  const diagonal=findPath(grid,start,end);
+  assert.equal(diagonal.cost,54);
+  assert.deepEqual(diagonal.cells,[start,{x:1,y:0},{x:1,y:1},end]);
+  assert.equal(findPath(grid,start,end,{allowDiagonal:false}).cost,60);
+});
 test('path smoothing removes unnecessary turns',()=>{const t=generateFrostTrialTileMap(),g=compileNavigationGrid(t),a=findPath(g,worldToCell(t,72,272),worldToCell(t,568,224)),b=smoothPath(g,a);assert.equal(b.status,'ok');assert.ok(b.cells.length<a.cells.length);assert.equal(b.original_cell_count,a.cells.length)});
 test('unreachable map returns explicit status',()=>{let t=createTileMap({width:5,height:5});t=paintRect(t,{layerId:'layer:navigation',x0:0,y0:0,x1:4,y1:4,tileId:2});const g=compileNavigationGrid(t),p=findPath(g,{x:1,y:1},{x:3,y:3});assert.equal(p.status,'unreachable');assert.equal(p.cells.length,0)});
 test('dynamic obstacle blocks navigation cells',()=>{const t=createTileMap({width:10,height:10}),a=compileNavigationGrid(t),b=compileNavigationGrid(t,{dynamicObstacles:[{obstacle_id:'crate',x:32,y:32,width:32,height:32}]});assert.ok(a.walkable.filter(Boolean).length>b.walkable.filter(Boolean).length);assert.equal(b.dynamic_obstacles[0].obstacle_id,'crate')});
+test('dynamic obstacles outside the map do not leave phantom blocked border cells',()=>{
+  const tilemap=createTileMap({width:3,height:3,cellSize:10,origin:{x:-10,y:20}});
+  const grid=compileNavigationGrid(tilemap,{dynamicObstacles:[
+    {obstacle_id:'west',x:-30,y:20,width:20,height:10},
+    {obstacle_id:'east',x:20,y:20,width:10,height:10},
+    {obstacle_id:'corner',x:19.5,y:39.5,width:1,height:1},
+    {obstacle_id:'empty',x:10,y:20,width:0,height:10},
+  ]});
+  assert.deepEqual(grid.dynamic_obstacles.map(item=>item.cells),[0,0,2,0]);
+  assert.deepEqual(grid.walkable,[1,1,1,1,1,0,1,1,0]);
+});
 test('scene dynamic obstacles respect explicit opt out',()=>{const scene={nodes:[{node_id:'a',visible:true,transform:{x:30,y:30},components:{collider:{kind:'box',width:16,height:16}}},{node_id:'b',visible:true,transform:{x:60,y:30},components:{collider:{kind:'box',width:16,height:16},navigation_obstacle:false}}]};const o=collectDynamicObstacles(scene);assert.equal(o.length,1);assert.equal(o[0].node_id,'a')});
 test('compile scene navigation binds collision and grid',()=>{const p=project(),scene=p.scenes[0],n=compileSceneNavigation(scene,{excludeNodeIds:['node:player','node:navigation-scout']});assert.ok(n.collision.shapes.length);assert.equal(n.grid.tilemap_id,scene.tilemaps[0].tilemap_id)});
 test('world path points bind cell centers',()=>{const t=generateFrostTrialTileMap(),g=compileNavigationGrid(t),p=smoothPath(g,findPath(g,{x:2,y:2},{x:5,y:5})),w=pathWorldPoints(t,p);assert.equal(w.length,p.cells.length);assert.equal(Number.isInteger(w[0].x),true)});

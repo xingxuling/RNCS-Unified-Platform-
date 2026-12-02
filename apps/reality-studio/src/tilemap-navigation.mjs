@@ -1,4 +1,5 @@
-import {seal,rootHash,clone,StudioError} from './canonical.mjs';
+import {seal,StudioError} from './canonical.mjs';
+import {searchNavigationGrid} from './navigation-search.mjs';
 
 export const TILEMAP_FORMAT='reality-studio.tilemap.v1.1';
 export const TILEMAP_VERSION='1.1.0-alpha.1';
@@ -7,7 +8,6 @@ const deep=v=>structuredClone(v);
 const idx=(x,y,w)=>y*w+x;
 const inBounds=(x,y,w,h)=>x>=0&&y>=0&&x<w&&y<h;
 const key=(x,y)=>`${x},${y}`;
-const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 
 export function createDefaultTileset({cellSize=16}={}){
   return seal({
@@ -151,8 +151,19 @@ export function compileNavigationGrid(tilemap,{dynamicObstacles=[],allowDiagonal
     const t=layer.cells[idx(x,y,tilemap.width)],def=tilemap.tileset.tiles[String(t)]??tilemap.tileset.tiles['0'];walkable[idx(x,y,tilemap.width)]=def.walkable&&!def.solid?1:0;costs[idx(x,y,tilemap.width)]=Math.max(1,Math.round(def.cost??10));
   }
   for(const o of dynamicObstacles){
-    const b=o.bounds??o,c0=worldToCell(tilemap,b.x,b.y),c1=worldToCell(tilemap,b.x+b.width-1,b.y+b.height-1);let count=0;
-    for(let y=clamp(c0.y,0,tilemap.height-1);y<=clamp(c1.y,0,tilemap.height-1);y++)for(let x=clamp(c0.x,0,tilemap.width-1);x<=clamp(c1.x,0,tilemap.width-1);x++){walkable[idx(x,y,tilemap.width)]=0;count++;}
+    const b=o.bounds??o;
+    let count=0;
+    if(b.width>0&&b.height>0){
+      const c0=worldToCell(tilemap,b.x,b.y);
+      const lastX=Math.ceil((b.x+b.width-tilemap.origin.x)/tilemap.cell_size)-1;
+      const lastY=Math.ceil((b.y+b.height-tilemap.origin.y)/tilemap.cell_size)-1;
+      for(let y=Math.max(0,c0.y);y<=Math.min(lastY,tilemap.height-1);y++){
+        for(let x=Math.max(0,c0.x);x<=Math.min(lastX,tilemap.width-1);x++){
+          walkable[idx(x,y,tilemap.width)]=0;
+          count++;
+        }
+      }
+    }
     blockedBy.push({obstacle_id:o.obstacle_id??o.node_id??`obstacle:${blockedBy.length}`,cells:count});
   }
   return seal({format:NAVIGATION_FORMAT,version:TILEMAP_VERSION,tilemap_id:tilemap.tilemap_id,tilemap_root:tilemap.tilemap_root,width:tilemap.width,height:tilemap.height,cell_size:tilemap.cell_size,origin:deep(tilemap.origin),allow_diagonal:allowDiagonal,walkable,costs,dynamic_obstacles:blockedBy},'navigation_root');
@@ -161,24 +172,8 @@ export function compileNavigationGrid(tilemap,{dynamicObstacles=[],allowDiagonal
 export function worldToCell(tilemap,x,y){return{x:Math.floor((x-tilemap.origin.x)/tilemap.cell_size),y:Math.floor((y-tilemap.origin.y)/tilemap.cell_size)};}
 export function cellToWorld(tilemap,x,y,{center=true}={}){return{x:tilemap.origin.x+x*tilemap.cell_size+(center?Math.floor(tilemap.cell_size/2):0),y:tilemap.origin.y+y*tilemap.cell_size+(center?Math.floor(tilemap.cell_size/2):0)};}
 
-function nearestWalkable(grid,start){
-  if(inBounds(start.x,start.y,grid.width,grid.height)&&grid.walkable[idx(start.x,start.y,grid.width)])return start;
-  const q=[start],seen=new Set([key(start.x,start.y)]);while(q.length){const p=q.shift();for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){const n={x:p.x+dx,y:p.y+dy},k=key(n.x,n.y);if(!inBounds(n.x,n.y,grid.width,grid.height)||seen.has(k))continue;if(grid.walkable[idx(n.x,n.y,grid.width)])return n;seen.add(k);q.push(n);}}
-  return null;
-}
-
-export function findPath(grid,start,end,{allowDiagonal=grid.allow_diagonal,maxVisited=200000}={}){
-  const s=nearestWalkable(grid,start),g=nearestWalkable(grid,end);if(!s||!g)return seal({format:'reality-studio.navigation-path.v1.1',status:'unreachable',start,end,cells:[],cost:0,visited:0,navigation_root:grid.navigation_root},'path_root');
-  const dirs=allowDiagonal?[[1,0,10],[-1,0,10],[0,1,10],[0,-1,10],[1,1,14],[1,-1,14],[-1,1,14],[-1,-1,14]]:[[1,0,10],[-1,0,10],[0,1,10],[0,-1,10]];
-  const open=[{x:s.x,y:s.y,g:0,h:(Math.abs(g.x-s.x)+Math.abs(g.y-s.y))*10,f:0}],best=new Map([[key(s.x,s.y),0]]),came=new Map();open[0].f=open[0].h;let visited=0,found=null;
-  while(open.length&&visited<maxVisited){open.sort((a,b)=>a.f-b.f||a.h-b.h||a.y-b.y||a.x-b.x);const cur=open.shift(),ck=key(cur.x,cur.y);if(cur.g!==best.get(ck))continue;visited++;if(cur.x===g.x&&cur.y===g.y){found=cur;break;}
-    for(const [dx,dy,m] of dirs){const nx=cur.x+dx,ny=cur.y+dy;if(!inBounds(nx,ny,grid.width,grid.height)||!grid.walkable[idx(nx,ny,grid.width)])continue;if(dx&&dy){if(!grid.walkable[idx(cur.x+dx,cur.y,grid.width)]||!grid.walkable[idx(cur.x,cur.y+dy,grid.width)])continue;}
-      const nk=key(nx,ny),ng=cur.g+m*grid.costs[idx(nx,ny,grid.width)];if(ng>=(best.get(nk)??Infinity))continue;best.set(nk,ng);came.set(nk,ck);const h=(Math.abs(g.x-nx)+Math.abs(g.y-ny))*10;open.push({x:nx,y:ny,g:ng,h,f:ng+h});
-    }
-  }
-  if(!found)return seal({format:'reality-studio.navigation-path.v1.1',status:'unreachable',start:s,end:g,cells:[],cost:0,visited,navigation_root:grid.navigation_root},'path_root');
-  const cells=[];let k=key(g.x,g.y);while(k){const [x,y]=k.split(',').map(Number);cells.push({x,y});if(k===key(s.x,s.y))break;k=came.get(k);}cells.reverse();
-  return seal({format:'reality-studio.navigation-path.v1.1',status:'ok',start:s,end:g,cells,cost:found.g,visited,navigation_root:grid.navigation_root},'path_root');
+export function findPath(grid,start,end,options={}){
+  return seal({format:'reality-studio.navigation-path.v1.1',...searchNavigationGrid(grid,start,end,options)},'path_root');
 }
 
 function lineWalkable(grid,a,b){
