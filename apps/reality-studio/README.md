@@ -91,6 +91,8 @@ npm run verify:v15
 
 ### 空间回放 HTTP 接口
 
+从 Studio 主页进入「场景编辑器」（`/index.html`），在「三维具身」视图选择「检查回放档案」。打开导出的空间回放 JSON 后，可拖动时间轴或逐刻查看已校验的参考画面、状态根、帧根与因果根。
+
 通过本地 `POST /api/unified/session/command` 操作空间回放。请求携带 `session_id`、下表的 `command` 和对应字段。
 
 | Command | 请求字段 | 返回内容 |

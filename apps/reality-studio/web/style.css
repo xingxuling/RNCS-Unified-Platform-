@@ -25,3 +25,26 @@
 .viewtabs,.breadcrumbs,.viewtools{flex:0 0 auto}
 .viewtabs button{white-space:nowrap;flex:0 0 auto}
 @media(max-width:1280px){.breadcrumbs{display:none}.viewtabs{gap:2px}.viewtabs button{padding:6px 7px}}
+
+.spatial-replay-dialog {width:min(760px, calc(100vw - 32px)); max-height:calc(100dvh - 32px); overflow:auto; padding:20px; color:var(--text); background:var(--panel); border:1px solid var(--line); border-radius:12px}
+.spatial-replay-dialog::backdrop {background:#060a11cc}
+.spatial-replay-header,.spatial-replay-timeline,.spatial-replay-file {display:flex; align-items:center; gap:12px}
+.spatial-replay-header {justify-content:space-between; margin-bottom:16px}
+.spatial-replay-header h2 {margin:0; font-size:18px}
+.spatial-replay-file label {position:relative; flex:none}
+.spatial-replay-file input {position:absolute; width:1px; height:1px; clip-path:inset(50%)}
+.spatial-replay-file label span {display:block; padding:7px 10px; color:var(--text); background:var(--panel2); border:1px solid var(--line); border-radius:6px; cursor:pointer}
+.spatial-replay-file label:hover span {border-color:var(--cyan)}
+.spatial-replay-file input:focus-visible + span {outline:2px solid var(--cyan); outline-offset:2px}
+.spatial-replay-file input:disabled + span {opacity:.6; cursor:wait}
+.spatial-replay-file [data-filename] {overflow:hidden; white-space:nowrap; text-overflow:ellipsis}
+.spatial-replay-status {min-height:1.45em; color:var(--muted)}
+.spatial-replay-status:empty {display:none}
+.spatial-replay-status.error {color:var(--red)}
+.spatial-replay-dialog canvas {width:100%; height:auto; display:block; background:var(--bg); border:1px solid var(--line); border-radius:6px}
+.spatial-replay-timeline {margin:12px 0}
+.spatial-replay-timeline input {flex:1; min-width:0; accent-color:var(--cyan)}
+.spatial-replay-timeline output {white-space:nowrap; font-variant-numeric:tabular-nums}
+.spatial-replay-roots {display:grid; grid-template-columns:4em minmax(0,1fr); gap:4px 12px; margin:0; font-size:12px}
+.spatial-replay-roots dt {color:var(--muted)}
+.spatial-replay-roots dd {margin:0; overflow-wrap:anywhere; font-family:ui-monospace,monospace}
