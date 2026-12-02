@@ -50,3 +50,9 @@
 .spatial-replay-roots {display:grid; grid-template-columns:4em minmax(0,1fr); gap:4px 12px; margin:0; font-size:12px}
 .spatial-replay-roots dt {color:var(--muted)}
 .spatial-replay-roots dd {margin:0; overflow-wrap:anywhere; font-family:ui-monospace,monospace}
+.spatial-replay-fork {margin-top:16px; padding-top:12px; border-top:1px solid var(--line)}
+.spatial-replay-fork summary {cursor:pointer; color:var(--cyan)}
+.spatial-replay-fork form {display:grid; justify-items:start; gap:8px; margin-top:12px}
+.spatial-replay-fork label {display:flex; align-items:center; flex-wrap:wrap; gap:8px}
+.spatial-replay-fork input[type=number] {width:7em}
+.spatial-replay-fork small {color:var(--muted)}

@@ -182,6 +182,7 @@ export async function startStudioServer({host='127.0.0.1',port=17608,dataDir=pat
         else if(b.command==='spatial-replay-sample')result=s.spatial.verifyReplayBundle(b.bundle,{sampleTick:b.tick??null});
         else if(b.command==='spatial-replay-open')result=s.spatial.openReplayBundle(b.bundle);
         else if(b.command==='spatial-replay-seek')result=s.spatial.seekReplayBundle(b.bundle_root,b.tick,{preview:b.preview===true});
+        else if(b.command==='spatial-replay-fork')result=s.spatial.forkReplayBundle(b.bundle_root,b.tick,b.options??{});
         else if(b.command==='spatial-replay-close')result=s.spatial.closeReplayBundle(b.bundle_root);
         else if(b.command==='spatial-replay-branch')result=s.spatial.createReplayBranch(b.bundle,b.options??{});
         else if(b.command==='spatial-replay-compare')result=s.spatial.compareReplayBranches(b.left,b.right,b.options??{});

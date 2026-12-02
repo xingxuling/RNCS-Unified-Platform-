@@ -148,6 +148,10 @@ test('verified replay cursor owns its archive and seeks in either direction from
   const expected = new Map([11, 9, 2, 6, 7, 5].map(tick => [
     tick, verifySpatialReplayBundle(trace, {sampleTick: tick}).sample,
   ]));
+  const branchOptions = {ticks:2,checkpointEvery:2,metadata:{label:'继续模拟'}};
+  const expectedBranches = new Map([2, 5, 6, 11].map(tick => [
+    tick, createSpatialReplayBranch(trace, {fromTick:tick,...branchOptions}),
+  ]));
   // Extra archive fields that are outside the snapshot root never become replay output.
   trace.checkpoints[0].snapshot.unsealed_note = 'archive annotation';
   const cursor = createSpatialReplayCursor(trace);
@@ -156,8 +160,11 @@ test('verified replay cursor owns its archive and seeks in either direction from
   assert.equal(cursor.lastTick, 11);
   trace.commands[0].velocity.z = -99;
   trace.checkpoints[0].snapshot.bodies.length = 0;
+  trace.checkpoints[0].checkpoint_root = 'wrong';
   trace.projection_options.width = 1;
+  trace.branch_id = 'other-branch';
   for (const [tick, sample] of expected) assert.deepEqual(cursor.sampleAt(tick), sample);
+  for (const [tick, branch] of expectedBranches) assert.deepEqual(cursor.forkAt(tick, branchOptions), branch);
   const returned = cursor.sampleAt(9);
   returned.snapshot.bodies.length = 0;
   returned.frame_plan.frameRoot = 'wrong';
@@ -165,6 +172,7 @@ test('verified replay cursor owns its archive and seeks in either direction from
   assert.throws(() => cursor.sampleAt('9'), {code:'SPATIAL_REPLAY_SAMPLE_TICK_INVALID'});
   assert.throws(() => cursor.sampleAt(1), {code:'SPATIAL_REPLAY_SAMPLE_TICK_OUT_OF_RANGE'});
   assert.throws(() => cursor.sampleAt(12), {code:'SPATIAL_REPLAY_SAMPLE_TICK_OUT_OF_RANGE'});
+  assert.throws(() => cursor.forkAt(12), {code:'SPATIAL_REPLAY_SAMPLE_TICK_OUT_OF_RANGE'});
   assert.throws(() => createSpatialReplayCursor(trace), {code:'SPATIAL_REPLAY_BUNDLE_INVALID'});
 });
 

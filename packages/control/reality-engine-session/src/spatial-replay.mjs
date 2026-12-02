@@ -612,6 +612,8 @@ export function createSpatialReplayCursor(bundle) {
   const checkpointEvery = bundle.checkpoint_every;
   const options = clone(bundle.projection_options ?? {});
   const commandsByTick = groupCommandsByTick(clone(bundle.commands));
+  const checkpointsByTick = new Map(bundle.checkpoints.map(({tick, index, checkpoint_root}) => [tick, {index, checkpoint_root}]));
+  const parent = {bundle_root:bundleRoot, bundle_id:bundle.bundle_id, branch_id:bundle.branch_id, projection_options:options};
 
   function advanceTo(anchor, tick) {
     let {snapshot, beforeRoot} = anchor;
@@ -625,7 +627,7 @@ export function createSpatialReplayCursor(bundle) {
     return {snapshot, beforeRoot};
   }
 
-  function sampleAt(tick, {preview = false} = {}) {
+  function verifiedStateAt(tick) {
     requireCondition(Number.isSafeInteger(tick) && tick >= 0, 'SPATIAL_REPLAY_SAMPLE_TICK_INVALID', {tick});
     requireCondition(tick >= firstTick && tick <= lastTick, 'SPATIAL_REPLAY_SAMPLE_TICK_OUT_OF_RANGE', {tick, firstTick, lastTick});
     const offset = tick - firstTick;
@@ -639,16 +641,28 @@ export function createSpatialReplayCursor(bundle) {
     }
     requireCondition(snapshot.stateRoot === stateRoot && beforeRoot === beforeStateRoot,
       'SPATIAL_REPLAY_SAMPLE_STATE_MISMATCH', {tick});
+    return {snapshot, beforeRoot};
+  }
+
+  function sampleAt(tick, {preview = false} = {}) {
+    const {snapshot, beforeRoot} = verifiedStateAt(tick);
     const projected = projection(snapshot, options);
     const causal = beforeRoot === null ? null : spatialEmbodimentSnapshotToCausalDelta(snapshot, beforeRoot);
     return replaySample(bundleRoot, {snapshot, projected, causal, beforeRoot}, {preview});
   }
-  return Object.freeze({bundleRoot, firstTick, lastTick, sampleAt});
+  function forkAt(tick, branchOptions = {}) {
+    const checkpoint = checkpointsByTick.get(tick);
+    if (checkpoint) {
+      return createBranchFromAnchor(parent, {checkpoint, initialSnapshot:verifiedStateAt(tick).snapshot}, branchOptions);
+    }
+    const sample = sampleAt(tick);
+    return createBranchFromAnchor(parent, {initialSnapshot:sample.snapshot, sampleRoot:sample.sample_root}, branchOptions);
+  }
+
+  return Object.freeze({bundleRoot, firstTick, lastTick, sampleAt, forkAt});
 }
 
-export function createSpatialReplayBranch(bundle, {
-  fromCheckpoint = null,
-  fromTick,
+function createBranchFromAnchor(bundle, {checkpoint, initialSnapshot, sampleRoot}, {
   branchId,
   bundleId = null,
   commands = [],
@@ -657,26 +671,11 @@ export function createSpatialReplayBranch(bundle, {
   projectionOptions = bundle?.projection_options ?? {},
   metadata = {},
 } = {}) {
-  requireCondition(fromTick === undefined || fromCheckpoint === null, 'SPATIAL_REPLAY_BRANCH_SOURCE_CONFLICT');
-  const verification = verifySpatialReplayBundle(bundle, {sampleTick: fromTick});
-  requireCondition(verification.valid, 'SPATIAL_REPLAY_PARENT_INVALID', verification);
-  let checkpoint;
-  if (fromTick !== undefined) {
-    requireCondition(verification.sample, 'SPATIAL_REPLAY_BRANCH_TICK_UNAVAILABLE', {fromTick, reason: verification.sample_error});
-    checkpoint = bundle.checkpoints.find(item => item.tick === fromTick);
-  } else {
-    checkpoint = typeof fromCheckpoint === 'number'
-      ? bundle.checkpoints[fromCheckpoint]
-      : typeof fromCheckpoint === 'string'
-        ? bundle.checkpoints.find(item => item.checkpoint_root === fromCheckpoint || String(item.index) === fromCheckpoint)
-        : bundle.checkpoints.at(-1);
-    requireCondition(checkpoint, 'SPATIAL_REPLAY_CHECKPOINT_NOT_FOUND', {fromCheckpoint});
-  }
-  const start = checkpoint ? checkpoint.index + 1 : `tick-${fromTick}`;
+  const start = checkpoint ? checkpoint.index + 1 : `tick-${initialSnapshot.tick}`;
   const id = String(branchId ?? `branch:${bundle.bundle_id}:${start}`);
   const parentCheckpointRoot = checkpoint?.checkpoint_root ?? null;
   return createSpatialReplayBundle({
-    initialSnapshot: checkpoint?.snapshot ?? verification.sample.snapshot,
+    initialSnapshot,
     commands,
     ticks,
     checkpointEvery,
@@ -689,9 +688,29 @@ export function createSpatialReplayBranch(bundle, {
       ...clone(metadata),
       parent_branch_id: bundle.branch_id,
       parent_checkpoint_root: parentCheckpointRoot,
-      ...(checkpoint ? {} : {parent_sample_tick: fromTick, parent_sample_root: verification.sample.sample_root}),
+      ...(checkpoint ? {} : {parent_sample_tick: initialSnapshot.tick, parent_sample_root: sampleRoot}),
     },
   });
+}
+
+export function createSpatialReplayBranch(bundle, {fromCheckpoint = null, fromTick, ...options} = {}) {
+  requireCondition(fromTick === undefined || fromCheckpoint === null, 'SPATIAL_REPLAY_BRANCH_SOURCE_CONFLICT');
+  const verification = verifySpatialReplayBundle(bundle, {sampleTick:fromTick});
+  requireCondition(verification.valid, 'SPATIAL_REPLAY_PARENT_INVALID', verification);
+  if (fromTick !== undefined) {
+    requireCondition(verification.sample, 'SPATIAL_REPLAY_BRANCH_TICK_UNAVAILABLE', {fromTick, reason:verification.sample_error});
+    const checkpoint = bundle.checkpoints.find(item => item.tick === fromTick);
+    return createBranchFromAnchor(bundle, {
+      checkpoint, initialSnapshot:checkpoint?.snapshot ?? verification.sample.snapshot, sampleRoot:verification.sample.sample_root,
+    }, options);
+  }
+  const checkpoint = typeof fromCheckpoint === 'number'
+    ? bundle.checkpoints[fromCheckpoint]
+    : typeof fromCheckpoint === 'string'
+      ? bundle.checkpoints.find(item => item.checkpoint_root === fromCheckpoint || String(item.index) === fromCheckpoint)
+      : bundle.checkpoints.at(-1);
+  requireCondition(checkpoint, 'SPATIAL_REPLAY_CHECKPOINT_NOT_FOUND', {fromCheckpoint});
+  return createBranchFromAnchor(bundle, {checkpoint, initialSnapshot:checkpoint.snapshot}, options);
 }
 
 export function verifySpatialReplayBranch(parent, branch) {

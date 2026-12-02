@@ -30,10 +30,11 @@ test('Studio HTTP samples and branches a replay while the live world stays at it
   const sampled = await command('spatial-replay-sample', {bundle:parent,tick:2});
   assert.equal(sampled.valid, true);
   assert.equal(sampled.sample.tick, 2);
-  const branch = await command('spatial-replay-branch', {bundle:parent,options:{fromTick:2,ticks:2,commands:[{
+  const branchOptions = {ticks:2,commands:[{
     id:'probe:branch-turn', tick:3, type:'move-character', characterId:'subject:player',
     direction:{x:1_000_000,y:0,z:0}, speedQ:1_000_000,
-  }]}});
+  }]};
+  const branch = await command('spatial-replay-branch', {bundle:parent,options:{fromTick:2,...branchOptions}});
   assert.equal(branch.metadata.parent_sample_root, sampled.sample.sample_root);
   assert.equal(branch.initial_snapshot.stateRoot, sampled.sample.state_root);
   const lineage = await command('spatial-replay-verify-branch', {parent,branch});
@@ -80,6 +81,10 @@ test('Studio HTTP samples and branches a replay while the live world stays at it
   const preview = await command('spatial-replay-seek', {bundle_root:parent.bundle_root,tick:2,preview:true});
   const {snapshot,frame_plan,causal_delta,...projection} = sampled.sample;
   assert.deepEqual(preview, projection);
+  const mountedBranch = await command('spatial-replay-fork',{bundle_root:parent.bundle_root,tick:2,options:branchOptions});
+  assert.deepEqual(mountedBranch,branch);
+  const rejectedFork = await command('spatial-replay-fork',{bundle_root:mountedBranch.bundle_root,tick:2,options:branchOptions},500);
+  assert.equal(rejectedFork.error.code,'SPATIAL_REPLAY_BUNDLE_NOT_OPEN');
   assert.equal((await seek(0)).causal_delta, null);
   assert.equal((await seek(5, 500)).error.code, 'SPATIAL_REPLAY_SAMPLE_TICK_OUT_OF_RANGE');
   const badOpen = await command('spatial-replay-open', {bundle:{...parent, bundle_root:'invalid'}}, 500);

@@ -32,12 +32,26 @@
         <dt>画面</dt><dd data-frame></dd>
         <dt>因果</dt><dd data-causal></dd>
       </dl>
+      <details class="spatial-replay-fork">
+        <summary data-fork-heading>派生分支</summary>
+        <form>
+          <label>继续模拟的刻数 <input name="ticks" type="number" min="1" step="1" value="30" required></label>
+          <label>分支命令 JSON（可选） <input name="commands" type="file" accept=".json,application/json" aria-describedby="spatialReplayCommandHelp"></label>
+          <small id="spatialReplayCommandHelp">命令须为数组，tick 使用绝对刻。</small>
+          <button type="submit" data-fork>下载分支回放</button>
+        </form>
+        <p class="spatial-replay-status" role="status" data-fork-status></p>
+      </details>
     </section>`;
   document.body.append(dialog);
 
   const find = selector => dialog.querySelector(selector);
   const fileInput = find('input[type=file]');
   const status = find('[role=status]');
+  const forkPanel = find('.spatial-replay-fork');
+  const forkForm = forkPanel.querySelector('form');
+  const forkButton = find('[data-fork]');
+  const forkStatus = find('[data-fork-status]');
   const closeButton = find('[data-close]');
   const preview = find('[data-preview]');
   const slider = find('input[type=range]');
@@ -53,6 +67,7 @@
 
   let mounted = null;
   let opening = false;
+  let forking = false;
   let seeking = false;
   let pendingTick = null;
   let closing = Promise.resolve();
@@ -66,6 +81,21 @@
   function showStatus(message, failed = false) {
     status.textContent = message;
     status.classList.toggle('error', failed);
+  }
+
+  function showForkStatus(message = '', failed = false) {
+    forkStatus.textContent = message;
+    forkStatus.classList.toggle('error', failed);
+  }
+
+  function resetForkForm() {
+    forkPanel.open = false;
+    forkForm.reset();
+    showForkStatus();
+  }
+
+  function updateForkControls() {
+    forkButton.disabled = opening || forking || seeking || !mounted || preview.hidden;
   }
 
   async function request(sessionId, command, fields) {
@@ -185,6 +215,7 @@
     find('[data-frame]').textContent = sample.frame_root;
     find('[data-causal]').textContent = sample.causal_delta_root ?? '—';
     tickOutput.textContent = `${sample.tick} / ${mounted.last_tick}`;
+    find('[data-fork-heading]').textContent = `从第 ${sample.tick} 刻派生分支`;
     preview.hidden = false;
     updateTimeline(sample.tick);
     showStatus('已校验');
@@ -197,6 +228,7 @@
     if (seeking) return;
 
     seeking = true;
+    updateForkControls();
     while (mounted && pendingTick !== null) {
       const active = mounted;
       const wanted = pendingTick;
@@ -222,12 +254,51 @@
       }
     }
     seeking = false;
+    updateForkControls();
+  }
+
+  async function forkArchive(event) {
+    event.preventDefault();
+    if (forkButton.disabled) return;
+    const active = mounted;
+    const tick = Number(canvas.dataset.tick);
+    const ticks = forkForm.elements.ticks.valueAsNumber;
+    const commandsFile = forkForm.elements.commands.files[0];
+    if (!Number.isSafeInteger(ticks) || ticks < 1) return;
+    forking = true;
+    updateForkControls();
+    showForkStatus(`正在从第 ${tick} 刻派生…`);
+    try {
+      let commands = [];
+      if (commandsFile) {
+        try { commands = JSON.parse(await commandsFile.text()); }
+        catch { throw new Error('命令文件不是有效的 JSON'); }
+        if (!Array.isArray(commands)) throw new Error('分支命令须为数组');
+      }
+      if (mounted !== active || opening) return;
+      const branch = await request(active.sessionId, 'spatial-replay-fork', {
+        bundle_root:active.bundle_root, tick, options:{commands,ticks,checkpointEvery:Math.min(30,ticks)},
+      });
+      if (mounted !== active || opening) return;
+      const lastTick = branch.final_snapshot.tick;
+      if (branch.parent_bundle_root !== active.bundle_root || branch.initial_snapshot.tick !== tick || lastTick !== tick + ticks) {
+        throw new Error('SPATIAL_REPLAY_FORK_MISMATCH');
+      }
+      app.download(`空间分支-${tick}-${lastTick}-${branch.bundle_root.slice(0,12)}.json`, branch);
+      showForkStatus(`已下载第 ${tick} 至 ${lastTick} 刻的分支`);
+    } catch (error) {
+      if (mounted === active && !opening) showForkStatus(`派生失败 · ${error.message}`, true);
+    } finally {
+      forking = false;
+      updateForkControls();
+    }
   }
 
   async function openArchive(file) {
     const sessionId = app.getInspection()?.session_id;
     if (!file || !sessionId || opening) return;
     opening = true;
+    updateForkControls();
     closeButton.disabled = true;
     fileInput.disabled = true;
     slider.disabled = true;
@@ -245,6 +316,7 @@
       slider.min = receipt.first_tick;
       slider.max = receipt.last_tick;
       preview.hidden = true;
+      resetForkForm();
       firstTick = receipt.first_tick;
     } catch (error) {
       showStatus(`档案打开失败 · ${error.message}`, true);
@@ -255,6 +327,7 @@
       fileInput.disabled = false;
       slider.disabled = false;
       if (mounted) updateTimeline(firstTick ?? (preview.hidden ? mounted.first_tick : Number(canvas.dataset.tick)));
+      updateForkControls();
     }
     if (firstTick !== null) await seek(firstTick);
   }
@@ -268,12 +341,15 @@
     mounted = null;
     pendingTick = null;
     preview.hidden = true;
+    resetForkForm();
+    updateForkControls();
     find('[data-filename]').textContent = '';
     find('[data-filename]').title = '';
     if (active) closing = request(active.sessionId, 'spatial-replay-close', {bundle_root:active.bundle_root}).catch(() => {});
   });
   closeButton.onclick = () => dialog.close();
   fileInput.onchange = () => void openArchive(fileInput.files[0]);
+  forkForm.onsubmit = event => void forkArchive(event);
   slider.oninput = () => void seek(Number(slider.value));
   previousButton.onclick = () => void seek(Number(slider.value) - 1);
   nextButton.onclick = () => void seek(Number(slider.value) + 1);

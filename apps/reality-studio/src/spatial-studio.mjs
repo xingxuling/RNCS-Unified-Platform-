@@ -372,7 +372,11 @@ export class SpatialStudioSession{
     this.record('spatial.replay-bundle-created',{bundle_root:bundle.bundle_root,branch_id:bundle.branch_id,checkpoint_count:bundle.checkpoints.length});
     return bundle;
   }
-  createReplayBranch(bundle,options={}){const branch=createSpatialReplayBranch(bundle,options);this.record('spatial.replay-branch-created',{bundle_root:branch.bundle_root,parent_bundle_root:branch.parent_bundle_root,branch_id:branch.branch_id});return branch}
+  #recordReplayBranch(branch) {
+    this.record('spatial.replay-branch-created', {bundle_root:branch.bundle_root,parent_bundle_root:branch.parent_bundle_root,branch_id:branch.branch_id});
+    return branch;
+  }
+  createReplayBranch(bundle,options={}){return this.#recordReplayBranch(createSpatialReplayBranch(bundle,options))}
   verifyReplayBundle(bundle,options={}){return verifySpatialReplayBundle(bundle,options)}
   replayRecordingInfo() {
     const recording = this.#replayRecording;
@@ -440,6 +444,9 @@ export class SpatialStudioSession{
   }
   seekReplayBundle(bundleRoot, tick, options = {}) {
     return this.#requireReplayBundle(bundleRoot).sampleAt(tick, options);
+  }
+  forkReplayBundle(bundleRoot, tick, options = {}) {
+    return this.#recordReplayBranch(this.#requireReplayBundle(bundleRoot).forkAt(tick, options));
   }
   closeReplayBundle(bundleRoot) {
     this.#requireReplayBundle(bundleRoot);
