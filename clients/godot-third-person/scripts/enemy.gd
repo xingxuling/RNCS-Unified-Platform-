@@ -3,6 +3,8 @@ class_name FrontierEnemy
 
 signal defeated(enemy, enemy_type: String)
 
+const PLAYER_SCRIPT = preload("res://scripts/player_controller.gd")
+
 var enemy_type := "imp"
 var display_name := "灰烬小鬼"
 var max_hp := 70.0
@@ -14,7 +16,7 @@ var aggro_range := 20.0
 var attack_cooldown := 0.0
 var boss := false
 var phase := 1
-var target: PlayerController
+var target: PLAYER_SCRIPT
 var _nameplate: Label3D
 
 func configure(kind: String) -> void:
@@ -38,13 +40,13 @@ func configure(kind: String) -> void:
 
 func _ready() -> void:
 	add_to_group("enemy")
-	target = get_tree().get_first_node_in_group("player") as PlayerController
+	target = get_tree().get_first_node_in_group("player") as PLAYER_SCRIPT
 	_update_nameplate()
 
 func _physics_process(delta: float) -> void:
 	attack_cooldown = maxf(0.0, attack_cooldown - delta)
 	if not is_instance_valid(target):
-		target = get_tree().get_first_node_in_group("player") as PlayerController
+		target = get_tree().get_first_node_in_group("player") as PLAYER_SCRIPT
 		return
 	if boss:
 		phase = 3 if hp < max_hp * 0.33 else (2 if hp < max_hp * 0.66 else 1)
