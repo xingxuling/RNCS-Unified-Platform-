@@ -1063,9 +1063,10 @@ function legacyCollideFixtures(bodyA: RuntimeSpatialBody, fixtureA: RuntimeSpati
   return axisCollision(fixtureAabb(bodyA, fixtureA), fixtureAabb(bodyB, fixtureB));
 }
 function bottomOf(body: RuntimeSpatialBody, fixture: RuntimeSpatialFixture): number { const aabb = fixtureAabb(body, fixture); return aabb.min.y; }
-function pointVelocity(body: RuntimeSpatialBody | undefined, point: IntVector3): IntVector3 {
+function pointVelocity(body: RuntimeSpatialBody | undefined, point: IntVector3, angularContact: boolean): IntVector3 {
   if (!body) return v3();
-  if (!contactInertia(body)) return body.velocity;
+  const rotatingSurface = angularContact && body.kind === 'kinematic' && !body.fixedRotation;
+  if (!contactInertia(body) && !rotatingSurface) return body.velocity;
   const angular = fscale(body.angularVelocityDeg, Math.PI / (180 * ROTATION_SCALE));
   return add(body.velocity, fromFloat3(fcross(angular, sub(point, body.position))));
 }
@@ -1449,7 +1450,7 @@ export class SpatialEmbodimentWorld {
     if (invTotal <= 0) return;
     const {point, normal, tangent} = contact;
     const angular = Boolean(contactInertia(a) || contactInertia(b));
-    const relative = sub(pointVelocity(b, point), pointVelocity(a, point));
+    const relative = sub(pointVelocity(b, point, angular), pointVelocity(a, point, angular));
     const inverseMassNormal = invTotal + contactInverseMassQ(a, point, normal) + contactInverseMassQ(b, point, normal);
     // A cached impulse can oppose current motion only up to the point where it stops that motion.
     const stoppingImpulse = Math.max(0, Math.floor(-dot(relative, normal) / inverseMassNormal));
@@ -1463,7 +1464,7 @@ export class SpatialEmbodimentWorld {
     }
     if (contact.tangentImpulse > 0) {
       const frictionQ = Math.round(((a?.frictionQ ?? 500_000) + (b?.frictionQ ?? 500_000)) / 2);
-      const tangentRelative = angular ? sub(pointVelocity(b, point), pointVelocity(a, point)) : relative;
+      const tangentRelative = angular ? sub(pointVelocity(b, point, angular), pointVelocity(a, point, angular)) : relative;
       const inverseMassTangent = invTotal + contactInverseMassQ(a, point, tangent) + contactInverseMassQ(b, point, tangent);
       const stoppingFriction = Math.max(0, Math.floor(dot(tangentRelative, tangent) / inverseMassTangent));
       contact.tangentImpulse = Math.min(contact.tangentImpulse, stoppingFriction, qmul(contact.normalImpulse, frictionQ));
@@ -1542,7 +1543,7 @@ export class SpatialEmbodimentWorld {
     if (invTotal <= 0) return;
     const {point, normal} = contact;
     const angular = Boolean(contactInertia(a) || contactInertia(b));
-    const relative = sub(pointVelocity(b, point), pointVelocity(a, point));
+    const relative = sub(pointVelocity(b, point, angular), pointVelocity(a, point, angular));
     const normalVelocity = dot(relative, normal) / Q;
     const inverseMassNormal = invTotal + contactInverseMassQ(a, point, normal) + contactInverseMassQ(b, point, normal);
     const restitutionQ = Math.max(a?.restitutionQ ?? 0, b?.restitutionQ ?? 0);
@@ -1553,7 +1554,7 @@ export class SpatialEmbodimentWorld {
     applyBodyContactImpulse(a, point, normalImpulse, -1);
     applyBodyContactImpulse(b, point, normalImpulse, 1);
 
-    const tangentRelative = angular ? sub(pointVelocity(b, point), pointVelocity(a, point)) : relative;
+    const tangentRelative = angular ? sub(pointVelocity(b, point, angular), pointVelocity(a, point, angular)) : relative;
     const tangentNormalVelocity = angular ? dot(tangentRelative, normal) / Q : normalVelocity;
     const tangentVelocity = sub(tangentRelative, mul(normal, tangentNormalVelocity / Q));
     const tangentLength = length(tangentVelocity);

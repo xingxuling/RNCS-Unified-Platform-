@@ -122,6 +122,33 @@ test('authored inertia couples an eccentric contact to translational and angular
   assert.throws(()=>run({...moving(500),inertiaQ:undefined}),/angularContactResponse.*inertiaQ/);
 });
 
+test('rotating kinematic surfaces transfer contact motion to opted-in rigid bodies', () => {
+  const testWorld = (spin: number, angularContactResponse: boolean, fixedRotation = false) => new SpatialEmbodimentWorld(config([
+    {...sphere('actor',0,2000,0),velocity:{x:6000,y:0,z:0},
+      inertiaQ:{x:600_000,y:600_000,z:600_000},angularContactResponse,frictionQ:Q/2,
+      linearDampingQ:0,angularDampingQ:0,allowSleep:false},
+    {...sphere('rotor',1050,2000,0,'kinematic'),angularVelocityDeg:{x:0,y:0,z:spin},
+      fixedRotation,frictionQ:Q/2,allowSleep:false},
+  ],{gravity:{x:0,y:0,z:0},floorY:-100_000}));
+  const spinning = testWorld(degrees(90), true);
+  const driven = spinning.step().snapshot;
+  assert.equal(driven.contacts.length, 1);
+  const actor = driven.bodies.find(body=>body.id==='actor')!;
+  const rotor = driven.bodies.find(body=>body.id==='rotor')!;
+  assert.ok(actor.velocity.y < 0);
+  assert.ok(actor.angularVelocityDeg.z < 0);
+  assert.equal(rotor.angularVelocityDeg.z, degrees(90));
+  assert.deepEqual(rotor.velocity,{x:0,y:0,z:0});
+
+  for(const comparison of [testWorld(0,true),testWorld(degrees(90),false),testWorld(degrees(90),true,true)]){
+    const body = comparison.step().snapshot.bodies[0]!;
+    assert.equal(body.velocity.y,0);
+    assert.equal(body.angularVelocityDeg.z,0);
+  }
+  const resumed = SpatialEmbodimentWorld.fromSnapshot(JSON.parse(JSON.stringify(driven)));
+  assert.equal(resumed.run(5).stateRoot, spinning.run(5).stateRoot);
+});
+
 // 11
 test('gravity integrates on Y axis', () => { const s = new SpatialEmbodimentWorld(config([sphere('a', 0, 10_000, 0)])).run(10); assert.ok(s.bodies[0]!.velocity.y < 0); });
 // 12
