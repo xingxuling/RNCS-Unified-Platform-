@@ -14,6 +14,7 @@ import {AssetForgeRegistry} from './asset-forge.mjs';
 import {AnimeForgeSessionRegistry} from './anime-forge-studio.mjs';
 import {CharacterGenomeSessionRegistry} from './character-genome-studio.mjs';
 import {NativeCharacterSurgeryWorkspace} from './native-character-surgery-studio.mjs';
+import {StudioError} from './canonical.mjs';
 
 const here=path.dirname(fileURLToPath(import.meta.url));
 const root=path.resolve(here,'..');
@@ -28,6 +29,22 @@ const body=req=>new Promise((resolve,reject)=>{
   req.on('data',d=>{s+=d;if(s.length>20_000_000){reject(new Error('body too large'));req.destroy();}});
   req.on('end',()=>{try{resolve(s?JSON.parse(s):{})}catch(e){reject(e);}});
 });
+
+async function forkSpatialReplay(spatial,bundleRoot,tick,options) {
+  const {rcl_spatial_lowering:lowering,...branchOptions}=options;
+  if(lowering===undefined)return spatial.forkReplayBundle(bundleRoot,tick,branchOptions);
+  if(Object.hasOwn(branchOptions,'commands'))throw new StudioError('SPATIAL_REPLAY_RCL_COMMANDS_CONFLICT');
+  const {assertRclRsrSpatialLowering,matchesRclReplaySnapshotTarget}=await import('@taowind/rcl-rsr-spatial-bridge');
+  try {assertRclRsrSpatialLowering(lowering);}
+  catch(error){throw new StudioError('SPATIAL_REPLAY_RCL_LOWERING_INVALID',error.message);}
+  if(!lowering.kernel_command_batch)throw new StudioError('SPATIAL_REPLAY_RCL_TARGET_REQUIRED');
+  const {snapshot}=spatial.seekReplayBundle(bundleRoot,tick);
+  if(!matchesRclReplaySnapshotTarget(lowering.kernel_command_batch,snapshot)){
+    throw new StudioError('SPATIAL_REPLAY_RCL_TARGET_MISMATCH','',{tick,world_id:snapshot.worldId});
+  }
+  return spatial.forkReplayBundle(bundleRoot,tick,{...branchOptions,commands:lowering.commands,
+    metadata:{...branchOptions.metadata,rcl_spatial_lowering:lowering}});
+}
 
 function loadSampleBehavior(){
   return JSON.parse(fs.readFileSync(path.join(root,'examples','冰境试炼.behavior.json'),'utf8'));
@@ -182,7 +199,7 @@ export async function startStudioServer({host='127.0.0.1',port=17608,dataDir=pat
         else if(b.command==='spatial-replay-sample')result=s.spatial.verifyReplayBundle(b.bundle,{sampleTick:b.tick??null});
         else if(b.command==='spatial-replay-open')result=s.spatial.openReplayBundle(b.bundle);
         else if(b.command==='spatial-replay-seek')result=s.spatial.seekReplayBundle(b.bundle_root,b.tick,{preview:b.preview===true});
-        else if(b.command==='spatial-replay-fork')result=s.spatial.forkReplayBundle(b.bundle_root,b.tick,b.options??{});
+        else if(b.command==='spatial-replay-fork')result=await forkSpatialReplay(s.spatial,b.bundle_root,b.tick,b.options??{});
         else if(b.command==='spatial-replay-close')result=s.spatial.closeReplayBundle(b.bundle_root);
         else if(b.command==='spatial-replay-branch')result=s.spatial.createReplayBranch(b.bundle,b.options??{});
         else if(b.command==='spatial-replay-compare')result=s.spatial.compareReplayBranches(b.left,b.right,b.options??{});

@@ -1,36 +1,14 @@
-import {assertRclRsrSpatialLowering, lowerRclSpatialCommandPlan} from '@taowind/rcl-rsr-spatial-bridge';
-import {BuildError, clone, rootHash, sha256} from './canonical.mjs';
+import {assertRclRsrSpatialLowering, compileRclReplayLowering, matchesRclReplaySnapshotTarget} from '@taowind/rcl-rsr-spatial-bridge';
+import {BuildError, clone, sha256} from './canonical.mjs';
 
 export const RCL_SPATIAL_LOWERING_FILE = 'rcl-spatial-lowering.json';
-
-function targetForSnapshot(snapshot) {
-  return {
-    worldId: snapshot.worldId,
-    generation: snapshot.reality?.generation ?? 0,
-    // Studio can edit the candidate world while keeping its generation. Bind the complete Build baseline.
-    generationRoot: rootHash(snapshot),
-    tick: snapshot.tick,
-  };
-}
-
-export function matchesBuildRclSpatialTarget(batch, snapshot) {
-  if (!batch || !snapshot) return false;
-  const target = targetForSnapshot(snapshot);
-  return batch.world_id === target.worldId && batch.generation === target.generation
-    && batch.generation_root === target.generationRoot && batch.tick === target.tick;
-}
-
-export async function compileBuildRclSpatialLowering(source, snapshot) {
-  const {compileRclAuthorityPlan} = await import('@taowind/rncs-rcl-control-plane');
-  const plan = await compileRclAuthorityPlan(source);
-  return lowerRclSpatialCommandPlan(plan, {target: targetForSnapshot(snapshot)});
-}
+export {compileRclReplayLowering as compileBuildRclSpatialLowering, matchesRclReplaySnapshotTarget as matchesBuildRclSpatialTarget};
 
 export function createBuildRclSpatialReplay(lowering, snapshot) {
   assertRclRsrSpatialLowering(lowering);
   const batch = lowering.kernel_command_batch;
   if (!batch) throw new BuildError('BUILD_RCL_SPATIAL_TARGET_REQUIRED');
-  if (!matchesBuildRclSpatialTarget(batch, snapshot)) {
+  if (!matchesRclReplaySnapshotTarget(batch, snapshot)) {
     throw new BuildError('BUILD_RCL_SPATIAL_TARGET_MISMATCH', '', {world_id: snapshot.worldId, generation: snapshot.reality?.generation ?? 0, tick: snapshot.tick});
   }
   const length = Math.max(...lowering.commands.map(command => command.tick)) - snapshot.tick;

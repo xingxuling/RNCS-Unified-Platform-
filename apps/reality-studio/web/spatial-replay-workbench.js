@@ -37,7 +37,7 @@
         <form>
           <label>继续模拟的刻数 <input name="ticks" type="number" min="1" step="1" value="30" required></label>
           <label>分支命令 JSON（可选） <input name="commands" type="file" accept=".json,application/json" aria-describedby="spatialReplayCommandHelp"></label>
-          <small id="spatialReplayCommandHelp">命令须为数组，tick 使用绝对刻。</small>
+          <small id="spatialReplayCommandHelp">可上传命令数组或与当前刻绑定的 RCL 编译结果。命令 tick 使用绝对刻。</small>
           <button type="submit" data-fork>下载分支回放</button>
         </form>
         <p class="spatial-replay-status" role="status" data-fork-status></p>
@@ -269,15 +269,18 @@
     updateForkControls();
     showForkStatus(`正在从第 ${tick} 刻派生…`);
     try {
-      let commands = [];
+      const options = {ticks, checkpointEvery:Math.min(30,ticks)};
       if (commandsFile) {
-        try { commands = JSON.parse(await commandsFile.text()); }
+        let candidate;
+        try { candidate = JSON.parse(await commandsFile.text()); }
         catch { throw new Error('命令文件不是有效的 JSON'); }
-        if (!Array.isArray(commands)) throw new Error('分支命令须为数组');
+        if (Array.isArray(candidate)) options.commands = candidate;
+        else if (candidate?.format === 'rncs.rcl-rsr-spatial-lowering.v0.1') options.rcl_spatial_lowering = candidate;
+        else throw new Error('分支文件须为命令数组或 RCL 编译结果');
       }
       if (mounted !== active || opening) return;
       const branch = await request(active.sessionId, 'spatial-replay-fork', {
-        bundle_root:active.bundle_root, tick, options:{commands,ticks,checkpointEvery:Math.min(30,ticks)},
+        bundle_root:active.bundle_root, tick, options,
       });
       if (mounted !== active || opening) return;
       const lastTick = branch.final_snapshot.tick;

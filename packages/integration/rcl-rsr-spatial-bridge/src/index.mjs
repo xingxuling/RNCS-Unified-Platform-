@@ -1,6 +1,7 @@
 import { createEntityCommandBatch, rootHash, assertEntityCommandBatch } from '@taowind/rncs-core-contract';
 import {
   assertRclSpatialCommandPlan,
+  compileRclAuthorityPlan,
   RCL_PHYSICAL_COMMAND_PROFILE,
   RCL_SPATIAL_COMMAND_PLAN_FORMAT,
   RCL_SPATIAL_COMMAND_PLAN_VERSION,
@@ -9,6 +10,8 @@ import {
   createSpatialEngineProposalInput,
   SpatialRealityEngineSession,
 } from '@taowind/reality-engine-session/spatial';
+import {createRclReplaySnapshotTarget} from './replay-target.mjs';
+export {matchesRclReplaySnapshotTarget} from './replay-target.mjs';
 
 export const RCL_RSR_SPATIAL_LOWERING_FORMAT = 'rncs.rcl-rsr-spatial-lowering.v0.1';
 export const RCL_RSR_SPATIAL_LOWERING_VERSION = '0.1.0';
@@ -103,6 +106,11 @@ export function lowerRclSpatialCommandPlan(authorityPlan, { target = null } = {}
   const parts = authorityPlanParts(authorityPlan);
   const payload = loweringPayload(parts, target);
   return { ...payload, lowering_root: rootHash(payload) };
+}
+
+export async function compileRclReplayLowering(source, snapshot) {
+  const plan = await compileRclAuthorityPlan(source);
+  return lowerRclSpatialCommandPlan(plan, {target:createRclReplaySnapshotTarget(snapshot)});
 }
 
 export function assertRclRsrSpatialLowering(lowering) {

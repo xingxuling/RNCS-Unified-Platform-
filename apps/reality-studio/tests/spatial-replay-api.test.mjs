@@ -4,6 +4,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import {compileRclReplayLowering} from '@taowind/rcl-rsr-spatial-bridge';
 import {startStudioServer} from '../src/server.mjs';
 
 test('Studio HTTP samples and branches a replay while the live world stays at its original tick', async t => {
@@ -85,6 +86,27 @@ test('Studio HTTP samples and branches a replay while the live world stays at it
   assert.deepEqual(mountedBranch,branch);
   const rejectedFork = await command('spatial-replay-fork',{bundle_root:mountedBranch.bundle_root,tick:2,options:branchOptions},500);
   assert.equal(rejectedFork.error.code,'SPATIAL_REPLAY_BUNDLE_NOT_OPEN');
+  const rcl=await compileRclReplayLowering(`reality MountedReplayFork {
+    facet rncs.world.world_id : Text = "${sampled.sample.snapshot.worldId}"
+    facet rncs.spatial.command.place.id : Text = "command:rcl-fork-place"
+    facet rncs.spatial.command.place.type : Text = "teleport"
+    facet rncs.spatial.command.place.tick : Number = 3
+    facet rncs.spatial.command.place.body_id : Text = "pillar"
+    facet rncs.spatial.command.place.position_x : Number = 50000
+    facet rncs.spatial.command.place.position_y : Number = 2000
+    facet rncs.spatial.command.place.position_z : Number = 3000
+  }`,sampled.sample.snapshot);
+  const forkRcl=(tick,options={},status)=>command('spatial-replay-fork',{bundle_root:parent.bundle_root,tick,
+    options:{ticks:2,rcl_spatial_lowering:rcl,...options}},status);
+  const rclBranch=await forkRcl(2);
+  assert.deepEqual(rclBranch.metadata.rcl_spatial_lowering,rcl);
+  assert.deepEqual(rclBranch.commands,rcl.commands);
+  assert.deepEqual(rclBranch.final_snapshot.bodies.find(body=>body.id==='pillar').position,{x:50000,y:2000,z:3000});
+  assert.equal((await command('spatial-replay-verify-branch',{parent,branch:rclBranch})).valid,true);
+  assert.equal((await forkRcl(1,{},500)).error.code,'SPATIAL_REPLAY_RCL_TARGET_MISMATCH');
+  assert.equal((await forkRcl(2,{commands:[]},500)).error.code,'SPATIAL_REPLAY_RCL_COMMANDS_CONFLICT');
+  assert.equal((await forkRcl(2,{rcl_spatial_lowering:{...rcl,lowering_root:'0'.repeat(64)}},500)).error.code,
+    'SPATIAL_REPLAY_RCL_LOWERING_INVALID');
   assert.equal((await seek(0)).causal_delta, null);
   assert.equal((await seek(5, 500)).error.code, 'SPATIAL_REPLAY_SAMPLE_TICK_OUT_OF_RANGE');
   const badOpen = await command('spatial-replay-open', {bundle:{...parent, bundle_root:'invalid'}}, 500);
