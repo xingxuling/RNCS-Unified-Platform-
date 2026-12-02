@@ -202,7 +202,7 @@ export class SpatialStudioSession{
   addBody({id=null,name=null,kind='dynamic',shape='box',position=vec(0,1000,0),size=vec(500,500,500),radius=400,halfHeight=650,materialId='material:object',tags=[]}={}){
     const bodyId=id??`body:${safeId(name??kind)}:${randomUUID().slice(0,8)}`;if(this.config.bodies.some(b=>b.id===bodyId))throw new StudioError('SPATIAL_BODY_ID_DUPLICATE',bodyId);
     const fixtureShape=shape==='sphere'?{type:'sphere',radius:q(radius)}:shape==='capsule'?{type:'capsule',radius:q(radius),halfHeight:q(halfHeight)}:{type:'box',halfExtents:vec(size.x,size.y,size.z)};
-    const body={id:bodyId,kind,position:vec(position.x,position.y,position.z),fixtures:[{id:`${bodyId}:shape`,shape:fixtureShape,materialId,bodyZone:kind==='dynamic'?'object':'environment'}],massQ:kind==='dynamic'?1000000:undefined,tags:[...tags]};
+    const body={id:bodyId,kind,position:vec(position.x,position.y,position.z),fixtures:[{id:`${bodyId}:shape`,shape:fixtureShape,materialId,bodyZone:kind==='dynamic'?'object':'environment'}],...(kind==='dynamic'?{massQ:1000000}:{}),tags:[...tags]};
     return this.#editWorld('spatial.body-added',{body_id:bodyId,kind,shape},(config,editor)=>{
       config.bodies.push(body);
       editor.selected_body_id=bodyId;

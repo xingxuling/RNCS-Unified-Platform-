@@ -102,3 +102,17 @@ test('Studio can compare replay branches at a sampled tick without moving the li
   assert.equal(difference.tick, 4);
   assert.equal(studio.lastSnapshot.stateRoot, live);
 });
+
+
+test('Studio adds static and kinematic bodies through the normal authoring path', () => {
+  const studio = new SpatialStudioSession(createDefaultSpatialWorkspace());
+  for (const [index, kind] of ['static','kinematic'].entries()) {
+    const id = `studio:test-${kind}`;
+    const result = studio.addBody({id,kind,position:{x:8000+2000*index,y:1000,z:0}});
+    const authored = studio.config.bodies.find(body => body.id === id);
+    assert.equal(authored.kind, kind);
+    assert.equal(Object.hasOwn(authored, 'massQ'), false);
+    assert.equal(result.snapshot.bodies.find(body => body.id === id).inverseMassQ, 0);
+    assert.equal(result.frame.verified, true);
+  }
+});
