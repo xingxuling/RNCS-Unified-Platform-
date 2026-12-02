@@ -157,6 +157,11 @@ export interface SpatialContactPoint {
   warmStarted: boolean;
 }
 
+interface ContactLeverArms {
+  a: IntVector3;
+  b: IntVector3;
+}
+
 export interface SpatialContactEvent {
   kind: 'contact';
   phase: 'begin' | 'persist' | 'end';
@@ -470,10 +475,9 @@ function contactInertia(body: RuntimeSpatialBody | undefined): IntVector3 | unde
   return body?.angularContactResponse === true && !body.fixedRotation ? body.inertiaQ : undefined;
 }
 
-function contactInverseMassQ(body: RuntimeSpatialBody | undefined, point: IntVector3, direction: IntVector3): number {
+function contactInverseMassQ(body: RuntimeSpatialBody | undefined, lever: IntVector3 | undefined, direction: IntVector3): number {
   const inertia = contactInertia(body);
-  if (!body || !inertia) return 0;
-  const lever = sub(point, body.position);
+  if (!body || !inertia || !lever) return 0;
   const axis = fcross(lever, fscale(direction, 1 / Q));
   const [x, y, z] = rotationAxes(body.rotationDeg);
   const response = fdot(x, axis) ** 2 / inertia.x + fdot(y, axis) ** 2 / inertia.y + fdot(z, axis) ** 2 / inertia.z;
@@ -1063,20 +1067,20 @@ function legacyCollideFixtures(bodyA: RuntimeSpatialBody, fixtureA: RuntimeSpati
   return axisCollision(fixtureAabb(bodyA, fixtureA), fixtureAabb(bodyB, fixtureB));
 }
 function bottomOf(body: RuntimeSpatialBody, fixture: RuntimeSpatialFixture): number { const aabb = fixtureAabb(body, fixture); return aabb.min.y; }
-function pointVelocity(body: RuntimeSpatialBody | undefined, point: IntVector3, angularContact: boolean): IntVector3 {
+function pointVelocity(body: RuntimeSpatialBody | undefined, lever?: IntVector3): IntVector3 {
   if (!body) return v3();
-  const rotatingSurface = angularContact && body.kind === 'kinematic' && !body.fixedRotation;
-  if (!contactInertia(body) && !rotatingSurface) return body.velocity;
+  const rotatingSurface = body.kind === 'kinematic' && !body.fixedRotation;
+  if (!lever || (!contactInertia(body) && !rotatingSurface)) return body.velocity;
   const angular = fscale(body.angularVelocityDeg, Math.PI / (180 * ROTATION_SCALE));
-  return add(body.velocity, fromFloat3(fcross(angular, sub(point, body.position))));
+  return add(body.velocity, fromFloat3(fcross(angular, lever)));
 }
 
-function applyBodyContactImpulse(body: RuntimeSpatialBody | undefined, point: IntVector3, impulse: IntVector3, sign: 1 | -1): void {
+function applyBodyContactImpulse(body: RuntimeSpatialBody | undefined, lever: IntVector3 | undefined, impulse: IntVector3, sign: 1 | -1): void {
   if (body?.kind !== 'dynamic') return;
   const linear = mul(impulse, body.inverseMassQ / Q);
   body.velocity = sign > 0 ? add(body.velocity, linear) : sub(body.velocity, linear);
-  if (contactInertia(body)) {
-    const angular = angularVelocityForImpulse(body, sub(point, body.position), impulse);
+  if (lever && contactInertia(body)) {
+    const angular = angularVelocityForImpulse(body, lever, impulse);
     body.angularVelocityDeg = sign > 0 ? add(body.angularVelocityDeg, angular) : sub(body.angularVelocityDeg, angular);
   }
 }
@@ -1443,36 +1447,47 @@ export class SpatialEmbodimentWorld {
     return contacts.sort((a,b)=>a.id.localeCompare(b.id));
   }
 
-  private applyCachedImpulse(contact: SpatialContactPoint): void {
+  private contactLeverArms(contacts: SpatialContactPoint[]): Map<SpatialContactPoint, ContactLeverArms> {
+    const result = new Map<SpatialContactPoint, ContactLeverArms>();
+    for (const contact of contacts) {
+      if (contact.sensor) continue;
+      const a = this.bodyForContact(contact.bodyA), b = this.bodyForContact(contact.bodyB);
+      if (!contactInertia(a) && !contactInertia(b)) continue;
+      result.set(contact, {a:a ? sub(contact.point, a.position) : v3(), b:b ? sub(contact.point, b.position) : v3()});
+    }
+    return result;
+  }
+
+  private applyCachedImpulse(contact: SpatialContactPoint, levers?: ContactLeverArms): void {
     if (contact.sensor || (contact.normalImpulse <= 0 && contact.tangentImpulse <= 0)) return;
     const a = this.bodyForContact(contact.bodyA), b = this.bodyForContact(contact.bodyB);
     const invTotal = (a?.inverseMassQ ?? 0) + (b?.inverseMassQ ?? 0);
     if (invTotal <= 0) return;
-    const {point, normal, tangent} = contact;
-    const angular = Boolean(contactInertia(a) || contactInertia(b));
-    const relative = sub(pointVelocity(b, point, angular), pointVelocity(a, point, angular));
-    const inverseMassNormal = invTotal + contactInverseMassQ(a, point, normal) + contactInverseMassQ(b, point, normal);
+    const {normal, tangent} = contact;
+    const angular = levers !== undefined;
+    const relative = sub(pointVelocity(b, levers?.b), pointVelocity(a, levers?.a));
+    const inverseMassNormal = invTotal + contactInverseMassQ(a, levers?.a, normal) + contactInverseMassQ(b, levers?.b, normal);
     // A cached impulse can oppose current motion only up to the point where it stops that motion.
     const stoppingImpulse = Math.max(0, Math.floor(-dot(relative, normal) / inverseMassNormal));
     contact.normalImpulse = Math.min(contact.normalImpulse, stoppingImpulse);
     contact.impulse = contact.normalImpulse;
     if (contact.normalImpulse > 0) {
       const impulse = mul(normal, contact.normalImpulse / Q);
-      applyBodyContactImpulse(a, point, impulse, -1);
-      applyBodyContactImpulse(b, point, impulse, 1);
+      applyBodyContactImpulse(a, levers?.a, impulse, -1);
+      applyBodyContactImpulse(b, levers?.b, impulse, 1);
       this.diagnosticsValue.warmStartedContacts++;
     }
     if (contact.tangentImpulse > 0) {
       const frictionQ = Math.round(((a?.frictionQ ?? 500_000) + (b?.frictionQ ?? 500_000)) / 2);
-      const tangentRelative = angular ? sub(pointVelocity(b, point, angular), pointVelocity(a, point, angular)) : relative;
-      const inverseMassTangent = invTotal + contactInverseMassQ(a, point, tangent) + contactInverseMassQ(b, point, tangent);
+      const tangentRelative = angular ? sub(pointVelocity(b, levers?.b), pointVelocity(a, levers?.a)) : relative;
+      const inverseMassTangent = invTotal + contactInverseMassQ(a, levers?.a, tangent) + contactInverseMassQ(b, levers?.b, tangent);
       const stoppingFriction = Math.max(0, Math.floor(dot(tangentRelative, tangent) / inverseMassTangent));
       contact.tangentImpulse = Math.min(contact.tangentImpulse, stoppingFriction, qmul(contact.normalImpulse, frictionQ));
     }
     if (contact.tangentImpulse > 0) {
       const impulse = mul(tangent, contact.tangentImpulse / Q);
-      applyBodyContactImpulse(a, point, impulse, 1);
-      applyBodyContactImpulse(b, point, impulse, -1);
+      applyBodyContactImpulse(a, levers?.a, impulse, 1);
+      applyBodyContactImpulse(b, levers?.b, impulse, -1);
       this.diagnosticsValue.warmStartedFrictionContacts++;
     }
   }
@@ -1536,25 +1551,25 @@ export class SpatialEmbodimentWorld {
     if(b?.kind==='dynamic')b.position=add(b.position,mul(contact.normal,correction*invB/Math.max(1,invTotal)/Q));
   }
 
-  private resolveContact(contact: SpatialContactPoint): void {
+  private resolveContact(contact: SpatialContactPoint, levers?: ContactLeverArms): void {
     if (contact.sensor) return;
     const a = this.bodyForContact(contact.bodyA), b = this.bodyForContact(contact.bodyB);
     const invTotal = (a?.inverseMassQ ?? 0) + (b?.inverseMassQ ?? 0);
     if (invTotal <= 0) return;
-    const {point, normal} = contact;
-    const angular = Boolean(contactInertia(a) || contactInertia(b));
-    const relative = sub(pointVelocity(b, point, angular), pointVelocity(a, point, angular));
+    const {normal} = contact;
+    const angular = levers !== undefined;
+    const relative = sub(pointVelocity(b, levers?.b), pointVelocity(a, levers?.a));
     const normalVelocity = dot(relative, normal) / Q;
-    const inverseMassNormal = invTotal + contactInverseMassQ(a, point, normal) + contactInverseMassQ(b, point, normal);
+    const inverseMassNormal = invTotal + contactInverseMassQ(a, levers?.a, normal) + contactInverseMassQ(b, levers?.b, normal);
     const restitutionQ = Math.max(a?.restitutionQ ?? 0, b?.restitutionQ ?? 0);
     const deltaImpulse = normalVelocity < 0 ? Math.round(-normalVelocity * (Q + restitutionQ) / Math.max(1, inverseMassNormal)) : 0;
     contact.normalImpulse = Math.max(0, contact.normalImpulse + deltaImpulse);
     contact.impulse = contact.normalImpulse;
     const normalImpulse = mul(normal, deltaImpulse / Q);
-    applyBodyContactImpulse(a, point, normalImpulse, -1);
-    applyBodyContactImpulse(b, point, normalImpulse, 1);
+    applyBodyContactImpulse(a, levers?.a, normalImpulse, -1);
+    applyBodyContactImpulse(b, levers?.b, normalImpulse, 1);
 
-    const tangentRelative = angular ? sub(pointVelocity(b, point, angular), pointVelocity(a, point, angular)) : relative;
+    const tangentRelative = angular ? sub(pointVelocity(b, levers?.b), pointVelocity(a, levers?.a)) : relative;
     const tangentNormalVelocity = angular ? dot(tangentRelative, normal) / Q : normalVelocity;
     const tangentVelocity = sub(tangentRelative, mul(normal, tangentNormalVelocity / Q));
     const tangentLength = length(tangentVelocity);
@@ -1565,7 +1580,7 @@ export class SpatialEmbodimentWorld {
       let impulse: IntVector3;
       if (angular) {
         const previous = mul(contact.tangent, contact.tangentImpulse / Q);
-        const inverseMassTangent = invTotal + contactInverseMassQ(a, point, tangent) + contactInverseMassQ(b, point, tangent);
+        const inverseMassTangent = invTotal + contactInverseMassQ(a, levers?.a, tangent) + contactInverseMassQ(b, levers?.b, tangent);
         const desired = add(previous, mul(tangent, tangentLength / inverseMassTangent));
         const desiredLength = length(desired);
         const frictionLimit = Math.max(0, maxFriction);
@@ -1580,8 +1595,8 @@ export class SpatialEmbodimentWorld {
         contact.tangentImpulse += frictionImpulse;
         impulse = mul(tangent, frictionImpulse / Q);
       }
-      applyBodyContactImpulse(a, point, impulse, 1);
-      applyBodyContactImpulse(b, point, impulse, -1);
+      applyBodyContactImpulse(a, levers?.a, impulse, 1);
+      applyBodyContactImpulse(b, levers?.b, impulse, -1);
     }
     this.markGroundSupport(contact);
   }
@@ -1651,16 +1666,21 @@ export class SpatialEmbodimentWorld {
     this.tickValue++; this.currentEvents = []; this.diagnosticsValue = { broadPhasePairs: 0, narrowPhaseTests: 0, contacts: 0, sensorContacts: 0, groundedBodies: 0, sleepingBodies: 0, characterControllers: this.characterMap.size, jointConstraints: 0, microsteps: 1, ccdBodies: 0, audioEvents: 0, hapticEvents: 0, footstepEvents: 0, broadPhaseCells: 0, persistentManifolds: this.contactImpulseCache.size, warmStartedContacts: 0, steppedCharacters: 0, snappedCharacters: 0, movingPlatformTransfers: 0, solverIslands:0, largestSolverIsland:0, sleepingIslands:0, warmStartedFrictionContacts:0, coyoteJumps:0, bufferedJumps:0, capsuleObbContacts:0, gjkCalls: 0, epaCalls: 0, convexContacts: 0, convexFallbacks: 0 };
     this.applyMovingPlatformInheritance();
     for (const apply of prepared) apply();
-    this.applyCharacterControllers(); this.resetGrounding(); const previousPositions = new Map([...this.bodyMap.values()].map(body => [body.id, cloneVec(body.position)]));
-    const fastest = Math.max(0, ...[...this.bodyMap.values()].filter(b => b.kind === 'dynamic').map(b => length(b.velocity))); const bullets = [...this.bodyMap.values()].filter(b => b.bullet && b.kind === 'dynamic').length; const substeps = clamp(Math.max(1, bullets ? Math.ceil(fastest / Math.max(1, this.config.stepHz * 400)) : 1), 1, this.maxSubsteps); this.diagnosticsValue.microsteps = substeps; this.diagnosticsValue.ccdBodies = bullets;
+    this.applyCharacterControllers(); this.resetGrounding();
+    const bodies = [...this.bodyMap.values()];
+    const previousPositions = new Map(bodies.map(body => [body.id, cloneVec(body.position)]));
+    const angularContacts = bodies.some(body => contactInertia(body) !== undefined);
+    const fastest = Math.max(0, ...bodies.filter(b => b.kind === 'dynamic').map(b => length(b.velocity))); const bullets = bodies.filter(b => b.bullet && b.kind === 'dynamic').length; const substeps = clamp(Math.max(1, bullets ? Math.ceil(fastest / Math.max(1, this.config.stepHz * 400)) : 1), 1, this.maxSubsteps); this.diagnosticsValue.microsteps = substeps; this.diagnosticsValue.ccdBodies = bullets;
     const subHz = this.config.stepHz * substeps;
     for (let substep = 0; substep < substeps; substep++) {
       for (const body of this.bodyMap.values()) this.integrateVelocity(body, subHz);
       for (const body of this.bodyMap.values()) this.integratePosition(body, subHz);
       for (let i = 0; i < this.positionIterations; i++) this.solveJoints();
       let contacts = [...this.floorContacts(), ...this.pairContacts()]; contacts = this.tryCharacterSteps(contacts);
-      for (const contact of contacts) { this.applyCachedImpulse(contact); this.correctContactPosition(contact); }
-      for (let i = 0; i < this.velocityIterations; i++) for (const contact of contacts) this.resolveContact(contact);
+      // Preserve the contact geometry before positional correction moves either body.
+      const levers = angularContacts ? this.contactLeverArms(contacts) : undefined;
+      for (const contact of contacts) { this.applyCachedImpulse(contact, levers?.get(contact)); this.correctContactPosition(contact); }
+      for (let i = 0; i < this.velocityIterations; i++) for (const contact of contacts) this.resolveContact(contact, levers?.get(contact));
       this.currentContacts = contacts;
     }
     this.snapCharactersToGround(); this.updateContactCache(this.currentContacts); this.contactLifecycleAndSensory(this.currentContacts); this.emitFootsteps(previousPositions); const solverIslands=this.constraintIslands(this.currentContacts);this.updateSleep(solverIslands);

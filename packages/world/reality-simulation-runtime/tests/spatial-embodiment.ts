@@ -135,8 +135,9 @@ test('rotating kinematic surfaces transfer contact motion to opted-in rigid bodi
   assert.equal(driven.contacts.length, 1);
   const actor = driven.bodies.find(body=>body.id==='actor')!;
   const rotor = driven.bodies.find(body=>body.id==='rotor')!;
-  assert.ok(actor.velocity.y < 0);
-  assert.ok(actor.angularVelocityDeg.z < 0);
+  assert.equal(actor.velocity.y, -542);
+  assert.equal(actor.angularVelocityDeg.z, -24_585);
+  assert.equal(driven.contacts[0]!.tangentImpulse, 542);
   assert.equal(rotor.angularVelocityDeg.z, degrees(90));
   assert.deepEqual(rotor.velocity,{x:0,y:0,z:0});
 
