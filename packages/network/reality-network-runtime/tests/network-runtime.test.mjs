@@ -11,6 +11,7 @@ import {
 } from '../src/index.mjs';
 import {NetworkSessionCheckpointStore, verifyNetworkCheckpointStoreReceipt} from '../src/node.mjs';
 import {HttpAuthorityClient} from '../src/http-client.mjs';
+import {authoritySnapshotEtag} from '../src/authority-snapshot.mjs';
 import {RealityOneGateway} from '../../../control/reality-one-gateway/src/index.mjs';
 import {createStudioNetworkWorld} from '../../../../examples/studio-authored-network-world-v03/project.mjs';
 
@@ -488,6 +489,7 @@ test('HTTP authority clients confirm gaps, recover expired history and retain un
   const {player,delegation} = ctx.clients.get('a');
   const requests = [];
   let corrupt = false;
+  let wrongTag = false;
   const client = new HttpAuthorityClient({baseUrl:'http://localhost',fetchImpl:async (url, options) => {
     const route = new URL(url);
     const name = route.pathname.split('/').at(-1);
@@ -497,6 +499,12 @@ test('HTTP authority clients confirm gaps, recover expired history and retain un
     if (name==='input') return ok(ctx.server.submitInput(JSON.parse(options.body).input));
     if (name==='snapshot') return ok(ctx.server.pullSnapshot());
     assert.equal(name,'delta');
+    const head = ctx.server.getSnapshotRevision();
+    const etag = authoritySnapshotEtag(head);
+    if (Number(route.searchParams.get('base_tick'))===head.tick
+      && route.searchParams.get('base_state_root')===head.stateRoot && options.headers?.['if-none-match']===etag) {
+      return {ok:false,status:304,headers:new Headers({etag:wrongTag?'invalid':etag})};
+    }
     const packet = ctx.server.pullDeltaFrom(Number(route.searchParams.get('base_tick')),route.searchParams.get('base_state_root'),
       {compact:route.searchParams.get('representation')==='rsr'});
     if (!packet) return {ok:false,status:409,json:async()=>({error:'NETWORK_DELTA_BASE_UNAVAILABLE'})};
@@ -537,7 +545,13 @@ test('HTTP authority clients confirm gaps, recover expired history and retain un
   assert.equal(repaired.packet.format,FORMATS.snapshot);
   assert.equal(repaired.applied.tick,9);
   assert.equal(client.metrics().syncStatus,'synchronized');
-  assert.equal((await client.delta()).applied,null);
+  const beforeIdle = requests.length;
+  assert.deepEqual(await client.delta({compact:true}),{packet:null,applied:null});
+  assert.equal(requests.length,beforeIdle+1);
+  assert.match(requests.at(-1),/base_tick=9/);
+  wrongTag = true;
+  await assert.rejects(client.delta({compact:true}),/HTTP_AUTHORITY_NOT_MODIFIED_ETAG_INVALID/);
+  assert.equal(client.prediction.lastConfirmed.tick,9);
 });
 
 test('client verifies received RSR state before adopting a snapshot or acknowledging input', async () => {

@@ -416,6 +416,14 @@ test('Reality Build boots a bundled headless target outside the workspace and re
     const compactAdjacent = await requestJson(`${deltaUrl}?${deltaQuery(idleBatch.delta.rsrDelta.fromTick, idleBatch.delta.previousRoot)}&representation=rsr`);
     assert.deepEqual(compactAdjacent.rsrDelta,adjacent.rsrDelta);
     assert.equal(verifyRsrDeltaEnvelope(compactAdjacent),true);
+    const currentDeltaUrl = `${deltaUrl}?${deltaQuery(idleBatch.tick,idleBatch.snapshot.stateRoot)}&representation=rsr`;
+    const idleTag = authoritySnapshotEtag(idleBatch.snapshot);
+    const idleResponse = await fetch(currentDeltaUrl,{headers:{'if-none-match':idleTag}});
+    assert.equal(idleResponse.status,304);
+    assert.equal(idleResponse.headers.get('etag'),idleTag);
+    assert.equal(await idleResponse.text(),'');
+    assert.equal((await fetch(currentDeltaUrl)).status,409);
+    assert.deepEqual(await authorityClient.delta({compact:true}),{packet:null,applied:null});
     const unknownRepresentation = await fetch(`${deltaUrl}?${deltaQuery(authorityTick.tick, authorityTick.snapshot.stateRoot)}&representation=unknown`);
     assert.equal(unknownRepresentation.status,400);
     assert.equal((await unknownRepresentation.json()).error,'NETWORK_DELTA_REPRESENTATION_INVALID');

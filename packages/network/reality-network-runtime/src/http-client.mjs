@@ -1,6 +1,6 @@
 import {clone} from './protocol.mjs';
 import {ClientPredictionRuntime} from './client.mjs';
-import {authorityOrder, verifyPacketSnapshot} from './authority-snapshot.mjs';
+import {authorityOrder, authoritySnapshotEtag, verifyPacketSnapshot} from './authority-snapshot.mjs';
 
 function requireText(value, code) {
   const normalized = String(value ?? '').trim();
@@ -29,12 +29,18 @@ export class HttpAuthorityClient {
     this.transportTick = 0;
   }
 
-  async request(pathname, {method = 'GET', body} = {}) {
+  async request(pathname, {method = 'GET', body, ifNoneMatch = null} = {}) {
+    const headers = body === undefined ? {} : {'content-type': 'application/json'};
+    if (ifNoneMatch) headers['if-none-match'] = ifNoneMatch;
     const response = await this.fetchImpl(new URL(pathname, `${this.baseUrl}/`).toString(), {
       method,
-      headers: body === undefined ? undefined : {'content-type': 'application/json'},
+      headers: body === undefined && !ifNoneMatch ? undefined : headers,
       body: body === undefined ? undefined : JSON.stringify(body)
     });
+    if (response.status === 304 && ifNoneMatch) {
+      if (response.headers?.get?.('etag') !== ifNoneMatch) throw new Error('HTTP_AUTHORITY_NOT_MODIFIED_ETAG_INVALID');
+      return null;
+    }
     let payload;
     try {
       payload = await response.json();
@@ -167,8 +173,12 @@ export class HttpAuthorityClient {
   }
 
   async snapshot() {
-    const prediction = this.prediction;
-    const packet = await this.request('/network/authority/snapshot');
+    return this.#readSnapshot(this.prediction);
+  }
+
+  async #readSnapshot(prediction, ifNoneMatch = null) {
+    const packet = await this.request('/network/authority/snapshot', {ifNoneMatch});
+    if (packet === null) return {packet: null, correction: null};
     if (this.prediction !== prediction) return {packet: clone(packet), correction: null};
     const correction = prediction?.reconcile(packet) ?? null;
     const head = prediction?.lastConfirmed ?? packet;
@@ -180,6 +190,7 @@ export class HttpAuthorityClient {
   async delta({compact = false} = {}) {
     const prediction = this.prediction;
     const baseline = prediction?.lastConfirmed;
+    const ifNoneMatch = baseline ? authoritySnapshotEtag(baseline) : null;
     const query = baseline ? new URLSearchParams({
       base_tick: baseline.tick,
       base_state_root: baseline.stateRoot,
@@ -187,13 +198,13 @@ export class HttpAuthorityClient {
     if (compact && query) query.set('representation', 'rsr');
     let packet;
     try {
-      packet = await this.request('/network/authority/delta' + (query ? '?' + query : ''));
+      packet = await this.request('/network/authority/delta' + (query ? '?' + query : ''), {ifNoneMatch});
     } catch (error) {
       if (!baseline || error?.status !== 409 || error.code !== 'NETWORK_DELTA_BASE_UNAVAILABLE') throw error;
       if (this.prediction !== prediction) return {packet: null, applied: null};
       return this.#recoverDeltaSnapshot(prediction);
     }
-    if (this.prediction !== prediction) return {packet: clone(packet), applied: null};
+    if (packet === null || this.prediction !== prediction) return {packet: clone(packet), applied: null};
     const order = prediction ? authorityOrder(packet, prediction.lastConfirmed, prediction.player.sessionId) : null;
     const applied = prediction?.receiveDelta(packet) ?? null;
     if (!applied && order === 1) return this.#recoverDeltaSnapshot(prediction);
@@ -205,7 +216,7 @@ export class HttpAuthorityClient {
 
   async #recoverDeltaSnapshot(prediction) {
     const beforeTick = prediction.lastConfirmed.tick;
-    const {packet} = await this.snapshot();
+    const {packet} = await this.#readSnapshot(prediction, authoritySnapshotEtag(prediction.lastConfirmed));
     const applied = this.prediction === prediction && prediction.lastConfirmed.tick > beforeTick
       && prediction.lastConfirmed.tick === packet?.tick && prediction.lastConfirmed.stateRoot === packet.stateRoot
       && verifyPacketSnapshot(packet, packet.rsrSnapshot)

@@ -261,6 +261,9 @@ function authorityRevision(){
   return {...revision,etag:authoritySnapshotEtag(revision)};
 }
 let latestAuthorityResponse=null;
+function sendAuthorityNotModified(res,headers){
+  res.writeHead(304,{...headers,'access-control-allow-origin':'*'});res.end();
+}
 function serveAuthoritySnapshot(req,res){
   const {etag}=authorityRevision();
   const headers={'cache-control':'no-store',...(etag?{etag}:{})};
@@ -268,7 +271,7 @@ function serveAuthoritySnapshot(req,res){
   if(requested&&(requested.trim()==='*'||etag&&requested.split(',').some(candidate=>{
     const tag=candidate.trim();return tag===etag||tag===etag.slice(2);
   }))){
-    res.writeHead(304,{...headers,'access-control-allow-origin':'*'});res.end();return;
+    return sendAuthorityNotModified(res,headers);
   }
   if(etag&&latestAuthorityResponse?.etag===etag)return sendJson(res,200,latestAuthorityResponse.bytes,headers);
   const snapshot=networkRuntime.pullSnapshot({sessionId:networkAuthoritySessionId,reason:'http-authority-client'});
@@ -304,6 +307,10 @@ if(req.method==='GET'&&u.pathname==='/network/authority/delta'){
   if(ticks.length!==1||roots.length!==1||!/^(0|[1-9][0-9]*)$/.test(ticks[0])||!Number.isSafeInteger(baseTick)
     ||!/^fnv1a64:[a-f0-9]{16}$/.test(baseStateRoot))return send(res,400,{error:'NETWORK_DELTA_BASE_INVALID'});
   await ensureNetworkAuthoritySession();
+  const head=authorityRevision();
+  if(head.etag&&head.tick===baseTick&&head.stateRoot===baseStateRoot&&req.headers['if-none-match']===head.etag){
+    return sendAuthorityNotModified(res,{'cache-control':'no-store',etag:head.etag});
+  }
   const delta=networkRuntime.pullDeltaFrom({sessionId:networkAuthoritySessionId,baseTick,baseStateRoot,compact});
   return delta?send(res,200,delta):send(res,409,{error:'NETWORK_DELTA_BASE_UNAVAILABLE'});
 }
