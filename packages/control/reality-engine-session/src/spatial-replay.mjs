@@ -1,4 +1,5 @@
-import { rootHash } from '@taowind/rncs-core-contract';
+import { createHash } from 'node:crypto';
+import { canonicalJson, rootHash } from '@taowind/rncs-core-contract';
 import {
   SpatialEmbodimentWorld,
   spatialEmbodimentSnapshotToCausalDelta,
@@ -111,6 +112,35 @@ function groupCommandsByTick(commands) {
   return result;
 }
 
+function createCommandPrefix() {
+  const hash = createHash('sha256').update('[');
+  let hasCommands = false;
+  return {
+    append(command) {
+      if (hasCommands) hash.update(',');
+      hash.update(canonicalJson(rootSafe(command)));
+      hasCommands = true;
+    },
+    root() {
+      return hash.copy().update(']').digest('hex');
+    },
+  };
+}
+
+function cumulativeCommandRoots(commands) {
+  const prefix = createCommandPrefix();
+  let index = 0;
+  let lastTick = -1;
+  return tick => {
+    if (!Number.isSafeInteger(tick) || tick < lastTick) {
+      return canonicalRoot(commands.filter(command => command.tick <= tick));
+    }
+    while (index < commands.length && commands[index].tick <= tick) prefix.append(commands[index++]);
+    lastTick = tick;
+    return prefix.root();
+  };
+}
+
 function checkpointRootPayload(checkpoint) {
   return {
     format: SPATIAL_REPLAY_CHECKPOINT_FORMAT,
@@ -166,7 +196,7 @@ function createWorld({ initialSnapshot, spatialConfig }) {
   return { world, snapshot };
 }
 
-function checkpointFor({ index, before, snapshot, tickCommands, cumulativeCommands, projectionResult }) {
+function checkpointFor({ index, before, snapshot, tickCommands, cumulativeCommandRoot, projectionResult }) {
   const causalDelta = spatialEmbodimentSnapshotToCausalDelta(snapshot, before.stateRoot);
   const checkpoint = {
     format: SPATIAL_REPLAY_CHECKPOINT_FORMAT,
@@ -176,7 +206,7 @@ function checkpointFor({ index, before, snapshot, tickCommands, cumulativeComman
     before_state_root: before.stateRoot,
     state_root: snapshot.stateRoot,
     command_root: canonicalRoot(tickCommands),
-    cumulative_command_root: canonicalRoot(cumulativeCommands),
+    cumulative_command_root: cumulativeCommandRoot,
     scene_root: projectionResult.sceneRoot,
     frame_root: projectionResult.frameRoot,
     causal_delta_root: causalDelta.deltaRoot,
@@ -216,11 +246,11 @@ export function createSpatialReplayBundle({
   const byTick = groupCommandsByTick(plan.commands);
   let current = initial;
   let finalProjection = initialProjection;
-  let cumulativeCommands = [];
+  const commandPrefix = createCommandPrefix();
   const checkpoints = [];
   for (let tick = initial.tick + 1; tick <= initial.tick + plan.ticks; tick += 1) {
     const tickCommands = byTick.get(tick) ?? [];
-    cumulativeCommands = [...cumulativeCommands, ...tickCommands];
+    for (const command of tickCommands) commandPrefix.append(command);
     const before = current;
     current = world.step(tickCommands).snapshot;
     if (expectedStateRoots !== null) checkRecordedState(expectedStateRoots, current, initial.tick);
@@ -231,7 +261,7 @@ export function createSpatialReplayBundle({
         before,
         snapshot: current,
         tickCommands,
-        cumulativeCommands,
+        cumulativeCommandRoot: commandPrefix.root(),
         projectionResult: finalProjection,
       }));
     }
@@ -322,6 +352,7 @@ function verifyBundleStructure(bundle) {
   if (endTick !== null) check(final?.tick === endTick, 'SPATIAL_REPLAY_FINAL_TICK_MISMATCH');
   if (initialValid && finalValid) check(final.worldId === initial.worldId, 'SPATIAL_REPLAY_FINAL_WORLD_MISMATCH');
   let commands = null;
+  let canonicalCommandOrder = false;
   if (!Array.isArray(bundle?.commands)) errors.push('SPATIAL_REPLAY_COMMANDS_INVALID');
   else if (endTick !== null) {
     try {
@@ -329,8 +360,9 @@ function verifyBundleStructure(bundle) {
       commands = plan.commands;
       check(plan.commandRoot === bundle.command_root, 'SPATIAL_REPLAY_COMMAND_ROOT_MISMATCH');
       // Preserve the recorded order of commands sharing a tick across locales.
-      check(bundle.commands.every((command, index) => Number.isSafeInteger(command.tick)
-        && (index === 0 || command.tick >= commands[index - 1].tick)), 'SPATIAL_REPLAY_COMMANDS_NON_CANONICAL');
+      canonicalCommandOrder = bundle.commands.every((command, index) => Number.isSafeInteger(command.tick)
+        && (index === 0 || command.tick >= commands[index - 1].tick));
+      check(canonicalCommandOrder, 'SPATIAL_REPLAY_COMMANDS_NON_CANONICAL');
     } catch (error) {
       errors.push(error.code ?? `SPATIAL_REPLAY_COMMAND_ROOT_UNHASHABLE:${error.message}`);
     }
@@ -354,6 +386,8 @@ function verifyBundleStructure(bundle) {
   }
   if (!Array.isArray(bundle?.checkpoints) || bundle.checkpoints.length === 0) errors.push('SPATIAL_REPLAY_CHECKPOINTS_MISSING');
   else {
+    const commandsByTick = canonicalCommandOrder ? groupCommandsByTick(commands) : null;
+    const cumulativeRootAt = canonicalCommandOrder ? cumulativeCommandRoots(commands) : null;
     const expectedCount = endTick !== null && validInterval ? Math.ceil(bundle.ticks / interval) : null;
     if (expectedCount !== null) check(bundle.checkpoints.length === expectedCount, 'SPATIAL_REPLAY_CHECKPOINT_COUNT_MISMATCH');
     let priorTick = initial?.tick ?? -1;
@@ -391,11 +425,14 @@ function verifyBundleStructure(bundle) {
         check(contentMatches, `SPATIAL_REPLAY_CHECKPOINT_CAUSAL_CONTENT_MISMATCH:${index}`);
       }
       if (commands && checkpoint) {
-        const tickCommands = commands.filter(command => command.tick === checkpoint.tick);
+        const tickCommands = commandsByTick ? commandsByTick.get(checkpoint.tick) ?? [] : commands.filter(command => command.tick === checkpoint.tick);
         try { check(canonicalRoot(tickCommands) === checkpoint.command_root, `SPATIAL_REPLAY_CHECKPOINT_TICK_COMMAND_ROOT_MISMATCH:${index}`); }
         catch (error) { errors.push(`SPATIAL_REPLAY_CHECKPOINT_TICK_COMMAND_ROOT_UNHASHABLE:${index}:${error.message}`); }
-        const cumulative = commands.filter(command => command.tick <= checkpoint.tick);
-        try { check(canonicalRoot(cumulative) === checkpoint.cumulative_command_root, `SPATIAL_REPLAY_CHECKPOINT_COMMAND_ROOT_MISMATCH:${index}`); }
+        try {
+          const cumulativeRoot = cumulativeRootAt ? cumulativeRootAt(checkpoint.tick)
+            : canonicalRoot(commands.filter(command => command.tick <= checkpoint.tick));
+          check(cumulativeRoot === checkpoint.cumulative_command_root, `SPATIAL_REPLAY_CHECKPOINT_COMMAND_ROOT_MISMATCH:${index}`);
+        }
         catch (error) { errors.push(`SPATIAL_REPLAY_CHECKPOINT_COMMAND_ROOT_UNHASHABLE:${index}:${error.message}`); }
       }
     }

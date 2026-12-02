@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {rootHash} from '@taowind/rncs-core-contract';
 import {
   compareSpatialReplayBranches,
   createSpatialReplayBranch,
@@ -170,6 +171,25 @@ test('verified replay cursor owns its archive and seeks in either direction from
 test('same spatial trace and projection contract produce the same bundle root', () => {
   assert.equal(bundle().bundle_root, bundle().bundle_root);
   assert.equal(bundle().final_projection.frame_root, bundle().final_projection.frame_root);
+});
+
+test('rolling checkpoint command roots match canonical arrays in recorded order', () => {
+  const first = {...commands()[0],tick:3,id:'beta',annotations:{label:'转向',weights:[0.25,-0.5]}};
+  const second = {...commands()[1],tick:3,id:'alpha'};
+  const third = {...commands()[0],tick:5,id:'gamma'};
+  const value = bundle({ticks:6,checkpointEvery:2,commands:[third,first,second]});
+  const canonicalFirst = {...first,annotations:{label:'转向',weights:['0.25','-0.5']}};
+  assert.deepEqual(value.checkpoints.map(item=>item.cumulative_command_root),[
+    rootHash([]),rootHash([second,canonicalFirst]),rootHash([second,canonicalFirst,third]),
+  ]);
+  assert.equal(value.checkpoints.at(-1).cumulative_command_root,value.command_root);
+  assert.equal(verifySpatialReplayBundle(JSON.parse(JSON.stringify(value))).deterministic,true);
+  const malformed = structuredClone(value);
+  malformed.checkpoints.reverse();
+  const rejected = verifySpatialReplayBundle(malformed,{replay:false});
+  assert.equal(rejected.valid,false);
+  assert.ok(rejected.errors.some(error=>error.includes('CHECKPOINT_ORDER_INVALID')));
+  assert.ok(rejected.errors.every(error=>!error.includes('CHECKPOINT_COMMAND_ROOT_MISMATCH')));
 });
 
 test('tampering with a command or frame invalidates the replay bundle', () => {
