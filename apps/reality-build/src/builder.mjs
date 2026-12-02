@@ -11,7 +11,7 @@ import {runBuildPreflight} from './preflight.mjs';
 import {buildRuntimeEvidence} from './runtime-evidence.mjs';
 import {compileNetworkBuild,verifyNetworkBuild} from './network-build.mjs';
 import {assertSequenceAudioTargetManifest} from './sequence-audio-playback.mjs';
-import {buildHeadlessRuntime,HEADLESS_RUNTIME_FILE} from './headless-runtime.mjs';
+import {buildHeadlessRuntime,HEADLESS_RUNTIME_FILE,REPLAY_BRANCH_FILE} from './headless-runtime.mjs';
 import {AUTHORITY_OBSERVER_ASSETS,AUTHORITY_OBSERVER_ENDPOINT,buildAuthorityObserverSources} from './authority-observer.mjs';
 import {OBSERVER_ASSET_MANIFEST,verifyObserverAssetPlan} from './authority-observer-assets.mjs';
 import {OBSERVER_ASSET_PLAN_FILE} from './authority-observer/asset-contract.mjs';
@@ -170,6 +170,9 @@ function verifyTargetEntrypoints(directory, receipt, errors) {
     const file = path.join(directory, nodeManifest);
     if (fs.existsSync(file)) {
       const manifest = readVerificationArtifact(file);
+      if (manifest.branch_entry !== undefined && (manifest.branch_entry !== REPLAY_BRANCH_FILE || !listed.has(REPLAY_BRANCH_FILE))) {
+        missing(REPLAY_BRANCH_FILE);
+      }
       if (manifest.runtime_evidence?.rcl_spatial_lowering && !listed.has(RCL_SPATIAL_LOWERING_FILE)) missing(RCL_SPATIAL_LOWERING_FILE);
       if (target === 'headless-server' && manifest.network_compilation_root && !listed.has('network-world-compilation.json')) missing('network-world-compilation.json');
       const verifier = path.join(directory, 'verify-replay.mjs');

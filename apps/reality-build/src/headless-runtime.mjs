@@ -1,16 +1,19 @@
+import {readFileSync} from 'node:fs';
 import {isBuiltin} from 'node:module';
 import {fileURLToPath} from 'node:url';
 import {buildSync} from 'esbuild';
 import {BuildError, sha256} from './canonical.mjs';
 
 export const HEADLESS_RUNTIME_FILE = 'rncs-runtime.mjs';
+export const REPLAY_BRANCH_FILE = 'branch-replay.mjs';
+export const REPLAY_BRANCH_SOURCE = readFileSync(new URL('./replay-branch-cli.mjs', import.meta.url), 'utf8');
 const workspaceRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const applicationRoot = fileURLToPath(new URL('../', import.meta.url));
 
 export function buildHeadlessRuntime({networkEnabled = false} = {}) {
   const exports = [
     "export {UnifiedManufacturingSession} from '@taowind/reality-studio-native';",
-    "export {replaySpatialReplayBundle, verifySpatialReplayBundle} from '@taowind/reality-engine-session/spatial-replay';",
+    "export {createSpatialReplayBranch, replaySpatialReplayBundle, verifySpatialReplayBranch, verifySpatialReplayBundle} from '@taowind/reality-engine-session/spatial-replay';",
   ];
   if (networkEnabled) exports.push(
     "export {RealityNetworkRuntime} from '@taowind/reality-network-runtime';",

@@ -1,7 +1,8 @@
 import test from 'node:test';import assert from 'node:assert/strict';import path from 'node:path';import fs from 'node:fs';import os from 'node:os';import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
-import {execFileSync} from 'node:child_process';
-import {normalizeBuildRequest,buildProject,readJson} from '../src/index.mjs';
+import {execFileSync,spawnSync} from 'node:child_process';
+import {normalizeBuildRequest,buildProject,readJson,seal,verifyTarget,writeJson} from '../src/index.mjs';
+import {verifySpatialReplayBranch} from '@taowind/reality-engine-session/spatial-replay';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..'),projectFile=path.join(root,'examples','冰境试炼.unified-project.json');
 const out=fs.mkdtempSync(path.join(os.tmpdir(),'reality-targets-'));const built=buildProject(normalizeBuildRequest({project_file:projectFile,output_dir:out,targets:['web-release','web-single','windows-portable','android-project','headless-server','replay-bundle'],spatial_trace:[[{id:'target-replay-move',type:'move-character',characterId:'subject:player',direction:{x:1000000,y:0,z:0}}]],app:{app_id:'com.taowind.targets',title:'目标验收',version_name:'1.2.3',version_code:12}}));
 test('Web Release 有入口',()=>assert.ok(fs.existsSync(path.join(out,'web-release','index.html'))));
@@ -60,4 +61,51 @@ test('Replay bundle verifies its spatial trace with Node outside the workspace',
   assert.equal(createHash('sha256').update(runtime).digest('hex'),manifest.runtime_bundle.sha256);
   const result=execFileSync(process.execPath,['verify-replay.mjs'],{cwd:dir,env:{...process.env,NODE_PATH:''},encoding:'utf8'});
   assert.equal(JSON.parse(result).ok,true);
+});
+
+test('standalone Node targets fork a verified spatial archive without modifying it', () => {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(),'rncs-replay-branch-target-'));
+  try {
+    for (const [target, manifestName] of [['headless-server','server-manifest.json'],['replay-bundle','replay-manifest.json']]) {
+      const relocated = path.join(scratch,target);
+      fs.cpSync(path.join(out,target),relocated,{recursive:true});
+      const manifest = readJson(path.join(relocated,manifestName));
+      assert.equal(manifest.branch_entry,'branch-replay.mjs');
+      assert.equal(fs.existsSync(path.join(relocated,'node_modules')),false);
+      const targetReceiptPath = path.join(relocated,'target-receipt.json');
+      const targetReceipt = readJson(targetReceiptPath);
+      writeJson(targetReceiptPath,seal({...targetReceipt,files:targetReceipt.files.filter(file=>file.path!==manifest.branch_entry)},'target_root'));
+      assert.ok(verifyTarget(relocated).errors.some(error=>error.code==='TARGET_ENTRYPOINT_NOT_LISTED'&&error.path===manifest.branch_entry));
+      writeJson(targetReceiptPath,targetReceipt);
+      const parentPath = path.join(relocated,'spatial-replay-bundle.json');
+      const original = fs.readFileSync(parentPath);
+      const parent = JSON.parse(original);
+      const tick = parent.initial_snapshot.tick;
+      const body = parent.initial_snapshot.bodies.find(item=>item.kind==='dynamic');
+      const commandsPath = path.join(scratch,'commands.json');
+      fs.writeFileSync(commandsPath,JSON.stringify([
+        {id:'alternate-velocity',tick:tick+1,type:'set-velocity',bodyId:body.id,velocity:{x:1000,y:0,z:0}},
+      ]));
+      const args = [path.join(relocated,manifest.branch_entry),'--from-tick',String(tick),'--ticks','2','--commands','commands.json'];
+      const options = {cwd:scratch,env:{...process.env,NODE_PATH:''},encoding:'utf8',maxBuffer:8*1024*1024};
+      const branch = JSON.parse(execFileSync(process.execPath,args,options));
+      assert.equal(branch.parent_bundle_root,parent.bundle_root);
+      assert.equal(branch.initial_snapshot.stateRoot,parent.initial_snapshot.stateRoot);
+      assert.equal(branch.final_snapshot.tick,tick+2);
+      assert.equal(verifySpatialReplayBranch(parent,branch).valid,true);
+      assert.deepEqual(fs.readFileSync(parentPath),original);
+
+      const external = path.join(scratch,'external-archive.json');
+      fs.writeFileSync(external,original);
+      fs.writeFileSync(parentPath,JSON.stringify({...parent,bundle_root:'0'.repeat(64)}));
+      const failed = spawnSync(process.execPath,args,options);
+      assert.equal(failed.status,1);
+      assert.match(failed.stderr,/SPATIAL_REPLAY_PACKAGED_PARENT_ROOT_MISMATCH/);
+      assert.equal(failed.stdout,'');
+      const explicit = JSON.parse(execFileSync(process.execPath,[...args,'--archive','external-archive.json'],options));
+      assert.deepEqual(explicit,branch);
+    }
+  } finally {
+    fs.rmSync(scratch,{recursive:true,force:true});
+  }
 });
