@@ -64,9 +64,40 @@ function replayVerifierSource(){
 import path from'node:path';
 import{createHash}from'node:crypto';
 import{fileURLToPath}from'node:url';
-import{isDeepStrictEqual}from'node:util';
-import{UnifiedManufacturingSession,verifySpatialReplayBundle}from'./${HEADLESS_RUNTIME_FILE}';
+import{isDeepStrictEqual,parseArgs}from'node:util';
+import{UnifiedManufacturingSession,verifySpatialReplayBranch,verifySpatialReplayBundle}from'./${HEADLESS_RUNTIME_FILE}';
 const root=path.dirname(fileURLToPath(import.meta.url));
+function readSpatialEvidence(file){
+  try{return JSON.parse(fs.readFileSync(file,'utf8'));}catch{return null;}
+}
+function report(result){
+  console.log(JSON.stringify(result,null,2));
+  if(!result.ok)process.exitCode=1;
+}
+function verifyExternalArchive(args){
+  const format='reality-build.spatial-archive-verification.v0.1';
+  try{
+    const {values,tokens}=parseArgs({args,tokens:true,options:{
+      archive:{type:'string'},parent:{type:'string'},'sample-tick':{type:'string'},
+    }});
+    if(tokens.length!==new Set(tokens.map(token=>token.name)).size)throw new Error('SPATIAL_REPLAY_ARCHIVE_OPTION_DUPLICATE');
+    if(!values.archive)throw new Error('SPATIAL_REPLAY_ARCHIVE_REQUIRED');
+    const archive=readSpatialEvidence(values.archive);
+    if(!archive)throw new Error('SPATIAL_REPLAY_ARCHIVE_UNREADABLE');
+    const sampleValue=values['sample-tick'];
+    const sampleTick=sampleValue===undefined?undefined:/^(0|[1-9][0-9]*)$/.test(sampleValue)?Number(sampleValue):null;
+    const verification=verifySpatialReplayBundle(archive,{sampleTick});
+    let lineage;
+    if(values.parent!==undefined){
+      const parent=readSpatialEvidence(values.parent);
+      if(!parent)throw new Error('SPATIAL_REPLAY_PARENT_UNREADABLE');
+      lineage=verifySpatialReplayBranch(parent,archive);
+    }
+    report({format,archive:verification,...(lineage?{lineage}:{}),
+      ok:verification.deterministic&&(sampleTick===undefined||verification.sample!==null)&&(!lineage||lineage.valid)});
+  }catch(error){report({format,archive:null,error:error.message,ok:false});}
+}
+function verifyPackagedReplay(args){
 const project=JSON.parse(fs.readFileSync(path.join(root,'project.json'),'utf8'));
 const evidence=JSON.parse(fs.readFileSync(path.join(root,'runtime-evidence.json'),'utf8'));
 const session=new UnifiedManufacturingSession(project,{sessionId:'build-runtime:'+evidence.build_id});
@@ -78,10 +109,7 @@ for(const commands of evidence.spatial_trace??[])spatialSession.spatial.step({co
 const spatialStateRoot=spatialSession.spatial.lastSnapshot.stateRoot;
 const spatialBundleFile=path.join(root,'spatial-replay-bundle.json');
 const spatialResultFile=path.join(root,'spatial-replay-result.json');
-function readSpatialEvidence(file){
-  try{return JSON.parse(fs.readFileSync(file,'utf8'));}catch{return null;}
-}
-const args=process.argv.slice(2),sampleOption=args.indexOf('--sample-tick');
+const sampleOption=args.indexOf('--sample-tick');
 const sampleRequested=sampleOption>=0;
 const sampleValue=args[sampleOption+1];
 const sampleTick=!sampleRequested?undefined:sampleOption===args.lastIndexOf('--sample-tick')
@@ -122,8 +150,14 @@ const result={
     spatialVerification?.sample_error??'SPATIAL_REPLAY_SAMPLE_UNAVAILABLE'}:{}),
   ok:packageOk&&(!sampleRequested||sample!==null),
 };
-console.log(JSON.stringify(result,null,2));
-if(!result.ok)process.exitCode=1;
+report(result);
+}
+const args=process.argv.slice(2);
+if(args.some(arg=>arg==='--archive'||arg.startsWith('--archive=')||arg==='--parent'||arg.startsWith('--parent='))){
+  verifyExternalArchive(args);
+}else{
+  verifyPackagedReplay(args);
+}
 `;}
 export function createHeadlessAuthorityLifecycle(initialize, restore) {
   let initialized = null;

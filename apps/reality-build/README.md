@@ -369,6 +369,8 @@ Unified Project.project.network
 
 在 `replay-bundle` 或 `headless-server` 目录运行 `node branch-replay.mjs --from-tick 6 --ticks 4 --commands ./commands.json > ./branch.json`，可以从已校验的历史刻生成候选回放。命令文件是空间命令的 JSON 数组，使用绝对 tick。省略 `--commands` 时，分支沿该刻的状态继续推进。使用 `--archive FILE` 可选择 Studio 导出的回放档案。
 
+运行 `node verify-replay.mjs --archive ./branch.json --parent ./spatial-replay-bundle.json --sample-tick 8`，可独立校验分支档案、分支来源和采样刻。校验单份档案时可省略 `--parent` 和 `--sample-tick`。
+
 无头服务的 `/network/authority/observer/` 会读取并验证权威快照。观察页通过 `/network/authority/observer/events` 接收版本变更通知，再独立读取并验证快照。事件连接不可用时会定时读取。快照接口支持 `ETag` 和 `If-None-Match`。状态和权威 tick 回执沿用同一版本时，接口返回 `304`，观察页继续显示已验证的画面。
 
 设置 `RNCS_NETWORK_AUTHORITY_HISTORY_TICKS` 可限制权威会话保留的完整快照和增量，最小值为 2。检查点记录这一设置，恢复时可用同一环境变量调整保留窗口。输入确认记录和权威回执仍可用于恢复与审计。

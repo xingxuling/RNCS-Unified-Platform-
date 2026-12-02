@@ -104,6 +104,20 @@ test('standalone Node targets fork a verified spatial archive without modifying 
       assert.equal(failed.stdout,'');
       const explicit = JSON.parse(execFileSync(process.execPath,[...args,'--archive','external-archive.json'],options));
       assert.deepEqual(explicit,branch);
+
+      const branchPath = path.join(scratch,'branch.json');
+      writeJson(branchPath,branch);
+      const verifyArgs = [path.join(relocated,'verify-replay.mjs'),'--archive','branch.json',
+        '--parent','external-archive.json','--sample-tick',String(tick+2)];
+      const inspected = JSON.parse(execFileSync(process.execPath,verifyArgs,options));
+      assert.equal(inspected.ok,true);
+      assert.equal(inspected.archive.sample.state_root,branch.final_snapshot.stateRoot);
+      assert.equal(inspected.lineage.verification_root,verifySpatialReplayBranch(parent,branch).verification_root);
+      const unrelated = spawnSync(process.execPath,verifyArgs.map(value=>value==='external-archive.json'?'branch.json':value),options);
+      assert.equal(unrelated.status,1);
+      const wrongLineage = JSON.parse(unrelated.stdout);
+      assert.equal(wrongLineage.archive.deterministic,true);
+      assert.equal(wrongLineage.lineage.valid,false);
     }
   } finally {
     fs.rmSync(scratch,{recursive:true,force:true});
