@@ -1,5 +1,6 @@
 import {clone} from './protocol.mjs';
 import {ClientPredictionRuntime} from './client.mjs';
+import {authorityOrder, verifyPacketSnapshot} from './authority-snapshot.mjs';
 
 function requireText(value, code) {
   const normalized = String(value ?? '').trim();
@@ -178,13 +179,37 @@ export class HttpAuthorityClient {
 
   async delta() {
     const prediction = this.prediction;
-    const packet = await this.request('/network/authority/delta');
+    const baseline = prediction?.lastConfirmed;
+    const query = baseline ? '?' + new URLSearchParams({
+      base_tick: baseline.tick,
+      base_state_root: baseline.stateRoot,
+    }) : '';
+    let packet;
+    try {
+      packet = await this.request('/network/authority/delta' + query);
+    } catch (error) {
+      if (!baseline || error?.status !== 409 || error.code !== 'NETWORK_DELTA_BASE_UNAVAILABLE') throw error;
+      if (this.prediction !== prediction) return {packet: null, applied: null};
+      return this.#recoverDeltaSnapshot(prediction);
+    }
     if (this.prediction !== prediction) return {packet: clone(packet), applied: null};
+    const order = prediction ? authorityOrder(packet, prediction.lastConfirmed, prediction.player.sessionId) : null;
     const applied = prediction?.receiveDelta(packet) ?? null;
+    if (!applied && order === 1) return this.#recoverDeltaSnapshot(prediction);
     const head = prediction?.lastConfirmed ?? packet;
     this.recordServerHead(head.tick, head.stateRoot);
     this.transportTick = Math.max(this.transportTick, Number(head.tick) || this.transportTick);
     return {packet: clone(packet), applied};
+  }
+
+  async #recoverDeltaSnapshot(prediction) {
+    const beforeTick = prediction.lastConfirmed.tick;
+    const {packet} = await this.snapshot();
+    const applied = this.prediction === prediction && prediction.lastConfirmed.tick > beforeTick
+      && prediction.lastConfirmed.tick === packet?.tick && prediction.lastConfirmed.stateRoot === packet.stateRoot
+      && verifyPacketSnapshot(packet, packet.rsrSnapshot)
+      ? prediction.currentSnapshot() : null;
+    return {packet, applied};
   }
 
   metrics() {

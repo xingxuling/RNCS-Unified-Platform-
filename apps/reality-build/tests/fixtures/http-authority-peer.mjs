@@ -15,14 +15,16 @@ process.on('message', async ({operation, command}) => {
         result = await peer.submitInput(command);
         break;
       case 'follow': {
-        const {packet} = await peer.snapshot();
+        const {packet,applied} = await peer.delta();
+        if (applied === null) throw new Error('Peer did not apply the authority update');
         const [confirmation] = await peer.retryPendingInputs();
         const {bodyId} = peer.player;
         const interpolator = peer.prediction.interpolator;
         result = {
-          tick: packet.tick, stateRoot: packet.stateRoot, confirmedSequence: confirmation?.ack?.inputSequence,
+          tick: packet.tick, stateRoot: packet.stateRoot, deltaFrom:packet.rsrDelta?.fromTick,
+          confirmedSequence: confirmation?.ack?.inputSequence,
           metrics: peer.metrics(), interpolatedBody: interpolator.sample(bodyId, packet.tick + interpolator.interpolationDelay)?.position,
-          authorityBody: packet.rsrSnapshot.bodies.find(body => body.id === bodyId)?.position
+          authorityBody: peer.prediction.lastConfirmed.rsrSnapshot.bodies.find(body => body.id === bodyId)?.position
         };
         break;
       }

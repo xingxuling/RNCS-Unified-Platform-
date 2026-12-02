@@ -483,6 +483,59 @@ test('late HTTP operations from a previous join cannot advance a replacement ses
   assert.equal(client.metrics().syncStatus, 'synchronized');
 });
 
+test('HTTP authority clients confirm gaps, recover expired history and retain unacknowledged input', async () => {
+  const {ctx} = await setup({id:'session:http-history-catch-up',historyTicks:4,joinB:false});
+  const {player,delegation} = ctx.clients.get('a');
+  const requests = [];
+  let corrupt = false;
+  const client = new HttpAuthorityClient({baseUrl:'http://localhost',fetchImpl:async (url, options) => {
+    const route = new URL(url);
+    const name = route.pathname.split('/').at(-1);
+    const ok = value => ({ok:true,status:200,json:async()=>value});
+    requests.push(route.pathname + route.search);
+    if (name==='join') return ok({player,delegation,snapshot:ctx.server.pullSnapshot()});
+    if (name==='input') return ok(ctx.server.submitInput(JSON.parse(options.body).input));
+    if (name==='snapshot') return ok(ctx.server.pullSnapshot());
+    assert.equal(name,'delta');
+    const packet = ctx.server.pullDeltaFrom(Number(route.searchParams.get('base_tick')),route.searchParams.get('base_state_root'));
+    if (!packet) return {ok:false,status:409,json:async()=>({error:'NETWORK_DELTA_BASE_UNAVAILABLE'})};
+    if (corrupt) packet.rsrDelta.targetStateRoot = 'damaged';
+    return ok(packet);
+  }});
+  await client.join({slotId:'a'});
+  const initial = client.prediction.lastConfirmed;
+  const queued = await client.submitInput({type:'move',x:1_000_000,z:0},{targetServerTick:4});
+  assert.equal(queued.accepted,true);
+  for (let i=0;i<3;i++) ctx.server.advanceTick();
+  const gap = await client.delta();
+  assert.equal(gap.packet.rsrDelta.fromTick,0);
+  assert.equal(gap.packet.rsrDelta.toTick,3);
+  assert.equal(gap.packet.previousRoot,initial.stateRoot);
+  assert.equal(gap.applied.tick,4);
+  assert.equal(client.prediction.lastConfirmed.tick,3);
+  assert.equal(client.metrics().unacknowledgedInputs,1);
+  assert.equal(requests.some(route=>route.endsWith('/snapshot')),false);
+  const accepted = ctx.server.advanceTick();
+  for (let i=0;i<4;i++) ctx.server.advanceTick();
+  const recovered = await client.delta();
+  assert.equal(recovered.packet.format,FORMATS.snapshot);
+  assert.equal(recovered.packet.tick,8);
+  assert.equal(recovered.applied.tick,9);
+  assert.equal(client.metrics().unacknowledgedInputs,1);
+  assert.match(requests.at(-2),/base_tick=3&base_state_root=/);
+  assert.match(requests.at(-1),/\/snapshot$/);
+  assert.equal(client.prediction.receiveAck(accepted.acks[0],accepted.snapshot).converged,true);
+  assert.equal(client.metrics().clientStateRoot,recovered.packet.stateRoot);
+
+  corrupt = true;
+  ctx.server.advanceTick();
+  const repaired = await client.delta();
+  assert.equal(repaired.packet.format,FORMATS.snapshot);
+  assert.equal(repaired.applied.tick,9);
+  assert.equal(client.metrics().syncStatus,'synchronized');
+  assert.equal((await client.delta()).applied,null);
+});
+
 test('client verifies received RSR state before adopting a snapshot or acknowledging input', async () => {
   const {ctx} = await setup({id: 'session:authority-state-integrity', joinB: false});
   const client = ctx.clients.get('a');

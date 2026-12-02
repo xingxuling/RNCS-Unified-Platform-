@@ -429,6 +429,7 @@ test('Reality Build boots a bundled headless target outside the workspace and re
     assert.deepEqual(sharedStep.intermediateAcknowledgements[0].acks.map(ack => ack.playerId), ['blue', 'red']);
     const followed = await requestPeer(peer, 'follow');
     assert.equal(followed.tick, sharedStep.tick);
+    assert.equal(followed.deltaFrom, afterScheduled.tick);
     assert.equal(followed.confirmedSequence, redInput.input.inputSequence);
     assert.equal(followed.metrics.unacknowledgedInputs, 0);
     assert.equal(followed.metrics.clientStateRoot, sharedStep.snapshot.stateRoot);
