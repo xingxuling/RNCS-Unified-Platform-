@@ -216,6 +216,7 @@ test('Reality Build boots a bundled headless target outside the workspace and re
     assert.equal(targetManifest.network_checkpoint_mode, 'node-local-file-candidate');
     assert.equal(targetManifest.network_checkpoint_path_env, 'RNCS_NETWORK_CHECKPOINT_PATH');
     assert.equal(targetManifest.network_checkpoint_auto_recover_env, 'RNCS_NETWORK_CHECKPOINT_AUTO_RECOVER');
+    assert.equal(targetManifest.network_authority_history_ticks_env, 'RNCS_NETWORK_AUTHORITY_HISTORY_TICKS');
 
     const checkpointFile = path.join(directory, 'network-session-checkpoint.json');
     const spawnServer = (env = {}) => spawn(process.execPath, ['server.mjs'], {
@@ -572,9 +573,32 @@ test('Reality Build boots a bundled headless target outside the workspace and re
     assert.equal(fs.existsSync(`${startupCheckpoint}.owner`), false);
 
     fs.rmSync(startupCheckpoint);
-    contender = spawnServer(startupOptions);
+    contender = spawnServer({...startupOptions, RNCS_NETWORK_AUTHORITY_HISTORY_TICKS:'1'});
+    await assert.rejects(waitForHeadlessAddress(contender), /NETWORK_AUTHORITY_HISTORY_TICKS_INVALID/);
+    contender = spawnServer({...startupOptions, RNCS_NETWORK_AUTHORITY_HISTORY_TICKS:'4'});
     const emptyStartupUrl = await waitForHeadlessAddress(contender);
-    assert.equal((await firstAuthorityRevision(emptyStartupUrl)).tick, 0);
+    const emptyRevision = await firstAuthorityRevision(emptyStartupUrl);
+    assert.equal(emptyRevision.tick, 0);
+    const retained = await requestJson(`${emptyStartupUrl}/network/authority/tick`, 'POST', {ticks:8});
+    const healthWithRetention = await requestJson(`${emptyStartupUrl}/network/authority/health`);
+    assert.equal(healthWithRetention.server.historyTicks, 4);
+    assert.equal(healthWithRetention.server.retainedSnapshots, 4);
+    const earlyDelta = await fetch(`${emptyStartupUrl}/network/authority/delta?${deltaQuery(0,emptyRevision.stateRoot)}`);
+    assert.equal(earlyDelta.status, 409);
+    await requestJson(`${emptyStartupUrl}/network/authority/checkpoint`, 'POST');
+    const retainedCheckpoint = readJson(startupCheckpoint);
+    assert.deepEqual(retainedCheckpoint.snapshots.map(item => item.tick), [5,6,7,8]);
+    assert.equal(retainedCheckpoint.limits.historyTicks, 4);
+    contender.kill('SIGKILL');
+    await new Promise(resolve => contender.once('exit', resolve));
+    contender = spawnServer(startupOptions);
+    const retainedStartupUrl = await waitForHeadlessAddress(contender);
+    const retainedRevision = await firstAuthorityRevision(retainedStartupUrl);
+    assert.equal(retainedRevision.stateRoot, retained.snapshot.stateRoot);
+    assert.equal(retainedRevision.serverReceiptRoot, retained.receipt.networkReceiptRoot);
+    const retainedHealth = await requestJson(`${retainedStartupUrl}/network/authority/health`);
+    assert.equal(retainedHealth.server.historyTicks, 4);
+    assert.equal(retainedHealth.server.retainedDeltas, 4);
 
     const networkFile = path.join(outputDir, 'network-world-compilation.json');
     const networkFileBytes = fs.readFileSync(networkFile);

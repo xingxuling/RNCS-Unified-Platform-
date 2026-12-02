@@ -97,9 +97,9 @@ function createSessionContext({sessionId,server,network={seed:1},sourceCompilati
 
 export class RealityNetworkRuntime {
   constructor(){this.sessions=new Map();}
-  async createSession({sessionId=`session:${Date.now()}`,worldConfig=createTwoPlayerWorldConfig(),network={seed:1},transportProfile,transportNodeId,clock}={}){const server=await ServerAuthoritativeWorld.create({sessionId,worldConfig,clock});const ctx=createSessionContext({sessionId,server,network,transportProfile,transportNodeId});this.sessions.set(sessionId,ctx);return {sessionId,version:NETWORK_VERSION,protocol:NETWORK_PROTOCOL};}
-  async createSessionFromCompilation({sessionId,compilation,network={},transportProfile,transportNodeId,clock}={}){const verification=verifyNetworkWorldCompilationEnvelope(compilation);if(!verification.valid)throw new Error(verification.errors[0]);const id=sessionId??`session:${compilation.project_id}`;const result=await this.createSession({sessionId:id,worldConfig:clone(compilation.world_config),network:{...compiledNetworkOptions(compilation.network_profile),...network},transportProfile,transportNodeId,clock});const ctx=this.require(id);ctx.sourceCompilation=clone(compilation);return{...result,compilationRoot:compilation.compilation_root,worldConfigRoot:compilation.world_config_root,projectRoot:compilation.project_root,playerSlots:compilation.player_slots.length};}
-  async createSessionFromCheckpoint({checkpoint,compilation=null,network={},transportProfile,transportNodeId,clock}={}){
+  async createSession({sessionId=`session:${Date.now()}`,worldConfig=createTwoPlayerWorldConfig(),network={seed:1},transportProfile,transportNodeId,historyTicks,clock}={}){const server=await ServerAuthoritativeWorld.create({sessionId,worldConfig,historyTicks,clock});const ctx=createSessionContext({sessionId,server,network,transportProfile,transportNodeId});this.sessions.set(sessionId,ctx);return {sessionId,version:NETWORK_VERSION,protocol:NETWORK_PROTOCOL};}
+  async createSessionFromCompilation({sessionId,compilation,network={},transportProfile,transportNodeId,historyTicks,clock}={}){const verification=verifyNetworkWorldCompilationEnvelope(compilation);if(!verification.valid)throw new Error(verification.errors[0]);const id=sessionId??`session:${compilation.project_id}`;const result=await this.createSession({sessionId:id,worldConfig:clone(compilation.world_config),network:{...compiledNetworkOptions(compilation.network_profile),...network},transportProfile,transportNodeId,historyTicks,clock});const ctx=this.require(id);ctx.sourceCompilation=clone(compilation);return{...result,compilationRoot:compilation.compilation_root,worldConfigRoot:compilation.world_config_root,projectRoot:compilation.project_root,playerSlots:compilation.player_slots.length};}
+  async createSessionFromCheckpoint({checkpoint,compilation=null,network={},transportProfile,transportNodeId,historyTicks,clock}={}){
     const verification=verifyNetworkSessionCheckpoint(checkpoint);
     if(!verification.valid)throw new Error(`NETWORK_CHECKPOINT_INVALID:${verification.errors.join(',')}`);
     if(checkpoint.source){
@@ -108,7 +108,7 @@ export class RealityNetworkRuntime {
       if(!sourceVerification.valid)throw new Error(sourceVerification.errors[0]);
       if(!sourceMatches(checkpoint.source,compilation))throw new Error('NETWORK_CHECKPOINT_SOURCE_ROOT_MISMATCH');
     }else if(compilation)throw new Error('NETWORK_CHECKPOINT_UNEXPECTED_SOURCE_COMPILATION');
-    const server=await ServerAuthoritativeWorld.fromCheckpoint({checkpoint,clock});
+    const server=await ServerAuthoritativeWorld.fromCheckpoint({checkpoint,historyTicks,clock});
     const conditions=compilation?{...compiledNetworkOptions(compilation.network_profile),...network}:network;
     const ctx=createSessionContext({sessionId:checkpoint.sessionId,server,network:conditions,transportProfile,transportNodeId,sourceCompilation:compilation});
     this.sessions.set(checkpoint.sessionId,ctx);

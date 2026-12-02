@@ -15,9 +15,9 @@ import {RealityOneGateway} from '../../../control/reality-one-gateway/src/index.
 import {createStudioNetworkWorld} from '../../../../examples/studio-authored-network-world-v03/project.mjs';
 
 const CLOCK=()=> '2026-07-03T12:00:00.000Z';
-async function setup({id='session:test',network={seed:1},joinB=true}={}){
+async function setup({id='session:test',network={seed:1},historyTicks,joinB=true}={}){
   const runtime=new RealityNetworkRuntime();
-  await runtime.createSession({sessionId:id,worldConfig:createTwoPlayerWorldConfig({worldId:`world:${id}`}),network,clock:CLOCK});
+  await runtime.createSession({sessionId:id,worldConfig:createTwoPlayerWorldConfig({worldId:`world:${id}`}),network,historyTicks,clock:CLOCK});
   await runtime.joinSession({sessionId:id,subjectId:'subject:a',playerId:'a',characterId:'character:blue',bodyId:'player-blue'});
   if(joinB)await runtime.joinSession({sessionId:id,subjectId:'subject:b',playerId:'b',characterId:'character:red',bodyId:'player-red'});
   return {runtime,ctx:runtime.require(id),id};
@@ -81,6 +81,42 @@ test('the next authority tick seals queued rejections through checkpoint recover
   assert.equal(idle.receipt.previousTickRoot, committed.receipt.networkReceiptRoot);
   const subsequent = restored.submitInput({format:'unsupported'}).rejection;
   assert.equal(restored.advanceTick().receipt.rejectedInputRoot, hash([subsequent]));
+});
+
+test('bounded history keeps recent state while retaining old input acknowledgements', async () => {
+  const {ctx} = await setup({id:'session:bounded-history',historyTicks:3,joinB:false});
+  const {server} = ctx;
+  const initial = server.pullSnapshot();
+  const input = ctx.clients.get('a').createInput({type:'move',x:1_000_000,z:0});
+  assert.equal(server.submitInput(input).accepted, true);
+  for (let tick = 1; tick <= 6; tick += 1) server.advanceTick();
+  const checkpoint = server.createCheckpoint();
+  assert.equal(verifyNetworkSessionCheckpoint(checkpoint).valid, true);
+  assert.equal(checkpoint.limits.historyTicks, 3);
+  assert.deepEqual(checkpoint.snapshots.map(item => item.tick), [4,5,6]);
+  assert.deepEqual(checkpoint.deltas.map(item => item.tick), [4,5,6]);
+  assert.deepEqual(checkpoint.authorityHistory.snapshots.map(item => item.tick), [4,5,6]);
+  assert.equal(checkpoint.receipts.length, 6);
+  assert.equal(server.pullDeltaFrom(initial.tick, initial.stateRoot), null);
+  assert.equal(server.pullDelta(1).fullSnapshot, true);
+  assert.equal(server.pullDeltaFrom(4, checkpoint.snapshots[0].snapshot.stateRoot).rsrDelta.toTick, 6);
+
+  const resumed = await ServerAuthoritativeWorld.fromCheckpoint({checkpoint,clock:CLOCK});
+  assert.equal(resumed.health().historyTicks, 3);
+  const retry = resumed.submitInput(input);
+  assert.equal(retry.duplicate, true);
+  assert.equal(retry.ack.status, 'accepted');
+  assert.equal(retry.snapshot.stateRoot, checkpoint.stateRoot);
+  assert.deepEqual(resumed.advanceTick().receipt, server.advanceTick().receipt);
+  const smaller = await ServerAuthoritativeWorld.fromCheckpoint({checkpoint,historyTicks:2});
+  const trimmed = smaller.createCheckpoint();
+  assert.equal(trimmed.limits.historyTicks, 2);
+  assert.deepEqual(trimmed.snapshots.map(item => item.tick), [5,6]);
+  assert.deepEqual(trimmed.authorityHistory.snapshots.map(item => item.tick), [5,6]);
+  assert.equal(trimmed.stateRoot, checkpoint.stateRoot);
+  assert.deepEqual(trimmed.receipts, checkpoint.receipts);
+  await assert.rejects(ServerAuthoritativeWorld.create({worldConfig:server.rsrWorld.config,historyTicks:1}),
+    /NETWORK_AUTHORITY_HISTORY_TICKS_INVALID/);
 });
 
 // 1

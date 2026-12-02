@@ -363,6 +363,8 @@ Unified Project.project.network
 
 无头服务的 `/network/authority/observer/` 会读取并验证权威快照。观察页通过 `/network/authority/observer/events` 接收版本变更通知，再独立读取并验证快照。事件连接不可用时会定时读取。快照接口支持 `ETag` 和 `If-None-Match`。状态和权威 tick 回执沿用同一版本时，接口返回 `304`，观察页继续显示已验证的画面。
 
+设置 `RNCS_NETWORK_AUTHORITY_HISTORY_TICKS` 可限制权威会话保留的完整快照和增量，最小值为 2。检查点记录这一设置，恢复时可用同一环境变量调整保留窗口。输入确认记录和权威回执仍可用于恢复与审计。
+
 观察页通过 `/network/authority/delta` 提交当前已验证的 `base_tick` 和 `base_state_root`。只要基线还在权威历史中，观察页就可以重建最新帧，包括跨过多个 tick 时。无效的查询返回 `400`，找不到匹配基线时返回 `409`。增量不可用或校验失败时，观察页会读取完整快照。省略两个查询参数可继续读取原有的单 tick 增量。
 
 浏览器支持 Web Worker 时，观察页在后台验证快照和渲染画面。Worker 无法启动时，页面在主线程使用同一渲染器。

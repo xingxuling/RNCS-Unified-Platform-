@@ -9,6 +9,8 @@ import {lowerPlayerCommand} from './player-command.mjs';
 
 const ZERO='0'.repeat(64);
 const CHECKPOINT_VERSION='0.1.0';
+const DEFAULT_AUTHORITY_HISTORY_TICKS=256;
+const validHistoryTicks=value=>Number.isSafeInteger(value)&&value>=2;
 
 const mapEntries=(map, mapValue=value=>value)=>[...map.entries()].map(([key,value])=>({key,value:mapValue(value)}));
 const sortedMapEntries=(map, compare, mapValue=value=>value)=>mapEntries(map,mapValue).sort(compare);
@@ -58,17 +60,25 @@ export function verifyNetworkSessionCheckpoint(checkpoint){
     for(const field of ['players','delegations','pendingInputs','seenInputSequences','rateByTick','rejections','accepted','receipts','snapshots','deltas'])check(Array.isArray(checkpoint[field]),`NETWORK_CHECKPOINT_${field.toUpperCase()}_INVALID`);
     check(checkpoint.authorityHistory&&Array.isArray(checkpoint.authorityHistory.snapshots),'NETWORK_CHECKPOINT_AUTHORITY_HISTORY_INVALID');
     check(checkpoint.limits&&Number.isSafeInteger(checkpoint.limits.maxFutureTicks)&&Number.isSafeInteger(checkpoint.limits.maxPastTicks)&&Number.isSafeInteger(checkpoint.limits.maxInputsPerTick),'NETWORK_CHECKPOINT_LIMITS_INVALID');
+    const retainedTicks=checkpoint.limits?.historyTicks;
+    if(retainedTicks!==undefined){
+      check(validHistoryTicks(retainedTicks),'NETWORK_CHECKPOINT_HISTORY_TICKS_INVALID');
+      check(checkpoint.authorityHistory?.capacity===retainedTicks
+        &&checkpoint.authorityHistory?.snapshots?.length<=retainedTicks
+        &&checkpoint.snapshots?.length<=retainedTicks&&checkpoint.deltas?.length<=retainedTicks,
+      'NETWORK_CHECKPOINT_HISTORY_WINDOW_INVALID');
+    }
     if(checkpoint.source!==null&&checkpoint.source!==undefined)check(typeof checkpoint.source==='object','NETWORK_CHECKPOINT_SOURCE_INVALID');
   }catch(error){errors.push(`NETWORK_CHECKPOINT_VERIFY_EXCEPTION:${error.name}:${error.message}`)}
   return{valid:errors.length===0,errors,checkpointRoot:checkpoint.checkpointRoot??null,stateRoot:checkpoint.stateRoot??null};
 }
 
 export class ServerAuthoritativeWorld {
-  static async create({sessionId='session:loopback', worldConfig, maxFutureTicks=12, maxPastTicks=2, maxInputsPerTick=8, clock=()=>new Date().toISOString()}={}) {
+  static async create({sessionId='session:loopback', worldConfig, maxFutureTicks=12, maxPastTicks=2, maxInputsPerTick=8, historyTicks=null, clock=()=>new Date().toISOString()}={}) {
     const {SpatialEmbodimentWorld}=await spatial();
-    return new ServerAuthoritativeWorld({sessionId,world:new SpatialEmbodimentWorld(worldConfig),maxFutureTicks,maxPastTicks,maxInputsPerTick,clock});
+    return new ServerAuthoritativeWorld({sessionId,world:new SpatialEmbodimentWorld(worldConfig),maxFutureTicks,maxPastTicks,maxInputsPerTick,historyTicks,clock});
   }
-  static async fromCheckpoint({checkpoint,clock=()=>new Date().toISOString()}={}) {
+  static async fromCheckpoint({checkpoint,historyTicks,clock=()=>new Date().toISOString()}={}) {
     const verification=verifyNetworkSessionCheckpoint(checkpoint);
     if(!verification.valid)throw new Error(`NETWORK_CHECKPOINT_INVALID:${verification.errors.join(',')}`);
     const {SpatialEmbodimentWorld}=await spatial();
@@ -76,7 +86,8 @@ export class ServerAuthoritativeWorld {
     try{world=SpatialEmbodimentWorld.fromSnapshot(checkpoint.worldSnapshot)}catch(error){throw new Error(`NETWORK_CHECKPOINT_WORLD_INVALID:${error.message}`)}
     const canonical=world.snapshot();
     if(canonical.stateRoot!==checkpoint.stateRoot||canonical.tick!==checkpoint.tick)throw new Error('NETWORK_CHECKPOINT_CANONICAL_ROOT_MISMATCH');
-    const server=new ServerAuthoritativeWorld({sessionId:checkpoint.sessionId,world,maxFutureTicks:checkpoint.limits.maxFutureTicks,maxPastTicks:checkpoint.limits.maxPastTicks,maxInputsPerTick:checkpoint.limits.maxInputsPerTick,clock});
+    const retention=historyTicks??checkpoint.limits.historyTicks??null;
+    const server=new ServerAuthoritativeWorld({sessionId:checkpoint.sessionId,world,maxFutureTicks:checkpoint.limits.maxFutureTicks,maxPastTicks:checkpoint.limits.maxPastTicks,maxInputsPerTick:checkpoint.limits.maxInputsPerTick,historyTicks:retention,clock});
     const bodyIds=new Set(canonical.bodies.map(body=>body.id)),characterMap=new Map(canonical.characters.map(character=>[character.id,character])),boundBodyIds=new Set(),boundCharacterIds=new Set();
     for(const player of checkpoint.players){
       if(!player||typeof player.playerId!=='string'||typeof player.subjectId!=='string'||typeof player.bodyId!=='string'||typeof player.characterId!=='string')throw new Error('NETWORK_CHECKPOINT_PLAYER_INVALID');
@@ -93,13 +104,18 @@ export class ServerAuthoritativeWorld {
     server.seenSequences=new Map(checkpoint.seenInputSequences.map(entry=>[entry.playerId,new Set(entry.sequences.map(Number))]));
     server.rateByTick=new Map(checkpoint.rateByTick.map(entry=>[String(entry.key),Number(entry.value)]));
     server.rejections=clone(checkpoint.rejections);server.accepted=clone(checkpoint.accepted);server.receipts=clone(checkpoint.receipts);
-    server.snapshots=new Map(checkpoint.snapshots.map(entry=>[Number(entry.tick),clone(entry.snapshot)]));
+    const firstRetainedTick=retention===null?0:Math.max(0,canonical.tick-retention+1);
+    const restoreHistory=(entries,key)=>new Map(entries
+      .filter(entry=>retention===null||Number(entry.tick)>=firstRetainedTick)
+      .map(entry=>[Number(entry.tick),clone(entry[key])]));
+    server.snapshots=restoreHistory(checkpoint.snapshots,'snapshot');
     server.snapshots.set(canonical.tick,clone(canonical));
-    server.deltas=new Map(checkpoint.deltas.map(entry=>[Number(entry.tick),clone(entry.delta)]));
+    server.deltas=restoreHistory(checkpoint.deltas,'delta');
     server.previousTickRoot=String(checkpoint.previousTickRoot??ZERO);
     server.lastSnapshot=clone(canonical);
-    const capacity=Number(checkpoint.authorityHistory.capacity??256);
-    if(!Number.isSafeInteger(capacity)||capacity<2)throw new Error('NETWORK_CHECKPOINT_HISTORY_CAPACITY_INVALID');
+    const originalCapacity=Number(checkpoint.authorityHistory.capacity??DEFAULT_AUTHORITY_HISTORY_TICKS);
+    if(!validHistoryTicks(originalCapacity))throw new Error('NETWORK_CHECKPOINT_HISTORY_CAPACITY_INVALID');
+    const capacity=retention??originalCapacity;
     try {
       const snapshots=checkpoint.authorityHistory.snapshots;
       if (typeof AuthoritativeStateHistory.fromSnapshots === 'function') {
@@ -115,9 +131,11 @@ export class ServerAuthoritativeWorld {
     server.recoveryCandidates=[];
     return server;
   }
-  constructor({sessionId,world,maxFutureTicks,maxPastTicks,maxInputsPerTick,clock}) {
+  constructor({sessionId,world,maxFutureTicks,maxPastTicks,maxInputsPerTick,historyTicks=null,clock}) {
+    if(historyTicks!==null&&!validHistoryTicks(historyTicks))throw new Error('NETWORK_AUTHORITY_HISTORY_TICKS_INVALID');
     this.sessionId=sessionId; this.rsrWorld=world; this.maxFutureTicks=maxFutureTicks; this.maxPastTicks=maxPastTicks; this.maxInputsPerTick=maxInputsPerTick; this.clock=clock;
-    this.status='open'; this.players=new Map(); this.delegations=new Map(); this.pendingByTick=new Map(); this.seenSequences=new Map(); this.rateByTick=new Map(); this.rejections=[]; this.accepted=[]; this.receipts=[]; this.snapshots=new Map([[world.tick,world.snapshot()]]); this.deltas=new Map(); this.previousTickRoot=ZERO; this.lastSnapshot=this.rsrWorld.snapshot(); this.authorityHistory=new AuthoritativeStateHistory(256); this.authorityHistory.push(this.lastSnapshot); this.recoveryCandidates=[];
+    this.historyTicks=historyTicks;
+    this.status='open'; this.players=new Map(); this.delegations=new Map(); this.pendingByTick=new Map(); this.seenSequences=new Map(); this.rateByTick=new Map(); this.rejections=[]; this.accepted=[]; this.receipts=[]; this.snapshots=new Map([[world.tick,world.snapshot()]]); this.deltas=new Map(); this.previousTickRoot=ZERO; this.lastSnapshot=this.rsrWorld.snapshot(); this.authorityHistory=new AuthoritativeStateHistory(historyTicks??DEFAULT_AUTHORITY_HISTORY_TICKS); this.authorityHistory.push(this.lastSnapshot); this.recoveryCandidates=[];
   }
   get session(){return {format:FORMATS.session,sessionId:this.sessionId,status:this.status,players:this.players,tick:this.rsrWorld.tick};}
   createCheckpoint({source=null}={}){
@@ -125,7 +143,8 @@ export class ServerAuthoritativeWorld {
     const base={
       format:FORMATS.checkpoint,version:CHECKPOINT_VERSION,protocol:NETWORK_PROTOCOL,sessionId:this.sessionId,status:this.status,tick:this.rsrWorld.tick,
       stateRoot:this.lastSnapshot.stateRoot,worldSnapshot:clone(this.lastSnapshot),
-      limits:{maxFutureTicks:this.maxFutureTicks,maxPastTicks:this.maxPastTicks,maxInputsPerTick:this.maxInputsPerTick},
+      limits:{maxFutureTicks:this.maxFutureTicks,maxPastTicks:this.maxPastTicks,maxInputsPerTick:this.maxInputsPerTick,
+        ...(this.historyTicks===null?{}:{historyTicks:this.historyTicks})},
       players:[...this.players.values()].map(clone).sort((a,b)=>a.playerId.localeCompare(b.playerId)),
       delegations:[...this.delegations.entries()].map(([playerId,delegation])=>({playerId,delegation:clone(delegation)})).sort((a,b)=>a.playerId.localeCompare(b.playerId)),
       pendingInputs:sortedMapEntries(this.pendingByTick,(a,b)=>Number(a.key)-Number(b.key),inputs=>clone(inputs).sort((a,b)=>a.playerId.localeCompare(b.playerId)||a.inputSequence-b.inputSequence)).map(entry=>({tick:Number(entry.key),inputs:entry.value})),
@@ -225,6 +244,11 @@ export class ServerAuthoritativeWorld {
     this.receipts.push(receipt);
     this.snapshots.set(next, clone(snapshot));
     this.deltas.set(next, clone(deltaPacket));
+    if (this.historyTicks !== null) {
+      const expiredTick = next - this.historyTicks;
+      this.snapshots.delete(expiredTick);
+      this.deltas.delete(expiredTick);
+    }
     this.lastSnapshot = clone(snapshot);
     this.authorityHistory.push(snapshot);
     const acks = inputs.map(({playerId, inputSequence}) => makeInputAcknowledgement({
@@ -250,5 +274,7 @@ export class ServerAuthoritativeWorld {
   }
   pullObserverView(profile={}){return makeObserverRelevanceView(this.lastSnapshot,{sessionId:this.sessionId,...profile});}
   createRecoveryCandidate({playerId,reportedRoot,reason='severe-desync'}={}){const trusted=this.lastSnapshot,branch=createBranch({branch_id:`branch:network-recovery:${playerId}:${trusted.tick}`,label:'Network recovery',hypothesis:'Replay from last trusted snapshot without contaminating main session',operations:[{operation_id:'op:restore-snapshot',op:'set',path:'network.recovery.snapshotRoot',value:trusted.stateRoot,capability_id:'network.recovery.restore'}],constraints:{max_risk:2000},invariants:[{path:'network.recovery.snapshotRoot',operator:'eq',value:trusted.stateRoot,code:'TRUSTED_ROOT_REQUIRED'}],tags:['network-recovery','isolated']});const workspace=createWorkspace({reality_id:`reality:${this.sessionId}`,base_generation:trusted.tick,base_generation_root:hash(trusted.stateRoot),project_root:hash({sessionId:this.sessionId}),base_state:{network:{recovery:{snapshotRoot:reportedRoot}}},branches:[branch],metadata:{playerId,reason,receiptRoot:this.receipts.at(-1)?.networkReceiptRoot??ZERO}});const validation=validateWorkspace(workspace);const candidate={format:FORMATS.recovery,sessionId:this.sessionId,playerId,reason,status:validation.valid?'candidate':'invalid',trustedTick:trusted.tick,trustedStateRoot:trusted.stateRoot,reportedRoot,workspace,validation,recoveryRoot:hash({sessionId:this.sessionId,playerId,reason,trustedTick:trusted.tick,trustedStateRoot:trusted.stateRoot,reportedRoot,workspaceRoot:workspace.workspace_root})};this.recoveryCandidates.push(candidate);return candidate;}
-  health(){return {status:this.status==='open'?'healthy':'closed',runtime_id:'rncs.network',version:NETWORK_VERSION,protocol:NETWORK_PROTOCOL,rsrAuthorityProtocol:RSR_AUTHORITY_PROTOCOL,sessionId:this.sessionId,tick:this.rsrWorld.tick,players:this.players.size,stateRoot:this.lastSnapshot.stateRoot,authoritativeWorldInstances:1,authorityHistoryTicks:this.authorityHistory.ticks().length,rejections:this.rejections.length,receipts:this.receipts.length};}
+  health(){return {status:this.status==='open'?'healthy':'closed',runtime_id:'rncs.network',version:NETWORK_VERSION,protocol:NETWORK_PROTOCOL,rsrAuthorityProtocol:RSR_AUTHORITY_PROTOCOL,sessionId:this.sessionId,tick:this.rsrWorld.tick,players:this.players.size,stateRoot:this.lastSnapshot.stateRoot,authoritativeWorldInstances:1,authorityHistoryTicks:this.authorityHistory.ticks().length,...(this.historyTicks===null?{}:{
+    historyTicks:this.historyTicks,retainedSnapshots:this.snapshots.size,retainedDeltas:this.deltas.size,
+  }),rejections:this.rejections.length,receipts:this.receipts.length};}
 }
