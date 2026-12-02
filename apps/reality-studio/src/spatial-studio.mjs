@@ -316,8 +316,8 @@ export class SpatialStudioSession{
     }
     return cursor;
   }
-  seekReplayBundle(bundleRoot, tick) {
-    return this.#requireReplayBundle(bundleRoot).sampleAt(tick);
+  seekReplayBundle(bundleRoot, tick, options = {}) {
+    return this.#requireReplayBundle(bundleRoot).sampleAt(tick, options);
   }
   closeReplayBundle(bundleRoot) {
     this.#requireReplayBundle(bundleRoot);

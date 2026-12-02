@@ -77,6 +77,9 @@ test('Studio HTTP samples and branches a replay while the live world stays at it
   assert.deepEqual(opened, {bundle_root:parent.bundle_root, first_tick:0, last_tick:4});
   const seek = (tick, status) => command('spatial-replay-seek', {bundle_root:parent.bundle_root,tick}, status);
   assert.deepEqual(await seek(2), sampled.sample);
+  const preview = await command('spatial-replay-seek', {bundle_root:parent.bundle_root,tick:2,preview:true});
+  const {snapshot,frame_plan,causal_delta,...projection} = sampled.sample;
+  assert.deepEqual(preview, projection);
   assert.equal((await seek(0)).causal_delta, null);
   assert.equal((await seek(5, 500)).error.code, 'SPATIAL_REPLAY_SAMPLE_TICK_OUT_OF_RANGE');
   const badOpen = await command('spatial-replay-open', {bundle:{...parent, bundle_root:'invalid'}}, 500);

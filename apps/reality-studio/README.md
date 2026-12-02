@@ -100,7 +100,7 @@ npm run verify:v15
 | `spatial-replay-create` | `options` 中传入 `ticks`、`checkpointEvery` 和 `commands` | 当前空间状态生成的回放包 |
 | `spatial-replay-sample` | `bundle` 和绝对 `tick` | 校验状态及该 tick 的状态、帧与因果数据 |
 | `spatial-replay-open` | `bundle` | 完整校验后返回 `bundle_root`、`first_tick` 和 `last_tick` |
-| `spatial-replay-seek` | `bundle_root` 和区间内的绝对 `tick` | 该 tick 的状态、帧与因果数据 |
+| `spatial-replay-seek` | `bundle_root`、区间内的绝对 `tick`，可选 `preview: true` | 默认返回完整采样。预览返回场景及同一份根哈希收据 |
 | `spatial-replay-close` | `bundle_root` | 关闭收据 |
 | `spatial-replay-branch` | 父 `bundle` 和含 `fromTick` 或 `fromCheckpoint` 的 `options` | 分叉回放包 |
 | `spatial-replay-compare` | `left`、`right` 和可选的 `options.atTick` | 状态与帧差异 |

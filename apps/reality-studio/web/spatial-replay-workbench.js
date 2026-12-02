@@ -136,7 +136,7 @@
       showStatus(`正在读取第 ${wanted} 刻…`);
       try {
         const result = await request(active.sessionId, 'spatial-replay-seek', {
-          bundle_root:active.bundle_root, tick:wanted,
+          bundle_root:active.bundle_root, tick:wanted, preview:true,
         });
         if (stillCurrent()) {
           if (result.bundle_root !== active.bundle_root || result.tick !== wanted) {

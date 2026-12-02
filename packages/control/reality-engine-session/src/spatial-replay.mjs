@@ -496,7 +496,7 @@ function replayResult(bundle, replayed) {
   };
 }
 
-function replaySample(bundleRoot, {snapshot, projected, causal, beforeRoot}) {
+function replaySample(bundleRoot, {snapshot, projected, causal, beforeRoot}, {preview = false} = {}) {
   const payload = {
     format: 'rncs.spatial-replay-sample.v0.1',
     bundle_root: bundleRoot,
@@ -507,7 +507,9 @@ function replaySample(bundleRoot, {snapshot, projected, causal, beforeRoot}) {
     frame_root: projected.frameRoot,
     causal_delta_root: causal?.deltaRoot ?? null,
   };
-  return {...payload, sample_root: canonicalRoot(payload), snapshot: clone(snapshot),
+  const receipt = {...payload, sample_root: canonicalRoot(payload)};
+  if (preview) return {...receipt, scene: clone(projected.scene)};
+  return {...receipt, snapshot: clone(snapshot),
     scene: clone(projected.scene), frame_plan: clone(projected.framePlan), causal_delta: clone(causal)};
 }
 
@@ -564,7 +566,7 @@ export function createSpatialReplayCursor(bundle) {
     return {snapshot, beforeRoot};
   }
 
-  function sampleAt(tick) {
+  function sampleAt(tick, {preview = false} = {}) {
     requireCondition(Number.isSafeInteger(tick) && tick >= 0, 'SPATIAL_REPLAY_SAMPLE_TICK_INVALID', {tick});
     requireCondition(tick >= firstTick && tick <= lastTick, 'SPATIAL_REPLAY_SAMPLE_TICK_OUT_OF_RANGE', {tick, firstTick, lastTick});
     const offset = tick - firstTick;
@@ -580,7 +582,7 @@ export function createSpatialReplayCursor(bundle) {
       'SPATIAL_REPLAY_SAMPLE_STATE_MISMATCH', {tick});
     const projected = projection(snapshot, options);
     const causal = beforeRoot === null ? null : spatialEmbodimentSnapshotToCausalDelta(snapshot, beforeRoot);
-    return replaySample(bundleRoot, {snapshot, projected, causal, beforeRoot});
+    return replaySample(bundleRoot, {snapshot, projected, causal, beforeRoot}, {preview});
   }
   return Object.freeze({bundleRoot, firstTick, lastTick, sampleAt});
 }
