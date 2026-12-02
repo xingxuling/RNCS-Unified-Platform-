@@ -601,6 +601,7 @@ const impulseWorldPointFields = spatialAxes.map(axis => `world_point_${axis}`);
 const listenerForwardFields = spatialAxes.map(axis => `forward_${axis}_q`);
 const characterDirectionFields = spatialAxes.map(axis => `direction_${axis}_q`);
 const angularVelocityFields = spatialAxes.map(axis => `angular_velocity_${axis}_mdeg_per_second`);
+const angularImpulseFields = spatialAxes.map(axis => `angular_impulse_${axis}_micro_newton_meter_seconds`);
 const characterCommandTypes = new Set(['move-character', 'jump-character']);
 const RCL_TELEPORT_COMMAND_PROFILE_PAYLOAD = {
   ...RCL_IMPULSE_COMMAND_PROFILE_PAYLOAD,
@@ -646,7 +647,7 @@ const RCL_CHARACTER_COMMAND_PROFILE_PAYLOAD = {
   }],
 };
 const RCL_CHARACTER_COMMAND_PROFILE = sealRclPhysicalCommandProfile(RCL_CHARACTER_COMMAND_PROFILE_PAYLOAD);
-const RCL_ANGULAR_VELOCITY_COMMAND_PROFILE = sealRclPhysicalCommandProfile({
+const RCL_ANGULAR_VELOCITY_COMMAND_PROFILE_PAYLOAD = {
   ...RCL_CHARACTER_COMMAND_PROFILE_PAYLOAD,
   version: '0.1.7',
   command_families: [...RCL_CHARACTER_COMMAND_PROFILE_PAYLOAD.command_families,
@@ -655,10 +656,21 @@ const RCL_ANGULAR_VELOCITY_COMMAND_PROFILE = sealRclPhysicalCommandProfile({
     type: 'set-angular-velocity', root_bound: true, candidate_only: true,
     required_fields: ['id', 'tick', 'body_id', ...angularVelocityFields],
   }],
+};
+const RCL_ANGULAR_VELOCITY_COMMAND_PROFILE = sealRclPhysicalCommandProfile(RCL_ANGULAR_VELOCITY_COMMAND_PROFILE_PAYLOAD);
+const RCL_ANGULAR_IMPULSE_COMMAND_PROFILE = sealRclPhysicalCommandProfile({
+  ...RCL_ANGULAR_VELOCITY_COMMAND_PROFILE_PAYLOAD,
+  version: '0.1.8',
+  command_families: [...RCL_ANGULAR_VELOCITY_COMMAND_PROFILE_PAYLOAD.command_families,
+    {id: 'angular-impulse', command_types: ['apply-angular-impulse']}],
+  command_types: [...RCL_ANGULAR_VELOCITY_COMMAND_PROFILE_PAYLOAD.command_types, {
+    type: 'apply-angular-impulse', root_bound: true, candidate_only: true,
+    required_fields: ['id', 'tick', 'body_id', ...angularImpulseFields],
+  }],
 });
 const spatialCommandProfiles = new Map([RCL_PHYSICAL_COMMAND_PROFILE, RCL_HINGE_COMMAND_PROFILE, RCL_IMPULSE_COMMAND_PROFILE,
   RCL_TELEPORT_COMMAND_PROFILE, RCL_OFFSET_IMPULSE_COMMAND_PROFILE, RCL_LISTENER_COMMAND_PROFILE,
-  RCL_CHARACTER_COMMAND_PROFILE, RCL_ANGULAR_VELOCITY_COMMAND_PROFILE]
+  RCL_CHARACTER_COMMAND_PROFILE, RCL_ANGULAR_VELOCITY_COMMAND_PROFILE, RCL_ANGULAR_IMPULSE_COMMAND_PROFILE]
   .map(profile => [profile.version, profile]));
 const spatialVector = property => ({
   property, fields:spatialAxes.map(axis => `${property}_${axis}`), diagnostic:property.toUpperCase(),
@@ -669,6 +681,7 @@ const spatialVectorFields = new Map([
   ['teleport', spatialVector('position')],
   ['set-listener', spatialVector('position')],
   ['set-angular-velocity', {property:'angularVelocityDeg', fields:angularVelocityFields, diagnostic:'ANGULAR_VELOCITY'}],
+  ['apply-angular-impulse', {property:'angularImpulse', fields:angularImpulseFields, diagnostic:'ANGULAR_IMPULSE'}],
 ]);
 const optionalSpatialVectors = new Map([
   ['teleport', {fields: teleportRotationFields, property: 'rotationDeg', diagnostic: 'ROTATION'}],
@@ -1066,7 +1079,8 @@ export async function compileRclAuthorityPlan(source, options = {}) {
   if (spatialCommandPlan) {
     const types = new Set(spatialCommandPlan.commands.map(command => command.type));
     const offsetImpulse = spatialCommandPlan.commands.some(command => command.type === 'apply-impulse' && command.worldPoint !== undefined);
-    physicalCommandProfile = types.has('set-angular-velocity') ? RCL_ANGULAR_VELOCITY_COMMAND_PROFILE
+    physicalCommandProfile = types.has('apply-angular-impulse') ? RCL_ANGULAR_IMPULSE_COMMAND_PROFILE
+      : types.has('set-angular-velocity') ? RCL_ANGULAR_VELOCITY_COMMAND_PROFILE
       : [...characterCommandTypes].some(type => types.has(type)) ? RCL_CHARACTER_COMMAND_PROFILE
       : types.has('set-listener') ? RCL_LISTENER_COMMAND_PROFILE
       : offsetImpulse ? RCL_OFFSET_IMPULSE_COMMAND_PROFILE

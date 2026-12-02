@@ -27,6 +27,8 @@ Plans containing `move-character` or `jump-character` use profile `0.1.6`. Both 
 
 Plans containing `set-angular-velocity` use profile `0.1.7`. The command targets a rotatable dynamic or kinematic `body_id`. It takes signed integer `angular_velocity_x_mdeg_per_second`, `angular_velocity_y_mdeg_per_second`, and `angular_velocity_z_mdeg_per_second` values. RSR replaces the body's angular velocity before integration on the command tick. Three zero values clear the current angular velocity.
 
+Profile `0.1.8` adds `apply-angular-impulse` for rotatable dynamic bodies with authored `inertiaQ`. It takes the signed integer fields `angular_impulse_x_micro_newton_meter_seconds`, `angular_impulse_y_micro_newton_meter_seconds`, and `angular_impulse_z_micro_newton_meter_seconds`. RSR uses the body's current orientation and inertia tensor to add angular velocity. Linear velocity is preserved by the command.
+
 ```bash
 npm test --workspace @taowind/rcl-rsr-spatial-bridge
 ```

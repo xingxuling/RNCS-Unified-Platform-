@@ -552,3 +552,56 @@ test('native RCL actuates and stops a kinematic contact surface on declared tick
   downgraded.plan.source.rcl_physical_command_profile_root = RCL_PHYSICAL_COMMAND_PROFILE.root;
   assert.throws(() => lowerRclSpatialCommandPlan(downgraded), /RCL_SPATIAL_COMMAND_PLAN_PROFILE_COMMAND_UNSUPPORTED:set-angular-velocity/);
 });
+
+test('native RCL angular impulses drive and brake an authored inertial body', async () => {
+  const source = `reality RclAngularImpulse {
+    facet rncs.world.world_id : Text = "world:rcl-rsr-spatial-bridge"
+    facet rncs.spatial.command.drive.type : Text = "apply-angular-impulse"
+    facet rncs.spatial.command.drive.id : Text = "command:drive"
+    facet rncs.spatial.command.drive.tick : Number = 1
+    facet rncs.spatial.command.drive.body_id : Text = "rotor"
+    facet rncs.spatial.command.drive.angular_impulse_x_micro_newton_meter_seconds : Number = 0
+    facet rncs.spatial.command.drive.angular_impulse_y_micro_newton_meter_seconds : Number = 0
+    facet rncs.spatial.command.drive.angular_impulse_z_micro_newton_meter_seconds : Number = 3000000
+    facet rncs.spatial.command.brake.type : Text = "apply-angular-impulse"
+    facet rncs.spatial.command.brake.id : Text = "command:brake"
+    facet rncs.spatial.command.brake.tick : Number = 3
+    facet rncs.spatial.command.brake.body_id : Text = "rotor"
+    facet rncs.spatial.command.brake.angular_impulse_x_micro_newton_meter_seconds : Number = 0
+    facet rncs.spatial.command.brake.angular_impulse_y_micro_newton_meter_seconds : Number = 0
+    facet rncs.spatial.command.brake.angular_impulse_z_micro_newton_meter_seconds : Number = -3000000
+  }`;
+  const plan=await compileRclAuthorityPlan(source);
+  assert.equal(plan.physicalCommandProfile.version,'0.1.8');
+  assert.equal(plan.plan.source.rcl_physical_command_profile_root,plan.physicalCommandProfile.root);
+  const config={...spatialConfig(),gravity:{x:0,y:0,z:0},floorY:-100000,bodies:[
+    {id:'rotor',kind:'dynamic',position:{x:0,y:10000,z:0},massQ:3_000_000,inertiaQ:{x:13_000_000,y:10_000_000,z:5_000_000},
+      linearDampingQ:0,angularDampingQ:0,allowSleep:false,fixtures:[
+        {id:'rotor:shape',shape:{type:'box',halfExtents:{x:1000,y:2000,z:3000}}},
+      ]},
+  ]};
+  const {session,lowering}=createRclSpatialRealityEngineSession({authorityPlan:plan,spatialConfig:config});
+  assert.deepEqual(lowering.commands,[
+    {id:'command:brake',tick:3,type:'apply-angular-impulse',bodyId:'rotor',angularImpulse:{x:0,y:0,z:-3_000_000}},
+    {id:'command:drive',tick:1,type:'apply-angular-impulse',bodyId:'rotor',angularImpulse:{x:0,y:0,z:3_000_000}},
+  ]);
+  assert.equal(verifyEntityCommandBatch(lowering.kernel_command_batch),true);
+  assert.equal(verifyRclRsrSpatialLowering(JSON.parse(JSON.stringify(lowering))),true);
+  const initial=session.spatialSnapshot();
+  session.propose(createRclSpatialEngineProposalInput({authorityPlan:plan,snapshot:initial}));
+  const candidate=session.simulate();
+  const replay=session.createReplayBundle({commands:lowering.commands,ticks:3,checkpointEvery:1});
+  assert.equal(session.spatialSnapshot().stateRoot,initial.stateRoot);
+  assert.equal(verifySpatialReplayBundle(replay).deterministic,true);
+  assert.equal(replay.final_snapshot.stateRoot,candidate.spatial.rsrAfterStateRoot);
+  const rotor=replay.checkpoints.map(checkpoint=>checkpoint.snapshot.bodies[0]);
+  assert.deepEqual(rotor.map(body=>body.angularVelocityDeg.z),[34_377,34_377,0]);
+  assert.deepEqual(rotor.map(body=>body.rotationDeg.z),[573,1146,1146]);
+  assert.ok(rotor.every(body=>body.velocity.x===0&&body.velocity.y===0&&body.velocity.z===0));
+  await assert.rejects(compileRclAuthorityPlan(source.replace('seconds : Number = 3000000','seconds : Number = 0.5')),
+    /RCL_RNCS_SPATIAL_COMMAND_ANGULAR_IMPULSE_Z_INVALID:drive/);
+  const downgraded=structuredClone(plan);
+  downgraded.physicalCommandProfile=RCL_PHYSICAL_COMMAND_PROFILE;
+  downgraded.plan.source.rcl_physical_command_profile_root=RCL_PHYSICAL_COMMAND_PROFILE.root;
+  assert.throws(()=>lowerRclSpatialCommandPlan(downgraded),/RCL_SPATIAL_COMMAND_PLAN_PROFILE_COMMAND_UNSUPPORTED:apply-angular-impulse/);
+});
