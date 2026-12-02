@@ -11,18 +11,18 @@ test('Studio HTTP samples and branches a replay while the live world stays at it
   const {server,url} = await startStudioServer({port:0,dataDir});
   t.after(() => new Promise(resolve => server.close(resolve)));
 
-  const request = async (operation, fields) => {
+  const request = async (operation, fields, expectedStatus = 200) => {
     const response = await fetch(`${url}/api/unified/session/${operation}`, {
       method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(fields),
       signal:AbortSignal.timeout(15_000),
     });
     const result = await response.json();
-    assert.equal(response.status, 200, JSON.stringify(result.error));
+    assert.equal(response.status, expectedStatus, JSON.stringify(result.error));
     return result;
   };
   const current = await request('new', {});
   const sessionId = current.session_id;
-  const command = (name, fields) => request('command', {session_id:sessionId, command:name, ...fields});
+  const command = (name, fields, status) => request('command', {session_id:sessionId, command:name, ...fields}, status);
   const parent = await command('spatial-replay-create', {options:{ticks:4,checkpointEvery:3}});
   assert.deepEqual(parent.checkpoints.map(item=>item.tick), [3,4]);
   const sampled = await command('spatial-replay-sample', {bundle:parent,tick:2});
@@ -45,7 +45,23 @@ test('Studio HTTP samples and branches a replay while the live world stays at it
   assert.equal(outside.sample_error, 'SPATIAL_REPLAY_SAMPLE_TICK_OUT_OF_RANGE');
   const unspecified = await command('spatial-replay-sample', {bundle:parent});
   assert.equal(unspecified.sample_error, 'SPATIAL_REPLAY_SAMPLE_TICK_INVALID');
+  const opened = await command('spatial-replay-open', {bundle:parent});
+  assert.deepEqual(opened, {bundle_root:parent.bundle_root, first_tick:0, last_tick:4});
+  const seek = (tick, status) => command('spatial-replay-seek', {bundle_root:parent.bundle_root,tick}, status);
+  assert.deepEqual(await seek(2), sampled.sample);
+  assert.equal((await seek(0)).causal_delta, null);
+  assert.equal((await seek(5, 500)).error.code, 'SPATIAL_REPLAY_SAMPLE_TICK_OUT_OF_RANGE');
+  const badOpen = await command('spatial-replay-open', {bundle:{...parent, bundle_root:'invalid'}}, 500);
+  assert.equal(badOpen.error.code, 'SPATIAL_REPLAY_BUNDLE_INVALID');
+  assert.deepEqual(await seek(2), sampled.sample);
+  assert.equal((await command('spatial-replay-open', {bundle:branch})).first_tick, 2);
+  assert.equal((await seek(2, 500)).error.code, 'SPATIAL_REPLAY_BUNDLE_NOT_OPEN');
+  assert.deepEqual(await command('spatial-replay-close', {bundle_root:branch.bundle_root}),
+    {bundle_root:branch.bundle_root, closed:true});
+  const closed = await command('spatial-replay-seek', {bundle_root:branch.bundle_root,tick:3}, 500);
+  assert.equal(closed.error.code, 'SPATIAL_REPLAY_BUNDLE_NOT_OPEN');
   const live = await request('inspect',{session_id:sessionId});
   assert.equal(live.spatial.snapshot.stateRoot, current.spatial.snapshot.stateRoot);
   assert.equal(live.spatial.snapshot.tick, current.spatial.snapshot.tick);
+  assert.equal(live.spatial.frame.frame_root, current.spatial.frame.frame_root);
 });

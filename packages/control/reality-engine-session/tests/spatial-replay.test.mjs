@@ -10,6 +10,7 @@ import {
 } from '../src/spatial-replay.mjs';
 import {
   createEngineProposalInput,
+  createSpatialReplayCursor,
   createSpatialRealityEngineSession,
 } from '../src/spatial.mjs';
 
@@ -116,6 +117,37 @@ test('verified sampling includes the initial state and ticks between checkpoints
   assert.equal(verifySpatialReplayBundle(sparse, {sampleTick: '2'}).sample_error, 'SPATIAL_REPLAY_SAMPLE_TICK_INVALID');
   assert.equal(verifySpatialReplayBundle(sparse, {replay: false, sampleTick: 2}).sample_error,
     'SPATIAL_REPLAY_SAMPLE_REQUIRES_REPLAY');
+});
+
+test('verified replay cursor owns its archive and seeks in either direction from nonzero ticks', () => {
+  const parent = bundle();
+  const trace = createSpatialReplayBranch(parent, {
+    fromTick: 2,
+    ticks: 9,
+    checkpointEvery: 4,
+    commands: [commands()[1]],
+  });
+  const expected = new Map([11, 9, 2, 6, 7, 5].map(tick => [
+    tick, verifySpatialReplayBundle(trace, {sampleTick: tick}).sample,
+  ]));
+  // Extra archive fields that are outside the snapshot root never become replay output.
+  trace.checkpoints[0].snapshot.unsealed_note = 'archive annotation';
+  const cursor = createSpatialReplayCursor(trace);
+  assert.equal(cursor.bundleRoot, trace.bundle_root);
+  assert.equal(cursor.firstTick, 2);
+  assert.equal(cursor.lastTick, 11);
+  trace.commands[0].velocity.z = -99;
+  trace.checkpoints[0].snapshot.bodies.length = 0;
+  trace.projection_options.width = 1;
+  for (const [tick, sample] of expected) assert.deepEqual(cursor.sampleAt(tick), sample);
+  const returned = cursor.sampleAt(9);
+  returned.snapshot.bodies.length = 0;
+  returned.frame_plan.frameRoot = 'wrong';
+  assert.deepEqual(cursor.sampleAt(9), expected.get(9));
+  assert.throws(() => cursor.sampleAt('9'), {code:'SPATIAL_REPLAY_SAMPLE_TICK_INVALID'});
+  assert.throws(() => cursor.sampleAt(1), {code:'SPATIAL_REPLAY_SAMPLE_TICK_OUT_OF_RANGE'});
+  assert.throws(() => cursor.sampleAt(12), {code:'SPATIAL_REPLAY_SAMPLE_TICK_OUT_OF_RANGE'});
+  assert.throws(() => createSpatialReplayCursor(trace), {code:'SPATIAL_REPLAY_BUNDLE_INVALID'});
 });
 
 test('same spatial trace and projection contract produce the same bundle root', () => {

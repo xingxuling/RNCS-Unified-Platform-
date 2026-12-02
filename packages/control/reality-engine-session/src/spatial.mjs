@@ -819,6 +819,7 @@ export {
   verifySpatialReplayBundle,
   replaySpatialReplayBundle,
   createSpatialReplayBranch,
+  createSpatialReplayCursor,
   verifySpatialReplayBranch,
   compareSpatialReplayBranches,
 } from './spatial-replay.mjs';

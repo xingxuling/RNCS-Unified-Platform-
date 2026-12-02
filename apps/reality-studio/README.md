@@ -97,8 +97,11 @@ npm run verify:v15
 |---|---|---|
 | `spatial-replay-create` | `options` 中传入 `ticks`、`checkpointEvery` 和 `commands` | 当前空间状态生成的回放包 |
 | `spatial-replay-sample` | `bundle` 和绝对 `tick` | 校验状态及该 tick 的状态、帧与因果数据 |
+| `spatial-replay-open` | `bundle` | 完整校验后返回 `bundle_root`、`first_tick` 和 `last_tick` |
+| `spatial-replay-seek` | `bundle_root` 和区间内的绝对 `tick` | 该 tick 的状态、帧与因果数据 |
+| `spatial-replay-close` | `bundle_root` | 关闭收据 |
 | `spatial-replay-branch` | 父 `bundle` 和含 `fromTick` 或 `fromCheckpoint` 的 `options` | 分叉回放包 |
 | `spatial-replay-compare` | `left`、`right` 和可选的 `options.atTick` | 状态与帧差异 |
 | `spatial-replay-verify-branch` | `parent` 和 `branch` | 分叉来源校验收据 |
 
-客户端保存与传回生成的回放包，以便在另一个会话继续检查。分叉和比较在独立的 RSR 实例中执行。
+客户端保存与传回生成的回放包，以便在另一个会话继续检查。每个 Studio 会话可以打开一个回放包，成功打开新包会替换旧包。打开后可按任意顺序反复查看区间内的 tick，直到关闭。查看、分叉和比较均使用独立于实时场景的状态。

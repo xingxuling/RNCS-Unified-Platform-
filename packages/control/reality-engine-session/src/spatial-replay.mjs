@@ -95,8 +95,14 @@ function normalizeCommands(initialSnapshot, ticks, commands, {sort = true} = {})
   return { ticks: count, commands: normalized, commandRoot: canonicalRoot(normalized) };
 }
 
-function commandsAtTick(commands, tick) {
-  return commands.filter(command => command.tick === tick).map(clone);
+function groupCommandsByTick(commands) {
+  const result = new Map();
+  for (const command of commands) {
+    const list = result.get(command.tick) ?? [];
+    list.push(command);
+    result.set(command.tick, list);
+  }
+  return result;
 }
 
 function checkpointRootPayload(checkpoint) {
@@ -195,12 +201,7 @@ export function createSpatialReplayBundle({
   const every = Number(checkpointEvery);
   requireCondition(Number.isSafeInteger(every) && every > 0 && every <= plan.ticks, 'SPATIAL_REPLAY_CHECKPOINT_INTERVAL_INVALID');
   const initialProjection = projection(initial, projectionOptions);
-  const byTick = new Map();
-  for (const command of plan.commands) {
-    const list = byTick.get(command.tick) ?? [];
-    list.push(command);
-    byTick.set(command.tick, list);
-  }
+  const byTick = groupCommandsByTick(plan.commands);
   let current = initial;
   let finalProjection = initialProjection;
   let cumulativeCommands = [];
@@ -387,20 +388,16 @@ function verifyBundleStructure(bundle) {
   return errors;
 }
 
-function replayBundleInternal(bundle, sampleTick) {
+function replayBundleInternal(bundle, sampleTick, recordState) {
   const world = SpatialEmbodimentWorld.fromSnapshot(bundle.initial_snapshot);
   const checkpointByTick = new Map(bundle.checkpoints.map(checkpoint => [checkpoint.tick, checkpoint]));
-  const commandsByTick = new Map();
-  for (const command of bundle.commands) {
-    const list = commandsByTick.get(command.tick) ?? [];
-    list.push(command);
-    commandsByTick.set(command.tick, list);
-  }
+  const commandsByTick = groupCommandsByTick(bundle.commands);
   const checkpoints = [];
   const options = bundle.projection_options ?? {};
   const endTick = bundle.initial_snapshot.tick + bundle.ticks;
   let finalSnapshot = world.snapshot();
   const initialStateRoot = finalSnapshot.stateRoot;
+  recordState?.(finalSnapshot, null, true);
   const initialProjection = projection(finalSnapshot, options);
   let sample = sampleTick === finalSnapshot.tick
     ? {snapshot: finalSnapshot, projected: initialProjection, causal: null, beforeRoot: null} : null;
@@ -409,6 +406,7 @@ function replayBundleInternal(bundle, sampleTick) {
     const beforeRoot = finalSnapshot.stateRoot;
     finalSnapshot = world.step(commandsByTick.get(tick) ?? []).snapshot;
     const expected = checkpointByTick.get(tick);
+    recordState?.(finalSnapshot, beforeRoot, Boolean(expected));
     const sampleHere = tick === sampleTick;
     if (expected || sampleHere || tick === endTick) {
       const projected = projection(finalSnapshot, options);
@@ -429,13 +427,13 @@ function replayBundleInternal(bundle, sampleTick) {
   };
 }
 
-function evaluateSpatialReplayBundle(bundle, replay, sampleTick) {
+function evaluateSpatialReplayBundle(bundle, replay, sampleTick, recordState) {
   const errors = verifyBundleStructure(bundle);
   let deterministic = false;
   let replayed = null;
   if (errors.length === 0 && replay) {
     try {
-      replayed = replayBundleInternal(bundle, sampleTick);
+      replayed = replayBundleInternal(bundle, sampleTick, recordState);
       if (replayed.initialStateRoot !== bundle.initial_snapshot.stateRoot) errors.push('SPATIAL_REPLAY_INITIAL_STATE_ROOT_MISMATCH');
       if (replayed.initialSceneRoot !== bundle.initial_projection.scene_root) errors.push('SPATIAL_REPLAY_INITIAL_SCENE_ROOT_MISMATCH');
       if (replayed.initialFrameRoot !== bundle.initial_projection.frame_root) errors.push('SPATIAL_REPLAY_INITIAL_FRAME_ROOT_MISMATCH');
@@ -498,10 +496,10 @@ function replayResult(bundle, replayed) {
   };
 }
 
-function replaySample(bundle, {snapshot, projected, causal, beforeRoot}) {
+function replaySample(bundleRoot, {snapshot, projected, causal, beforeRoot}) {
   const payload = {
     format: 'rncs.spatial-replay-sample.v0.1',
-    bundle_root: bundle.bundle_root,
+    bundle_root: bundleRoot,
     tick: snapshot.tick,
     before_state_root: beforeRoot,
     state_root: snapshot.stateRoot,
@@ -527,7 +525,7 @@ export function verifySpatialReplayBundle(bundle, {replay = true, includeResult 
   const {verification, replayed} = evaluateSpatialReplayBundle(bundle, replay, sampleError ? undefined : sampleTick);
   if (includeResult) verification.result = verification.deterministic ? replayResult(bundle, replayed) : null;
   if (sampleTick !== undefined) {
-    verification.sample = verification.deterministic && replayed.sample ? replaySample(bundle, replayed.sample) : null;
+    verification.sample = verification.deterministic && replayed.sample ? replaySample(bundle.bundle_root, replayed.sample) : null;
     verification.sample_error = sampleError ?? (verification.sample ? null : 'SPATIAL_REPLAY_SAMPLE_UNAVAILABLE');
   }
   return verification;
@@ -537,6 +535,54 @@ export function replaySpatialReplayBundle(bundle) {
   const {verification, replayed} = evaluateSpatialReplayBundle(bundle, true);
   requireCondition(verification.valid, 'SPATIAL_REPLAY_BUNDLE_INVALID', verification);
   return replayResult(bundle, replayed);
+}
+
+export function createSpatialReplayCursor(bundle) {
+  const anchors = [];
+  const stateRoots = [];
+  const {verification} = evaluateSpatialReplayBundle(bundle, true, undefined, (snapshot, beforeRoot, checkpoint) => {
+    stateRoots.push(snapshot.stateRoot);
+    if (checkpoint) anchors.push({snapshot, beforeRoot});
+  });
+  requireCondition(verification.deterministic, 'SPATIAL_REPLAY_BUNDLE_INVALID', verification);
+  const bundleRoot = bundle.bundle_root;
+  const firstTick = bundle.initial_snapshot.tick;
+  const lastTick = bundle.final_snapshot.tick;
+  const checkpointEvery = bundle.checkpoint_every;
+  const options = clone(bundle.projection_options ?? {});
+  const commandsByTick = groupCommandsByTick(clone(bundle.commands));
+
+  function advanceTo(anchor, tick) {
+    let {snapshot, beforeRoot} = anchor;
+    if (snapshot.tick < tick) {
+      const world = SpatialEmbodimentWorld.fromSnapshot(snapshot);
+      for (let next = snapshot.tick + 1; next <= tick; next += 1) {
+        beforeRoot = snapshot.stateRoot;
+        snapshot = world.step(commandsByTick.get(next) ?? []).snapshot;
+      }
+    }
+    return {snapshot, beforeRoot};
+  }
+
+  function sampleAt(tick) {
+    requireCondition(Number.isSafeInteger(tick) && tick >= 0, 'SPATIAL_REPLAY_SAMPLE_TICK_INVALID', {tick});
+    requireCondition(tick >= firstTick && tick <= lastTick, 'SPATIAL_REPLAY_SAMPLE_TICK_OUT_OF_RANGE', {tick, firstTick, lastTick});
+    const offset = tick - firstTick;
+    const anchorIndex = tick === lastTick ? anchors.length - 1 : Math.floor(offset / checkpointEvery);
+    const stateRoot = stateRoots[offset];
+    const beforeStateRoot = offset === 0 ? null : stateRoots[offset - 1];
+    let {snapshot, beforeRoot} = advanceTo(anchors[anchorIndex], tick);
+    // Continue from the initial state if restoring a later checkpoint loses runtime state.
+    if (anchorIndex > 0 && (snapshot.stateRoot !== stateRoot || beforeRoot !== beforeStateRoot)) {
+      ({snapshot, beforeRoot} = advanceTo(anchors[0], tick));
+    }
+    requireCondition(snapshot.stateRoot === stateRoot && beforeRoot === beforeStateRoot,
+      'SPATIAL_REPLAY_SAMPLE_STATE_MISMATCH', {tick});
+    const projected = projection(snapshot, options);
+    const causal = beforeRoot === null ? null : spatialEmbodimentSnapshotToCausalDelta(snapshot, beforeRoot);
+    return replaySample(bundleRoot, {snapshot, projected, causal, beforeRoot});
+  }
+  return Object.freeze({bundleRoot, firstTick, lastTick, sampleAt});
 }
 
 export function createSpatialReplayBranch(bundle, {

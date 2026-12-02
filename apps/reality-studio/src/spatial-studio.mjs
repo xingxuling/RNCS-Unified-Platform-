@@ -24,6 +24,7 @@ import {
   compareSpatialReplayBranches,
   createSpatialReplayBranch,
   createSpatialReplayBundle,
+  createSpatialReplayCursor,
   verifySpatialReplayBranch,
   verifySpatialReplayBundle,
 } from '@taowind/reality-engine-session/spatial-replay';
@@ -173,6 +174,8 @@ function compileSpatialEditorFrame(editor, snapshot, {width=null,height=null,qua
 }
 
 export class SpatialStudioSession{
+  #replayCursor = null;
+
   constructor(workspace){
     const validation=validateSpatialWorkspace(workspace);if(!validation.valid)throw new StudioError('SPATIAL_WORKSPACE_INVALID','',validation);
     this.workspace=sealSpatialWorkspace(workspace);this.events=[];this.snapshots=[];this.resetRuntime();
@@ -301,6 +304,26 @@ export class SpatialStudioSession{
   createReplayBundle({ticks=1,commands=[],checkpointEvery=1,branchId=null,metadata={}}={}){const e=this.workspace.editor,position=e.camera.position_milli,rotation=e.camera.rotation_mdeg,startTick=this.lastSnapshot.tick,normalized=commands.map((command,index)=>({...deep(command),id:command.id??`studio-replay-command:${startTick+1}:${index+1}`,tick:command.tick??startTick+1})),bundle=createSpatialReplayBundle({initialSnapshot:this.lastSnapshot,commands:normalized,ticks,checkpointEvery,branchId:branchId??`branch:studio:${this.config.worldId}:${startTick}`,projectionOptions:{width:e.viewport.width,height:e.viewport.height,qualityTier:e.viewport.quality_tier,cameraPosition:[position.x/1000,position.y/1000,position.z/1000],cameraRotationDeg:[rotation.x/1000,rotation.y/1000,rotation.z/1000],includeContacts:e.show_contacts,includeSensoryEvents:e.show_sensory},metadata:{workspace_root:this.workspace.workspace_root,world_id:this.config.worldId,source_state_root:this.lastSnapshot.stateRoot,...deep(metadata)}});this.record('spatial.replay-bundle-created',{bundle_root:bundle.bundle_root,branch_id:bundle.branch_id,checkpoint_count:bundle.checkpoints.length});return bundle}
   createReplayBranch(bundle,options={}){const branch=createSpatialReplayBranch(bundle,options);this.record('spatial.replay-branch-created',{bundle_root:branch.bundle_root,parent_bundle_root:branch.parent_bundle_root,branch_id:branch.branch_id});return branch}
   verifyReplayBundle(bundle,options={}){return verifySpatialReplayBundle(bundle,options)}
+  openReplayBundle(bundle) {
+    const cursor = createSpatialReplayCursor(bundle);
+    this.#replayCursor = cursor;
+    return {bundle_root:cursor.bundleRoot, first_tick:cursor.firstTick, last_tick:cursor.lastTick};
+  }
+  #requireReplayBundle(bundleRoot) {
+    const cursor = this.#replayCursor;
+    if (cursor === null || cursor.bundleRoot !== bundleRoot) {
+      throw new StudioError('SPATIAL_REPLAY_BUNDLE_NOT_OPEN', '', {bundle_root:bundleRoot});
+    }
+    return cursor;
+  }
+  seekReplayBundle(bundleRoot, tick) {
+    return this.#requireReplayBundle(bundleRoot).sampleAt(tick);
+  }
+  closeReplayBundle(bundleRoot) {
+    this.#requireReplayBundle(bundleRoot);
+    this.#replayCursor = null;
+    return {bundle_root:bundleRoot, closed:true};
+  }
   verifyReplayBranch(parent,branch){return verifySpatialReplayBranch(parent,branch)}
   compareReplayBranches(left,right,options={}){const comparison=compareSpatialReplayBranches(left,right,options);this.record('spatial.replay-branches-compared',{comparison_root:comparison.comparison_root,...(comparison.tick===undefined?{}:{tick:comparison.tick}),same_state:comparison.same_state,same_frame:comparison.same_frame});return comparison}
   causalDelta(baseRealityRoot=this.config.reality?.realityRoot??'rfe:uncommitted'){return spatialEmbodimentSnapshotToCausalDelta(this.lastSnapshot,baseRealityRoot)}
