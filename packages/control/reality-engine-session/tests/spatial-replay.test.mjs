@@ -6,6 +6,7 @@ import {
   createSpatialReplayBundle,
   replaySpatialReplayBundle,
   verifySpatialReplayBundle,
+  verifySpatialReplayBranch,
 } from '../src/spatial-replay.mjs';
 import {
   createEngineProposalInput,
@@ -212,6 +213,14 @@ test('branches can fork and compare at exact ticks between archived checkpoints'
   assert.equal(branch.base_checkpoint_root, null);
   assert.equal(branch.metadata.parent_sample_tick, 2);
   assert.equal(branch.metadata.parent_sample_root, atTwo.sample_root);
+  const lineage = verifySpatialReplayBranch(parent, branch);
+  assert.equal(lineage.valid, true, lineage.errors.join(','));
+  assert.equal(lineage.parent_sample_root, atTwo.sample_root);
+  assert.equal(lineage.fork_tick, 2);
+  const differentParent = bundle({ticks:5,checkpointEvery:3,branchId:'branch:other'});
+  const wrongLineage = verifySpatialReplayBranch(differentParent, branch);
+  assert.equal(wrongLineage.valid, false);
+  assert.ok(wrongLineage.errors.includes('SPATIAL_REPLAY_BRANCH_PARENT_MISMATCH'));
   assert.deepEqual(parent, baseline);
 
   const common = compareSpatialReplayBranches(parent, branch, {atTick: 2});
@@ -232,6 +241,9 @@ test('branches can fork and compare at exact ticks between archived checkpoints'
   const exact = createSpatialReplayBranch(parent, {fromTick: 3});
   const checkpoint = createSpatialReplayBranch(parent, {fromCheckpoint: 0});
   assert.deepEqual(exact, checkpoint);
+  const checkpointLink = verifySpatialReplayBranch(parent, checkpoint);
+  assert.equal(checkpointLink.valid, true);
+  assert.equal(checkpointLink.parent_checkpoint_root, parent.checkpoints[0].checkpoint_root);
 });
 
 test('committed RNCS spatial sessions can export a verified replay branch without mutating authority', async () => {

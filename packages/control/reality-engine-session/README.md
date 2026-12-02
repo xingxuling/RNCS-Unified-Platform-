@@ -80,7 +80,8 @@ const comparison = compareSpatialReplayBranches(bundle, branch, {atTick: 16});
 
 Pass `fromTick` to branch at an exact tick, including ticks between
 checkpoints. The branch carries the verified parent sample root when its
-starting tick has no archived checkpoint.
+starting tick has no archived checkpoint. Call `verifySpatialReplayBranch(parent, branch)` when
+both archives are available to verify the recorded starting state and parent link.
 
 The replay bundle is a simulation artifact, not authority. Committing a
 selected branch still goes through the RNCS proposal, simulation, authority

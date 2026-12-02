@@ -587,6 +587,58 @@ export function createSpatialReplayBranch(bundle, {
   });
 }
 
+export function verifySpatialReplayBranch(parent, branch) {
+  const branchVerification = verifySpatialReplayBundle(branch);
+  const forkTick = branchVerification.valid ? branch.initial_snapshot.tick : undefined;
+  const sampledFork = branchVerification.valid && branch.base_checkpoint_root === null;
+  const parentVerification = verifySpatialReplayBundle(parent, {sampleTick: sampledFork ? forkTick : undefined});
+  const errors = [
+    ...parentVerification.errors.map(error => `PARENT:${error}`),
+    ...branchVerification.errors.map(error => `BRANCH:${error}`),
+  ];
+  let checkpointRoot = null;
+  let sampleRoot = null;
+  if (parentVerification.valid && branchVerification.valid) {
+    if (branch.parent_bundle_root !== parent.bundle_root || branch.metadata?.parent_branch_id !== parent.branch_id) {
+      errors.push('SPATIAL_REPLAY_BRANCH_PARENT_MISMATCH');
+    }
+    let anchorSnapshot;
+    if (sampledFork) {
+      const sample = parentVerification.sample;
+      if (!sample || branch.metadata?.parent_sample_tick !== forkTick || branch.metadata?.parent_sample_root !== sample.sample_root
+        || branch.metadata?.parent_checkpoint_root !== null) {
+        errors.push('SPATIAL_REPLAY_BRANCH_SAMPLE_MISMATCH');
+      } else {
+        sampleRoot = sample.sample_root;
+        anchorSnapshot = sample.snapshot;
+      }
+    } else {
+      const checkpoint = parent.checkpoints.find(item => item.checkpoint_root === branch.base_checkpoint_root);
+      if (!checkpoint || checkpoint.tick !== forkTick || branch.metadata?.parent_checkpoint_root !== checkpoint.checkpoint_root) {
+        errors.push('SPATIAL_REPLAY_BRANCH_CHECKPOINT_MISMATCH');
+      } else {
+        checkpointRoot = checkpoint.checkpoint_root;
+        anchorSnapshot = checkpoint.snapshot;
+      }
+    }
+    if (anchorSnapshot && (anchorSnapshot.stateRoot !== branch.initial_snapshot.stateRoot
+      || anchorSnapshot.worldId !== branch.initial_snapshot.worldId)) {
+      errors.push('SPATIAL_REPLAY_BRANCH_INITIAL_STATE_MISMATCH');
+    }
+  }
+  const payload = {
+    format: 'rncs.spatial-replay-branch-verification.v0.1',
+    parent_bundle_root: isRoot(parentVerification.bundle_root) ? parentVerification.bundle_root : null,
+    branch_bundle_root: isRoot(branchVerification.bundle_root) ? branchVerification.bundle_root : null,
+    fork_tick: forkTick ?? null,
+    parent_checkpoint_root: checkpointRoot,
+    parent_sample_root: sampleRoot,
+    valid: errors.length === 0,
+    errors,
+  };
+  return {...payload, verification_root: canonicalRoot(payload)};
+}
+
 export function compareSpatialReplayBranches(left, right, {atTick} = {}) {
   const leftVerification = verifySpatialReplayBundle(left, {sampleTick: atTick});
   const rightVerification = verifySpatialReplayBundle(right, {sampleTick: atTick});
