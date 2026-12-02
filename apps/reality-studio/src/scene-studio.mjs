@@ -367,7 +367,7 @@ export class UnifiedManufacturingSession{
     const scene=activeScene(this.project),tilemap=this.activeTileMap();if(!tilemap)throw new StudioError('SCENE_TILEMAP_REQUIRED');
     const pos=id=>this.navigation.positions[id]??findNode(this.project,id)?.node?.transform;
     const a=startNodeId?pos(startNodeId):start,b=endNodeId?pos(endNodeId):end;if(!a||!b)throw new StudioError('NAVIGATION_ENDPOINT_REQUIRED');
-    const nav=compileSceneNavigation(scene,{positions:this.navigation.positions,excludeNodeIds:[...excludeNodeIds,...[startNodeId,endNodeId].filter(Boolean)],allowDiagonal});
+    const nav=compileSceneNavigation(scene,{tilemapId:tilemap.tilemap_id,positions:this.navigation.positions,excludeNodeIds:[...excludeNodeIds,...[startNodeId,endNodeId].filter(Boolean)],allowDiagonal});
     let path=findPath(nav.grid,worldToCell(tilemap,a.x,a.y),worldToCell(tilemap,b.x,b.y),{allowDiagonal});if(smooth)path=smoothPath(nav.grid,path);const points=pathWorldPoints(tilemap,path);this.navigation.queries++;const id=`path:${this.navigation.queries}`;this.navigation.paths[id]={path_id:id,...deep(path),world_points:points,start_node_id:startNodeId,end_node_id:endNodeId};this.navigation.last_receipt=navigationReceipt({sceneId:scene.scene_id,tilemap,grid:nav.grid,paths:[path],agents:Object.entries(this.navigation.targets).map(([node_id,t])=>({node_id,target:t}))});this.record('navigation.path-queried',{path_id:id,status:path.status,cells:path.cells.length,cost:path.cost});return{id,path:this.navigation.paths[id],grid_root:nav.grid.navigation_root,receipt:this.navigation.last_receipt};
   }
   setNavigationTarget({nodeId,x,y,speedMilli=null,allowDiagonal=false}={}){const found=findNode(this.project,nodeId);if(!found)throw new StudioError('NODE_NOT_FOUND',nodeId);const current=this.navigation.positions[nodeId]??{x:found.node.transform.x,y:found.node.transform.y,status:'idle',speed_milli:2400};if(speedMilli!==null)current.speed_milli=Math.max(100,Math.round(speedMilli));this.navigation.positions[nodeId]=current;this.navigation.targets[nodeId]={x:Math.round(x),y:Math.round(y),allow_diagonal:Boolean(allowDiagonal),path_id:null,waypoint:0};current.status='pathing';this.record('navigation.target-set',{node_id:nodeId,target:this.navigation.targets[nodeId]});return this.inspect();}
@@ -384,14 +384,31 @@ export class UnifiedManufacturingSession{
       }
       const points=cached?.world_points??[];
       if(cached?.status!=='ok'||points.length<1){p.status='blocked';this.navigation.positions[nodeId]=p;continue;}
-      while(target.waypoint<points.length-1&&Math.hypot(points[target.waypoint].x-p.x,points[target.waypoint].y-p.y)<=2)target.waypoint++;
-      const next=points[target.waypoint]??target,dx=next.x-p.x,dy=next.y-p.y,dist=Math.hypot(dx,dy),step=Math.max(1,Math.floor((p.speed_milli??2400)/1000));
-      if(dist<=step){p.x=next.x;p.y=next.y;if(target.waypoint<points.length-1)target.waypoint++;}
-      else{p.x=Math.round(p.x+dx/dist*step);p.y=Math.round(p.y+dy/dist*step)}
-      if(Math.hypot(target.x-p.x,target.y-p.y)<=Math.max(2,step)){p.x=target.x;p.y=target.y;p.status='arrived';delete this.navigation.targets[nodeId];this.record('navigation.arrived',{node_id:nodeId,x:p.x,y:p.y});}else p.status='moving';
+      const requestedCell=worldToCell(tilemap,target.x,target.y);
+      const exactGoal=requestedCell.x===cached.end.x&&requestedCell.y===cached.end.y;
+      const destination=exactGoal?target:points.at(-1);
+      if(points.length===1){
+        const currentCell=worldToCell(tilemap,p.x,p.y);
+        if(currentCell.x===cached.end.x&&currentCell.y===cached.end.y)target.waypoint=1;
+      }
+      while(target.waypoint<points.length&&points[target.waypoint].x===p.x&&points[target.waypoint].y===p.y)target.waypoint++;
+      const next=points[target.waypoint]??destination;
+      const dx=next.x-p.x,dy=next.y-p.y,dist=Math.hypot(dx,dy),step=Math.max(1,Math.floor((p.speed_milli??2400)/1000));
+      if(dist<=step){
+        p.x=next.x;p.y=next.y;
+        if(target.waypoint<points.length)target.waypoint++;
+      }else{
+        p.x=Math.round(p.x+dx/dist*step);p.y=Math.round(p.y+dy/dist*step);
+      }
+      const finished=target.waypoint>=points.length&&p.x===destination.x&&p.y===destination.y;
+      p.status=finished?(exactGoal?'arrived':'blocked'):'moving';
+      if(p.status==='arrived'){
+        delete this.navigation.targets[nodeId];
+        this.record('navigation.arrived',{node_id:nodeId,x:p.x,y:p.y});
+      }
       this.navigation.positions[nodeId]=p;
     }
-    const tile=this.activeTileMap(),nav=compileSceneNavigation(scene,{positions:this.navigation.positions,excludeNodeIds:Object.keys(this.navigation.positions)});this.navigation.last_receipt=navigationReceipt({sceneId:scene.scene_id,tilemap:tile,grid:nav.grid,paths:Object.values(this.navigation.paths),agents:Object.entries(this.navigation.positions).map(([node_id,p])=>({node_id,...p,target:this.navigation.targets[node_id]??null}))});
+    const nav=compileSceneNavigation(scene,{tilemapId:tilemap.tilemap_id,positions:this.navigation.positions,excludeNodeIds:Object.keys(this.navigation.positions)});this.navigation.last_receipt=navigationReceipt({sceneId:scene.scene_id,tilemap,grid:nav.grid,paths:Object.values(this.navigation.paths),agents:Object.entries(this.navigation.positions).map(([node_id,p])=>({node_id,...p,target:this.navigation.targets[node_id]??null}))});
   }
   addAssetNode({assetId,x=160,y=160,name=null,bindEntity=true,nodeId=null,entityId=null}={}){
     const asset=this.project.assets.registry[assetId];if(!asset)throw new StudioError('ASSET_NOT_FOUND',assetId);
@@ -608,7 +625,8 @@ export class UnifiedManufacturingSession{
      const gpu=this.compileGPUFrame({serialized:true});const spatial=this.spatial.exportArtifacts();const runtimeTimeline=this.timelineView(),runtimeReplay=this.replayRuntime({verify:true}),networkCompilation=this.project.network?this.networkCompile():null;
     const assetLedger=this.assetLedger({strictFiles:false});const assetDatabase=seal({format:ASSET_DATABASE_FORMAT,version:ASSET_DATABASE_VERSION,project_root:this.project.project_root,cache_namespace:this.project.assets.database?.cache_namespace??'content-addressed',profiles:deep(this.project.assets.database?.profiles??['runtime']),source_root_ids:deep(this.project.assets.database?.source_root_ids??[]),last_plan_root:this.project.assets.database?.last_plan_root??null,last_sync_root:this.project.assets.database?.last_sync_root??null,asset_count:this.project.assets.order.length},'database_root');const assetManifest=seal({format:'reality-studio.asset-manifest.v1.3',assets:this.project.assets.order.map(id=>this.project.assets.registry[id]),asset_ledger_root:assetLedger.ledger_root,asset_database_root:assetDatabase.database_root,dependency_graph_root:assetLedger.dependency_graph.graph_root,audit_root:assetLedger.audit.audit_root,project_root:this.project.project_root},'manifest_root');
      const gateway=seal({format:'reality-one.runtime-manifest.v0.3',runtime_id:'rncs.reality-studio-unified-world',version:STUDIO_VERSION,entry:'runtime/project.json',capabilities:['scene.instantiate','asset.resolve','behavior.execute','behavior.live-update.propose','behavior.live-update.simulate','behavior.live-update.authorize','behavior.live-update.commit','projection.render','gpu.viewport','gpu.frame-evidence','ui.layout','ui.focus','input.actions','input.gamepad','input.touch','runtime.timeline','runtime.replay','runtime.seek','runtime.checkpoint','sequence.timeline','sequence.animation','sequence.audio','sequence.authority','audio.target-binding','audio.target-spatial-policy','spatial.body.edit','spatial.character.control','spatial.joint.edit','spatial.simulate','spatial.audio-events','spatial.haptic-events','spatial.vsr-project','network.player-slot.bind','network.world.compile'],dependencies:['rncs.behavior@^0.1.0','rncs.rsr@^0.5.0','rncs.vsr@^0.4.0','rncs.network@^0.2.0']},'manifest_root');
-    const nav=this.activeTileMap()?compileSceneNavigation(activeScene(this.project),{positions:this.navigation.positions,excludeNodeIds:Object.keys(this.navigation.positions)}):null;
+    const tilemap=this.activeTileMap();
+    const nav=tilemap?compileSceneNavigation(activeScene(this.project),{tilemapId:tilemap.tilemap_id,positions:this.navigation.positions,excludeNodeIds:Object.keys(this.navigation.positions)}):null;
     const tilemapManifest=nav?seal({format:'reality-studio.tilemap-navigation-manifest.v1.1',version:TILEMAP_VERSION,project_root:this.project.project_root,tilemap:deep(nav.tilemap),collision:deep(nav.collision),navigation_grid:deep(nav.grid),receipt:deep(this.navigation.last_receipt)},'manifest_root'):null;
     const uiLayout=this.compileUILayout(),uiInputManifest=compileUIInputManifest({projectRoot:this.project.project_root,tree:this.activeUITree(),profile:this.activeInputProfile(),layout:uiLayout});
      const liveUpdateManifest=this.liveUpdateManifest();

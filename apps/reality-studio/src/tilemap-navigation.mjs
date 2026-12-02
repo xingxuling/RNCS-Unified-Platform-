@@ -225,8 +225,13 @@ export function collectDynamicObstacles(scene,{positions={},excludeNodeIds=[]}={
   const excluded=new Set(excludeNodeIds),out=[];for(const n of scene.nodes??[]){if(excluded.has(n.node_id)||n.visible===false)continue;const tags=n.components?.tags??[],explicit=n.components?.navigation_obstacle;if(explicit===false)continue;if(!explicit&&!tags.includes('navigation-obstacle')&&!n.components?.collider)continue;out.push({node_id:n.node_id,obstacle_id:`node:${n.node_id}`,bounds:nodeBounds(n,positions[n.node_id])});}return out;
 }
 
-export function compileSceneNavigation(scene,{positions={},excludeNodeIds=[],allowDiagonal=false}={}){
-  const tilemap=scene.tilemaps?.[0];if(!tilemap)throw new StudioError('SCENE_TILEMAP_REQUIRED');const dynamic=collectDynamicObstacles(scene,{positions,excludeNodeIds});const grid=compileNavigationGrid(tilemap,{dynamicObstacles:dynamic,allowDiagonal});const collision=compileCollisionShapes(tilemap);return{tilemap,grid,collision,dynamic};
+export function compileSceneNavigation(scene,{tilemapId,positions={},excludeNodeIds=[],allowDiagonal=false}={}){
+  const tilemap=tilemapId===undefined?scene.tilemaps?.[0]:scene.tilemaps?.find(item=>item.tilemap_id===tilemapId);
+  if(!tilemap)throw new StudioError('SCENE_TILEMAP_REQUIRED');
+  const dynamic=collectDynamicObstacles(scene,{positions,excludeNodeIds});
+  const grid=compileNavigationGrid(tilemap,{dynamicObstacles:dynamic,allowDiagonal});
+  const collision=compileCollisionShapes(tilemap);
+  return {tilemap,grid,collision,dynamic};
 }
 
 export function pathWorldPoints(tilemap,path){return(path.cells??[]).map(c=>cellToWorld(tilemap,c.x,c.y));}
