@@ -176,13 +176,49 @@ export function findPath(grid,start,end,options={}){
   return seal({format:'reality-studio.navigation-path.v1.1',...searchNavigationGrid(grid,start,end,options)},'path_root');
 }
 
-function lineWalkable(grid,a,b){
-  let x0=a.x,y0=a.y,x1=b.x,y1=b.y,dx=Math.abs(x1-x0),sx=x0<x1?1:-1,dy=-Math.abs(y1-y0),sy=y0<y1?1:-1,err=dx+dy;
-  while(true){if(!inBounds(x0,y0,grid.width,grid.height)||!grid.walkable[idx(x0,y0,grid.width)])return false;if(x0===x1&&y0===y1)return true;const e2=2*err;if(e2>=dy){err+=dy;x0+=sx}if(e2<=dx){err+=dx;y0+=sy}}
+function segmentTravelCost(grid,start,end,limit=Infinity){
+  const dx=Math.abs(end.x-start.x),dy=Math.abs(end.y-start.y);
+  const stepX=Math.sign(end.x-start.x),stepY=Math.sign(end.y-start.y),length=Math.hypot(dx,dy);
+  const walkable=(x,y)=>inBounds(x,y,grid.width,grid.height)&&grid.walkable[idx(x,y,grid.width)];
+  let {x,y}=start,travel=0,weight=0,crossedX=0,crossedY=0;
+  if(!walkable(x,y))return Infinity;
+  while(x!==end.x||y!==end.y){
+    const nextX=crossedX<dx?(crossedX+0.5)/dx:Infinity;
+    const nextY=crossedY<dy?(crossedY+0.5)/dy:Infinity;
+    const boundary=Math.min(nextX,nextY);
+    weight+=(boundary-travel)*grid.costs[idx(x,y,grid.width)];
+    if(weight*length>limit)return Infinity;
+    // A segment through a grid corner obeys the same side-cell rule as a diagonal step.
+    if(nextX===nextY&&(!walkable(x+stepX,y)||!walkable(x,y+stepY)))return Infinity;
+    if(nextX<=nextY){x+=stepX;crossedX++;}
+    if(nextY<=nextX){y+=stepY;crossedY++;}
+    if(!walkable(x,y))return Infinity;
+    travel=boundary;
+  }
+  return (weight+(1-travel)*grid.costs[idx(x,y,grid.width)])*length;
 }
+
 export function smoothPath(grid,path){
-  if(path.status!=='ok'||path.cells.length<3)return path;const cells=[path.cells[0]];let i=0;while(i<path.cells.length-1){let j=path.cells.length-1;while(j>i+1&&!lineWalkable(grid,path.cells[i],path.cells[j]))j--;cells.push(path.cells[j]);i=j;}
-  const out=deep(path);delete out.path_root;out.cells=cells;out.smoothed=true;out.original_cell_count=path.cells.length;return seal(out,'path_root');
+  if(path.status!=='ok'||path.cells.length<3)return path;
+  const prefix=[0];
+  for(let i=1;i<path.cells.length;i++){
+    const cost=segmentTravelCost(grid,path.cells[i-1],path.cells[i]);
+    if(!Number.isFinite(cost))return path;
+    prefix.push(prefix[i-1]+cost);
+  }
+  const cells=[path.cells[0]];
+  for(let start=0;start<path.cells.length-1;){
+    let end=path.cells.length-1;
+    for(;end>start+1;end--){
+      const budget=prefix[end]-prefix[start];
+      const limit=budget+Math.max(1,budget)*1e-12;
+      if(segmentTravelCost(grid,path.cells[start],path.cells[end],limit)<=limit)break;
+    }
+    cells.push(path.cells[end]);
+    start=end;
+  }
+  const out={...path,cells,smoothed:true,original_cell_count:path.original_cell_count??path.cells.length};
+  return seal(out,'path_root');
 }
 
 export function collectDynamicObstacles(scene,{positions={},excludeNodeIds=[]}={}){

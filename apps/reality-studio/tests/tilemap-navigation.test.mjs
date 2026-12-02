@@ -39,6 +39,31 @@ test('diagonal search finds the cheapest route even on unit-cost terrain',()=>{
   assert.equal(findPath(grid,start,end,{allowDiagonal:false}).cost,60);
 });
 test('path smoothing removes unnecessary turns',()=>{const t=generateFrostTrialTileMap(),g=compileNavigationGrid(t),a=findPath(g,worldToCell(t,72,272),worldToCell(t,568,224)),b=smoothPath(g,a);assert.equal(b.status,'ok');assert.ok(b.cells.length<a.cells.length);assert.equal(b.original_cell_count,a.cells.length)});
+test('path smoothing preserves clearance at corners and through crossed cells',()=>{
+  const tilemap=setTile(createTileMap({width:3,height:3}),{layerId:'layer:navigation',x:1,y:0,tileId:2});
+  const grid=compileNavigationGrid(tilemap,{allowDiagonal:true});
+  const start={x:0,y:0};
+  for(const end of [{x:2,y:1},{x:2,y:2}]){
+    const route=findPath(grid,start,end);
+    assert.equal(route.status,'ok');
+    const smoothed=smoothPath(grid,route);
+    assert.ok(smoothed.cells.length>2,JSON.stringify(smoothed.cells));
+    assert.equal(smoothed.cost,route.cost);
+    assert.deepEqual(smoothed.cells[0],start);
+    assert.deepEqual(smoothed.cells.at(-1),end);
+  }
+});
+test('path smoothing keeps a cheaper detour around expensive terrain',()=>{
+  const tilemap=setTile(createTileMap({width:5,height:3}),{layerId:'layer:navigation',x:2,y:1,tileId:5});
+  const grid=compileNavigationGrid(tilemap,{allowDiagonal:true});
+  const route=findPath(grid,{x:0,y:1},{x:4,y:1});
+  const smoothed=smoothPath(grid,route);
+  assert.equal(route.status,'ok');
+  assert.ok(smoothed.cells.length>2);
+  assert.ok(smoothed.cells.length<route.cells.length);
+  assert.equal(smoothed.cost,route.cost);
+  assert.equal(smoothPath(grid,smoothed).path_root,smoothed.path_root);
+});
 test('unreachable map returns explicit status',()=>{let t=createTileMap({width:5,height:5});t=paintRect(t,{layerId:'layer:navigation',x0:0,y0:0,x1:4,y1:4,tileId:2});const g=compileNavigationGrid(t),p=findPath(g,{x:1,y:1},{x:3,y:3});assert.equal(p.status,'unreachable');assert.equal(p.cells.length,0)});
 test('dynamic obstacle blocks navigation cells',()=>{const t=createTileMap({width:10,height:10}),a=compileNavigationGrid(t),b=compileNavigationGrid(t,{dynamicObstacles:[{obstacle_id:'crate',x:32,y:32,width:32,height:32}]});assert.ok(a.walkable.filter(Boolean).length>b.walkable.filter(Boolean).length);assert.equal(b.dynamic_obstacles[0].obstacle_id,'crate')});
 test('dynamic obstacles outside the map do not leave phantom blocked border cells',()=>{
