@@ -52,6 +52,8 @@
   let seeking = false;
   let pendingTick = null;
   let closing = Promise.resolve();
+  let renderer = null;
+  let useWorker = typeof Worker === 'function';
 
   function showStatus(message, failed = false) {
     status.textContent = message;
@@ -75,15 +77,40 @@
     nextButton.disabled = opening || tick >= mounted.last_tick;
   }
 
-  function showSample(sample, viewport) {
-    const render = window.VSRSpatial3D.renderSpatialReferencePixels(sample.scene, viewport);
-    if (render.framePlan.frameRoot !== sample.frame_root) throw new Error('SPATIAL_REPLAY_FRAME_MISMATCH');
+  async function renderReference(scene, viewport) {
+    if (useWorker) {
+      let frame;
+      try {
+        renderer ??= new Worker('spatial-replay-renderer.js');
+        frame = await new Promise((resolve, reject) => {
+          renderer.onmessage = event => resolve(event.data);
+          renderer.onerror = reject;
+          renderer.onmessageerror = reject;
+          renderer.postMessage({scene, viewport});
+        });
+      } catch {
+        renderer?.terminate();
+        renderer = null;
+        useWorker = false;
+      }
+      if (frame) {
+        if (frame.error) throw new Error(frame.error);
+        return {...frame, backend:'worker'};
+      }
+    }
+    const {width, height, pixels, pixelRoot, framePlan} = window.VSRSpatial3D.renderSpatialReferencePixels(scene, viewport);
+    return {width, height, pixels, pixelRoot, frameRoot:framePlan.frameRoot, backend:'main-thread'};
+  }
+
+  function showSample(sample, render) {
+    if (render.frameRoot !== sample.frame_root) throw new Error('SPATIAL_REPLAY_FRAME_MISMATCH');
     canvas.width = render.width;
     canvas.height = render.height;
     const rgba = new Uint8ClampedArray(render.pixels.buffer, render.pixels.byteOffset, render.pixels.byteLength);
     context.putImageData(new ImageData(rgba, render.width, render.height), 0, 0);
     canvas.dataset.tick = sample.tick;
     canvas.dataset.pixelRoot = render.pixelRoot;
+    canvas.dataset.renderBackend = render.backend;
     find('[data-bundle]').textContent = sample.bundle_root;
     find('[data-state]').textContent = sample.state_root;
     find('[data-frame]').textContent = sample.frame_root;
@@ -105,19 +132,21 @@
       const active = mounted;
       const wanted = pendingTick;
       pendingTick = null;
+      const stillCurrent = () => mounted === active && !opening && pendingTick === null;
       showStatus(`正在读取第 ${wanted} 刻…`);
       try {
         const result = await request(active.sessionId, 'spatial-replay-seek', {
           bundle_root:active.bundle_root, tick:wanted,
         });
-        if (mounted === active && !opening && pendingTick === null) {
+        if (stillCurrent()) {
           if (result.bundle_root !== active.bundle_root || result.tick !== wanted) {
             throw new Error('SPATIAL_REPLAY_SAMPLE_MISMATCH');
           }
-          showSample(result, active.viewport);
+          const render = await renderReference(result.scene, active.viewport);
+          if (stillCurrent()) showSample(result, render);
         }
       } catch (error) {
-        if (mounted === active && !opening && pendingTick === null) {
+        if (stillCurrent()) {
           if (!preview.hidden) updateTimeline(Number(canvas.dataset.tick));
           showStatus(`回放读取失败 · ${error.message}`, true);
         }
