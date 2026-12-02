@@ -5,9 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import test from 'node:test';
+import {verifySpatialReplayBundle} from '@taowind/reality-engine-session/spatial-replay';
 import {createStudioNetworkWorld} from '../../../examples/studio-authored-network-world-v03/project.mjs';
 import {buildProject, verifyBuild, verifyTarget} from '../src/builder.mjs';
-import {readJson, seal, writeJson} from '../src/canonical.mjs';
+import {readJson, rootHash, seal, writeJson} from '../src/canonical.mjs';
 import {RCL_SPATIAL_LOWERING_FILE} from '../src/rcl-spatial-replay.mjs';
 
 const cli = fileURLToPath(new URL('../src/cli.mjs', import.meta.url));
@@ -117,4 +118,48 @@ test('the Build CLI binds native RCL to the Studio world and carries it into off
   writeJson(project, session.project);
   assert.throws(() => buildProject(request), error => error.code === 'BUILD_RCL_SPATIAL_TARGET_MISMATCH');
   assert.equal(verifyBuild(out).valid, true);
+});
+
+test('the Build CLI binds native RCL to an independently verified tick in a sparse archive',t=>{
+  const workspace=fs.mkdtempSync(path.join(os.tmpdir(),'reality-build-rcl-archive-'));
+  t.after(()=>fs.rmSync(workspace,{recursive:true,force:true}));
+  const {session}=createStudioNetworkWorld();
+  const archive=session.spatial.createReplayBundle({ticks:4,checkpointEvery:3});
+  const sample=verifySpatialReplayBundle(archive,{sampleTick:2}).sample;
+  assert.deepEqual(archive.checkpoints.map(item=>item.tick),[3,4]);
+  const archiveFile=path.join(workspace,'parent.json');
+  const sourceFile=path.join(workspace,'next.rcl');
+  writeJson(archiveFile,archive);
+  fs.writeFileSync(sourceFile,`reality ArchiveTeleport {
+    facet rncs.world.world_id : Text = "${sample.snapshot.worldId}"
+    facet rncs.spatial.command.place.id : Text = "command:archive-place"
+    facet rncs.spatial.command.place.type : Text = "teleport"
+    facet rncs.spatial.command.place.tick : Number = 3
+    facet rncs.spatial.command.place.body_id : Text = "pillar"
+    facet rncs.spatial.command.place.position_x : Number = -1500
+    facet rncs.spatial.command.place.position_y : Number = 1200
+    facet rncs.spatial.command.place.position_z : Number = 850
+  }`);
+  const run=(...flags)=>spawnSync(process.execPath,[cli,'compile-rcl-spatial','--archive',archiveFile,
+    '--source',sourceFile,...flags],{cwd:workspace,encoding:'utf8'});
+  const compiled=run('--sample-tick','2');
+  assert.equal(compiled.status,0,compiled.stderr);
+  const lowering=JSON.parse(compiled.stdout);
+  assert.equal(lowering.kernel_command_batch.tick,2);
+  assert.equal(lowering.kernel_command_batch.generation_root,rootHash(sample.snapshot));
+  assert.equal(lowering.commands[0].tick,3);
+  const error=(flags,code)=>{
+    const attempt=run(...flags);
+    assert.equal(attempt.status,1,attempt.stdout);
+    const diagnostic=JSON.parse(attempt.stderr);
+    assert.equal(diagnostic.code,code);
+    return diagnostic;
+  };
+  error([], 'BUILD_RCL_SPATIAL_SAMPLE_TICK_INVALID');
+  error(['--sample-tick','5'],'BUILD_RCL_SPATIAL_SAMPLE_UNAVAILABLE');
+  error(['--sample-tick','2','--project','unused.json'],'BUILD_RCL_SPATIAL_SOURCE_CONFLICT');
+  assert.match(error(['--sample-tick','3'],'ERROR').message,/RCL_RSR_SPATIAL_TARGET_COMMAND_ALREADY_DUE/);
+  archive.initial_snapshot.bodies[0].position.x+=1;
+  writeJson(archiveFile,archive);
+  error(['--sample-tick','2'],'BUILD_RCL_SPATIAL_ARCHIVE_INVALID');
 });
