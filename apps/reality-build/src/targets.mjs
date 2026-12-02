@@ -293,7 +293,10 @@ if(req.method==='POST'&&u.pathname==='/network/authority/tick'){const input=awai
 if(req.method==='GET'&&u.pathname==='/network/authority/snapshot'){await ensureNetworkAuthoritySession();return serveAuthoritySnapshot(req,res);}
 if(req.method==='GET'&&u.pathname==='/network/authority/delta'){
   const ticks=u.searchParams.getAll('base_tick'),roots=u.searchParams.getAll('base_state_root');
-  if(ticks.length===0&&roots.length===0){
+  const representations=u.searchParams.getAll('representation');
+  if(representations.length>1||(representations.length===1&&representations[0]!=='rsr'))return send(res,400,{error:'NETWORK_DELTA_REPRESENTATION_INVALID'});
+  const compact=representations.length===1;
+  if(ticks.length===0&&roots.length===0&&!compact){
     await ensureNetworkAuthoritySession();
     return send(res,200,networkRuntime.pullDelta({sessionId:networkAuthoritySessionId}));
   }
@@ -301,7 +304,7 @@ if(req.method==='GET'&&u.pathname==='/network/authority/delta'){
   if(ticks.length!==1||roots.length!==1||!/^(0|[1-9][0-9]*)$/.test(ticks[0])||!Number.isSafeInteger(baseTick)
     ||!/^fnv1a64:[a-f0-9]{16}$/.test(baseStateRoot))return send(res,400,{error:'NETWORK_DELTA_BASE_INVALID'});
   await ensureNetworkAuthoritySession();
-  const delta=networkRuntime.pullDeltaFrom({sessionId:networkAuthoritySessionId,baseTick,baseStateRoot});
+  const delta=networkRuntime.pullDeltaFrom({sessionId:networkAuthoritySessionId,baseTick,baseStateRoot,compact});
   return delta?send(res,200,delta):send(res,409,{error:'NETWORK_DELTA_BASE_UNAVAILABLE'});
 }
 if(req.method==='POST'&&u.pathname==='/network/authority/checkpoint'){await ensureNetworkAuthoritySession();const store=requireNetworkCheckpointStore(),checkpoint=networkRuntime.createCheckpoint({sessionId:networkAuthoritySessionId}),receipt=await store.save(checkpoint);return send(res,200,{status:'COMMITTED_CANDIDATE',checkpointRoot:checkpoint.checkpointRoot,tick:checkpoint.tick,receipt});}

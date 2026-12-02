@@ -6,7 +6,7 @@ import path from 'node:path';
 import { execFileSync, fork, spawn } from 'node:child_process';
 import test from 'node:test';
 import { createStudioNetworkWorld } from '../../../examples/studio-authored-network-world-v03/project.mjs';
-import { FORMATS, hash, HttpAuthorityClient, NETWORK_PROTOCOL, RealityNetworkRuntime } from '@taowind/reality-network-runtime';
+import { FORMATS, hash, HttpAuthorityClient, NETWORK_PROTOCOL, RealityNetworkRuntime, verifyRsrDeltaEnvelope } from '@taowind/reality-network-runtime';
 import { buildProject, verifyBuild, verifyTarget } from '../src/builder.mjs';
 import { readJson, rootHash, seal, sha256File, verifySeal, writeJson } from '../src/canonical.mjs';
 import { createHeadlessAuthorityLifecycle } from '../src/targets.mjs';
@@ -404,12 +404,25 @@ test('Reality Build boots a bundled headless target outside the workspace and re
     assert.equal(gap.previousRoot, authorityTick.snapshot.stateRoot);
     assert.equal(gap.stateRoot, idleBatch.snapshot.stateRoot);
     assert.equal(gap.serverReceiptRoot, idleBatch.receipt.networkReceiptRoot);
+    const compact = await requestJson(`${deltaUrl}?${deltaQuery(authorityTick.tick, authorityTick.snapshot.stateRoot)}&representation=rsr`);
+    assert.equal(compact.format,FORMATS.rsrDelta);
+    assert.equal(verifyRsrDeltaEnvelope(compact),true);
+    assert.deepEqual(compact.rsrDelta,gap.rsrDelta);
+    assert.equal(compact.serverReceiptRoot,gap.serverReceiptRoot);
+    assert.equal(Object.hasOwn(compact,'changedBodies'),false);
+    assert.ok(JSON.stringify(compact).length<JSON.stringify(gap).length);
     const adjacent = await requestJson(`${deltaUrl}?${deltaQuery(idleBatch.delta.rsrDelta.fromTick, idleBatch.delta.previousRoot)}`);
     assert.deepEqual(adjacent, idleBatch.delta);
+    const compactAdjacent = await requestJson(`${deltaUrl}?${deltaQuery(idleBatch.delta.rsrDelta.fromTick, idleBatch.delta.previousRoot)}&representation=rsr`);
+    assert.deepEqual(compactAdjacent.rsrDelta,adjacent.rsrDelta);
+    assert.equal(verifyRsrDeltaEnvelope(compactAdjacent),true);
+    const unknownRepresentation = await fetch(`${deltaUrl}?${deltaQuery(authorityTick.tick, authorityTick.snapshot.stateRoot)}&representation=unknown`);
+    assert.equal(unknownRepresentation.status,400);
+    assert.equal((await unknownRepresentation.json()).error,'NETWORK_DELTA_REPRESENTATION_INVALID');
     const mismatch = await fetch(`${deltaUrl}?${deltaQuery(authorityTick.tick, idleBatch.snapshot.stateRoot)}`);
     assert.equal(mismatch.status, 409);
     assert.equal((await mismatch.json()).error, 'NETWORK_DELTA_BASE_UNAVAILABLE');
-    for (const query of ['base_tick=0', 'base_state_root=fnv1a64:0000000000000000',
+    for (const query of ['representation=rsr','base_tick=0', 'base_state_root=fnv1a64:0000000000000000',
       'base_tick=0&base_tick=0&base_state_root=fnv1a64:0000000000000000',
       `${deltaQuery('9007199254740992', authorityTick.snapshot.stateRoot)}`]) {
       const invalid = await fetch(`${deltaUrl}?${query}`);

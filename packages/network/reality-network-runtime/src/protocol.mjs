@@ -3,6 +3,8 @@ import {
   createAuthoritativeStateDelta,
   createAuthoritativeStateFrame,
   projectAuthoritativeBodies,
+  RSR_AUTHORITY_DELTA_FORMAT,
+  RSR_AUTHORITY_PROTOCOL,
   verifyAuthoritativeStateDelta,
   verifyAuthoritativeStateFrame,
 } from '@taowind/reality-simulation-runtime/network-reconciliation';
@@ -12,7 +14,7 @@ export const NETWORK_PROTOCOL = 'rncs.network-runtime.v0.2';
 export const NETWORK_RUNTIME_ID = 'rncs.network';
 export const FORMATS = Object.freeze({
   session: 'network.session.v0.2', input: 'network.input.v0.2', snapshot: 'network.snapshot.v0.2',
-  delta: 'network.delta.v0.2', ack: 'network.ack.v0.2', correction: 'network.correction.v0.2',
+  delta: 'network.delta.v0.2', rsrDelta: 'network.delta.rsr.v0.1', ack: 'network.ack.v0.2', correction: 'network.correction.v0.2',
   receipt: 'network.receipt.v0.2', recovery: 'network.recovery.v0.2', rejection: 'network.input-rejection-receipt.v0.2',
   checkpoint: 'network.session-checkpoint.v0.1'
 });
@@ -54,7 +56,26 @@ export function makeSnapshotPacket(sessionId, snapshot, receiptRoot = '0'.repeat
   return {...base, snapshotRoot: hash(base)};
 }
 
-export function makeDeltaPacket(sessionId, previousSnapshot, snapshot, receiptRoot = '0'.repeat(64)) {
+export function makeRsrDeltaPacket({sessionId,tick,worldId,stepHz,stateRoot,previousRoot,serverReceiptRoot,rsrDelta}) {
+  const base = {
+    format:FORMATS.rsrDelta, protocol:NETWORK_PROTOCOL, sessionId, tick, worldId, stepHz,
+    fullSnapshot:false, stateRoot, previousRoot, serverReceiptRoot,
+    rsrAuthorityProtocol:rsrDelta.protocol, rsrDelta:clone(rsrDelta),
+  };
+  return {...base, deltaRoot:hash(base)};
+}
+
+export function verifyRsrDeltaEnvelope(packet) {
+  const delta = packet?.rsrDelta;
+  if (packet?.format !== FORMATS.rsrDelta || packet.protocol !== NETWORK_PROTOCOL || packet.fullSnapshot !== false
+    || delta?.format !== RSR_AUTHORITY_DELTA_FORMAT || delta.protocol !== RSR_AUTHORITY_PROTOCOL
+    || packet.rsrAuthorityProtocol !== delta.protocol || packet.tick !== delta.toTick || packet.worldId !== delta.worldId
+    || packet.stateRoot !== delta.targetStateRoot || packet.previousRoot !== delta.baseStateRoot) return false;
+  const {deltaRoot, ...base} = packet;
+  try { return deltaRoot === hash(base); } catch { return false; }
+}
+
+export function makeDeltaPacket(sessionId, previousSnapshot, snapshot, receiptRoot = '0'.repeat(64), {compact = false} = {}) {
   if (!previousSnapshot) {
     const full = makeSnapshotPacket(sessionId, snapshot, receiptRoot, 'delta-full-fallback');
     const base = {
@@ -70,6 +91,10 @@ export function makeDeltaPacket(sessionId, previousSnapshot, snapshot, receiptRo
   }
   const rsrDelta = createAuthoritativeStateDelta(previousSnapshot, snapshot);
   if (!verifyAuthoritativeStateDelta(rsrDelta)) throw new Error('RSR_AUTHORITY_DELTA_INVALID');
+  if (compact) return makeRsrDeltaPacket({
+    sessionId,tick:snapshot.tick,worldId:snapshot.worldId,stepHz:snapshot.stepHz,stateRoot:snapshot.stateRoot,
+    previousRoot:previousSnapshot.stateRoot,serverReceiptRoot:receiptRoot,rsrDelta,
+  });
   const changedIds = new Set(rsrDelta.changedBodies.map(body => body.id));
   const objects = projectAuthoritativeBodies(snapshot.bodies.filter(body => changedIds.has(body.id)))
     .map(frameObjectProjection);

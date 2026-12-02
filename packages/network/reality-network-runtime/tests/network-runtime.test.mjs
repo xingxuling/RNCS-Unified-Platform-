@@ -7,7 +7,7 @@ import {spawnSync} from 'node:child_process';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {
   RealityNetworkRuntime, ServerAuthoritativeWorld, issuePlayerDelegation, FORMATS, SnapshotInterpolator,
-  createTwoPlayerWorldConfig, hash, NETWORK_PROTOCOL, OBSERVER_RELEVANCE_FORMAT, verifyNetworkWorldCompilationEnvelope, verifyNetworkSessionCheckpoint
+  createTwoPlayerWorldConfig, hash, NETWORK_PROTOCOL, OBSERVER_RELEVANCE_FORMAT, verifyNetworkWorldCompilationEnvelope, verifyNetworkSessionCheckpoint, verifyRsrDeltaEnvelope
 } from '../src/index.mjs';
 import {NetworkSessionCheckpointStore, verifyNetworkCheckpointStoreReceipt} from '../src/node.mjs';
 import {HttpAuthorityClient} from '../src/http-client.mjs';
@@ -497,7 +497,8 @@ test('HTTP authority clients confirm gaps, recover expired history and retain un
     if (name==='input') return ok(ctx.server.submitInput(JSON.parse(options.body).input));
     if (name==='snapshot') return ok(ctx.server.pullSnapshot());
     assert.equal(name,'delta');
-    const packet = ctx.server.pullDeltaFrom(Number(route.searchParams.get('base_tick')),route.searchParams.get('base_state_root'));
+    const packet = ctx.server.pullDeltaFrom(Number(route.searchParams.get('base_tick')),route.searchParams.get('base_state_root'),
+      {compact:route.searchParams.get('representation')==='rsr'});
     if (!packet) return {ok:false,status:409,json:async()=>({error:'NETWORK_DELTA_BASE_UNAVAILABLE'})};
     if (corrupt) packet.rsrDelta.targetStateRoot = 'damaged';
     return ok(packet);
@@ -507,7 +508,9 @@ test('HTTP authority clients confirm gaps, recover expired history and retain un
   const queued = await client.submitInput({type:'move',x:1_000_000,z:0},{targetServerTick:4});
   assert.equal(queued.accepted,true);
   for (let i=0;i<3;i++) ctx.server.advanceTick();
-  const gap = await client.delta();
+  const gap = await client.delta({compact:true});
+  assert.equal(gap.packet.format,FORMATS.rsrDelta);
+  assert.equal(verifyRsrDeltaEnvelope(gap.packet),true);
   assert.equal(gap.packet.rsrDelta.fromTick,0);
   assert.equal(gap.packet.rsrDelta.toTick,3);
   assert.equal(gap.packet.previousRoot,initial.stateRoot);
@@ -515,6 +518,7 @@ test('HTTP authority clients confirm gaps, recover expired history and retain un
   assert.equal(client.prediction.lastConfirmed.tick,3);
   assert.equal(client.metrics().unacknowledgedInputs,1);
   assert.equal(requests.some(route=>route.endsWith('/snapshot')),false);
+  assert.match(requests.at(-1),/representation=rsr/);
   const accepted = ctx.server.advanceTick();
   for (let i=0;i<4;i++) ctx.server.advanceTick();
   const recovered = await client.delta();
@@ -529,7 +533,7 @@ test('HTTP authority clients confirm gaps, recover expired history and retain un
 
   corrupt = true;
   ctx.server.advanceTick();
-  const repaired = await client.delta();
+  const repaired = await client.delta({compact:true});
   assert.equal(repaired.packet.format,FORMATS.snapshot);
   assert.equal(repaired.applied.tick,9);
   assert.equal(client.metrics().syncStatus,'synchronized');

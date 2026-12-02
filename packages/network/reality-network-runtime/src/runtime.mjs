@@ -191,8 +191,8 @@ export class RealityNetworkRuntime {
   pullSnapshot({sessionId,reason='manual'}={}){return this.require(sessionId).server.pullSnapshot(reason);}
   getSnapshotRevision({sessionId}={}){return this.require(sessionId).server.getSnapshotRevision();}
   pullDelta({sessionId,tick}={}){return this.require(sessionId).server.pullDelta(tick);}
-  pullDeltaFrom({sessionId,baseTick,baseStateRoot}={}) {
-    return this.require(sessionId).server.pullDeltaFrom(baseTick,baseStateRoot);
+  pullDeltaFrom({sessionId,baseTick,baseStateRoot,compact=false}={}) {
+    return this.require(sessionId).server.pullDeltaFrom(baseTick,baseStateRoot,{compact});
   }
   pullObserverView({sessionId,...profile}={}){return this.require(sessionId).server.pullObserverView(profile);}
   createCheckpoint({sessionId}={}){const ctx=this.require(sessionId);return ctx.server.createCheckpoint({source:networkCheckpointCompilationSource(ctx.sourceCompilation)});}

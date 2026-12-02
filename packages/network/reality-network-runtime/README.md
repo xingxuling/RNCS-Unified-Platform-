@@ -24,6 +24,8 @@ npm run demo:network
 `HttpAuthorityClient.tick(n)` 会处理批次中每个已执行输入的确认，并在增量缺少基准帧时用批次末尾的已验证快照收敛。恢复已有会话时，`join()` 使用服务端返回的 `nextInputSequence` 继续分配编号。Loopback 重试已执行的输入会收到绑定当前权威快照的确认，仍在等待执行的输入会继续留在队列中。
 
 `HttpAuthorityClient.delta()` 随请求发送客户端最近确认的 tick 和状态根。服务端保有基准时可跨多刻返回增量，基准不可用时客户端改取完整快照。两种情况下都校验收到的状态，并在已确认状态上重新应用尚未确认的本地输入。
+
+传入 `{compact: true}` 可请求只含 RSR 增量与网络收据的 `network.delta.rsr.v0.1`。Headless HTTP 客户端可用 `representation=rsr` 加上 `base_tick` 和 `base_state_root` 请求同样的格式。
 HTTP 输入响应丢失后，可调用 `retryPendingInputs()` 重发原始输入和序号。服务端会返回该输入的排队状态或已执行确认。
 客户端并发调用 `join()` 时，以最后发起的加入请求为准。新会话加入后，旧会话迟到的 HTTP 响应仍返回给原调用方，客户端只用当前会话的响应更新预测和同步指标。
 客户端插值读取经过验证的 RSR 快照，并在确认、增量和恢复后更新。外推使用服务器的 tick 频率，对象的出现和移除遵循插值延迟。

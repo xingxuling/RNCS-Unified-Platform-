@@ -88,6 +88,7 @@ function startAuthorityObserverPage() {
       const url = new URL(deltaUrl);
       url.searchParams.set('base_tick', String(current.tick));
       url.searchParams.set('base_state_root', current.stateRoot);
+      url.searchParams.set('representation', 'rsr');
       const response = await fetch(url, {cache: 'no-store', signal: AbortSignal.timeout(5000)});
       if (!response.ok) return false;
       const packet = await response.json();

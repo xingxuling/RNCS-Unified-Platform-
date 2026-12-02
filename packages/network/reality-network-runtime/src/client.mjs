@@ -1,5 +1,5 @@
 import {spatial} from '@taowind/reality-simulation-runtime';
-import {clone, FORMATS, frameObjectProjection, hash, makeCorrectionReceipt, NETWORK_PROTOCOL} from './protocol.mjs';
+import {clone, FORMATS, frameObjectProjection, hash, makeCorrectionReceipt, NETWORK_PROTOCOL, verifyRsrDeltaEnvelope} from './protocol.mjs';
 import {applyAuthoritativeStateDelta, projectAuthoritativeBodies} from '@taowind/reality-simulation-runtime/network-reconciliation';
 import {SnapshotInterpolator} from './interpolation.mjs';
 import {lowerPlayerCommand} from './player-command.mjs';
@@ -55,6 +55,7 @@ export class ClientPredictionRuntime {
   receiveRejection(receipt){this.lastRejection=clone(receipt);this.unacknowledged=this.unacknowledged.filter(x=>x.input.inputSequence!==receipt.inputSequence);}
   receiveDelta(packet){
     if(authorityOrder(packet,this.lastConfirmed,this.player.sessionId)!==1||!this.lastConfirmed?.rsrSnapshot)return null;
+    if(packet.format===FORMATS.rsrDelta&&!verifyRsrDeltaEnvelope(packet))return null;
     let snapshot;
     let verifiedDelta = false;
     if(packet.fullSnapshot&&packet.rsrSnapshot)snapshot=clone(packet.rsrSnapshot);

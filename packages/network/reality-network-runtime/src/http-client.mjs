@@ -177,16 +177,17 @@ export class HttpAuthorityClient {
     return {packet: clone(packet), correction};
   }
 
-  async delta() {
+  async delta({compact = false} = {}) {
     const prediction = this.prediction;
     const baseline = prediction?.lastConfirmed;
-    const query = baseline ? '?' + new URLSearchParams({
+    const query = baseline ? new URLSearchParams({
       base_tick: baseline.tick,
       base_state_root: baseline.stateRoot,
-    }) : '';
+    }) : null;
+    if (compact && query) query.set('representation', 'rsr');
     let packet;
     try {
-      packet = await this.request('/network/authority/delta' + query);
+      packet = await this.request('/network/authority/delta' + (query ? '?' + query : ''));
     } catch (error) {
       if (!baseline || error?.status !== 409 || error.code !== 'NETWORK_DELTA_BASE_UNAVAILABLE') throw error;
       if (this.prediction !== prediction) return {packet: null, applied: null};
