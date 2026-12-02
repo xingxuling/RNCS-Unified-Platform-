@@ -394,6 +394,11 @@ export const fromDegrees = (value: number): number => value / ROTATION_SCALE;
 
 function cloneVec(value: IntVector3 | undefined, fallback = v3()): IntVector3 { return value ? v3(value.x, value.y, value.z) : v3(fallback.x, fallback.y, fallback.z); }
 function validateFiniteVec(name: string, value: IntVector3): void { for (const key of ['x', 'y', 'z'] as const) if (!Number.isFinite(value[key])) throw new Error(`${name}.${key} must be finite`); }
+function copyCommandVector(name: string, value: IntVector3): IntVector3 {
+  const copy = cloneVec(value);
+  validateFiniteVec(name, copy);
+  return copy;
+}
 function validateShape(name: string, shape: SpatialShape): void {
   if (shape.type === 'sphere' || shape.type === 'capsule') {
     if (!Number.isFinite(shape.radius) || shape.radius <= 0) throw new Error(`${name}.radius must be positive`);
@@ -1218,8 +1223,8 @@ export class SpatialEmbodimentWorld {
     if (command.type === 'set-listener') {
       const listener = this.listenerMap.get(command.listenerId);
       if (!listener) throw new Error(`listener ${command.listenerId} missing`);
-      const position = cloneVec(command.position);
-      const forward = command.forward ? cloneVec(command.forward) : null;
+      const position = copyCommandVector('set-listener.position', command.position);
+      const forward = command.forward ? copyCommandVector('set-listener.forward', command.forward) : null;
       return () => {
         listener.position = position;
         if (forward) listener.forward = forward;
@@ -1229,8 +1234,11 @@ export class SpatialEmbodimentWorld {
       const character = this.characterMap.get(command.characterId);
       if (!character) throw new Error(`character ${command.characterId} missing`);
       if (command.type === 'move-character') {
-        const direction = cloneVec(command.direction);
+        const direction = copyCommandVector('move-character.direction', command.direction);
         const speedQ = command.speedQ ?? Q;
+        if (!Number.isFinite(speedQ) || !Number.isFinite(qmul(character.walkSpeed, speedQ))) {
+          throw new Error('move-character.speedQ must produce a finite target speed');
+        }
         return () => {
           character.desiredDirection = direction;
           character.desiredSpeedQ = speedQ;
@@ -1245,6 +1253,8 @@ export class SpatialEmbodimentWorld {
       const joint = this.jointMap.get(command.jointId);
       if (!joint || joint.type !== 'hinge') throw new Error(`hinge joint ${command.jointId} missing`);
       const { motorSpeedDeg, maxMotorTorque } = command;
+      if (!Number.isFinite(motorSpeedDeg)) throw new Error('set-joint-motor.motorSpeedDeg must be finite');
+      if (maxMotorTorque !== undefined && !Number.isFinite(maxMotorTorque)) throw new Error('set-joint-motor.maxMotorTorque must be finite');
       return () => {
         joint.motorSpeedDeg = motorSpeedDeg;
         if (maxMotorTorque !== undefined) joint.maxMotorTorque = maxMotorTorque;
@@ -1257,13 +1267,13 @@ export class SpatialEmbodimentWorld {
       body.sleepCounter = 0;
     };
     if (command.type === 'set-velocity') {
-      const velocity = cloneVec(command.velocity);
+      const velocity = copyCommandVector('set-velocity.velocity', command.velocity);
       return () => { wake(); body.velocity = velocity; };
     }
     if (command.type === 'teleport') {
       if (command.rotationDeg && body.fixtures.some(fixture => fixture.shape.type === 'heightfield') && (command.rotationDeg.x !== 0 || command.rotationDeg.y !== 0 || command.rotationDeg.z !== 0)) throw new Error(`body ${body.id} heightfield rotation is unsupported`);
-      const position = cloneVec(command.position);
-      const rotation = command.rotationDeg ? cloneVec(command.rotationDeg) : null;
+      const position = copyCommandVector('teleport.position', command.position);
+      const rotation = command.rotationDeg ? copyCommandVector('teleport.rotationDeg', command.rotationDeg) : null;
       return () => {
         wake();
         body.position = position;
@@ -1272,7 +1282,9 @@ export class SpatialEmbodimentWorld {
     }
     if (command.type !== 'apply-impulse' || body.kind !== 'dynamic') return wake;
     const impulse = command.impulse;
+    validateFiniteVec('apply-impulse.impulse', impulse);
     const velocityChange = mul(impulse, body.inverseMassQ / Q);
+    validateFiniteVec('apply-impulse.velocityChange', velocityChange);
     const point = !body.fixedRotation ? command.worldPoint : null;
     if (point && ![point.x, point.y, point.z].every(Number.isFinite)) throw new Error('SPATIAL_COMMAND_IMPULSE_POINT_INVALID');
     return () => {

@@ -105,6 +105,34 @@ test('distance joint approximately preserves length', () => { const cfg = config
 test('ball joint pulls anchors together', () => { const cfg = config([sphere('a', 0, 2000, 0, 'static'), sphere('b', 2500, 2000, 0)], { gravity: { x: 0, y: 0, z: 0 }, joints: [{ id: 'shoulder', type: 'ball', bodyA: 'a', bodyB: 'b', localAnchorA: { x: 500, y: 0, z: 0 }, localAnchorB: { x: -500, y: 0, z: 0 }, stiffnessQ: 900_000 }] }); const s = new SpatialEmbodimentWorld(cfg).step().snapshot; assert.ok(s.joints[0]!.lastForce > 0); assert.ok(s.bodies.find(x => x.id === 'b')!.position.x < 2500); });
 // 22
 test('hinge motor changes angular velocity', () => { const cfg = config([box('base', 0, 2000, 0, 'static'), box('arm', 1000, 2000, 0)], { gravity: { x: 0, y: 0, z: 0 }, joints: [{ id: 'elbow', type: 'hinge', bodyA: 'base', bodyB: 'arm', axis: { x: 0, y: Q, z: 0 }, motorSpeedDeg: degrees(90), maxMotorTorque: degrees(5) }] }); const s = new SpatialEmbodimentWorld(cfg).run(5); assert.notEqual(s.bodies.find(x => x.id === 'arm')!.angularVelocityDeg.y, 0); });
+test('non-finite command values leave the live world and the rest of the tick untouched', () => {
+  const world = new SpatialEmbodimentWorld(config([capsule('actor', 0, 1200, 0), sphere('anchor', 0, 1200, 0, 'static')], {
+    characters: [{id:'character',bodyId:'actor',walkSpeed:3000,acceleration:12_000,jumpSpeed:5000}],
+    joints: [{id:'hinge',type:'hinge',bodyA:'anchor',bodyB:'actor'}],
+    listeners: [{id:'listener',position:{x:0,y:1500,z:0}}],
+  }));
+  const initial = world.snapshot();
+  const valid: SpatialCommand = {id:'a:valid',tick:1,type:'set-velocity',bodyId:'actor',velocity:{x:375.5,y:0,z:0}};
+  const base = {id:'z:invalid',tick:1};
+  const cases: Array<[SpatialCommand, RegExp]> = [
+    [{...base,type:'set-velocity',bodyId:'actor',velocity:{x:NaN,y:0,z:0}}, /set-velocity\.velocity\.x/],
+    [{...base,type:'teleport',bodyId:'actor',position:{x:0,y:Infinity,z:0}}, /teleport\.position\.y/],
+    [{...base,type:'teleport',bodyId:'actor',position:{x:0,y:1000,z:0},rotationDeg:{x:0,y:0,z:NaN}}, /teleport\.rotationDeg\.z/],
+    [{...base,type:'apply-impulse',bodyId:'actor',impulse:{x:0,y:NaN,z:0}}, /apply-impulse\.impulse\.y/],
+    [{...base,type:'set-listener',listenerId:'listener',position:{x:Infinity,y:0,z:0}}, /set-listener\.position\.x/],
+    [{...base,type:'set-listener',listenerId:'listener',position:{x:0,y:1500,z:0},forward:{x:NaN,y:0,z:0}}, /set-listener\.forward\.x/],
+    [{...base,type:'move-character',characterId:'character',direction:{x:Q,y:0,z:Infinity}}, /move-character\.direction\.z/],
+    [{...base,type:'move-character',characterId:'character',direction:{x:Q,y:0,z:0},speedQ:NaN}, /move-character\.speedQ/],
+    [{...base,type:'set-joint-motor',jointId:'hinge',motorSpeedDeg:Infinity}, /set-joint-motor\.motorSpeedDeg/],
+    [{...base,type:'set-joint-motor',jointId:'hinge',motorSpeedDeg:0,maxMotorTorque:NaN}, /set-joint-motor\.maxMotorTorque/],
+  ];
+  for (const [invalid, message] of cases) {
+    assert.throws(() => world.step([valid, invalid]), message);
+    assert.deepEqual(world.snapshot(), initial);
+  }
+  assert.equal(world.step([valid]).snapshot.tick, 1);
+});
+
 test('hinge stops outward velocity at authored relative angles and permits reversal', () => {
   const base = {...sphere('base', 0, 2000, 0, 'static'), rotationDeg: {x: 0, y: degrees(30), z: 0}};
   const arm = {...sphere('arm', 0, 2000, 0), rotationDeg: {x: 0, y: degrees(34), z: 0},
