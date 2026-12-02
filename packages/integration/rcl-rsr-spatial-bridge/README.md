@@ -23,6 +23,10 @@ An `apply-impulse` declaration with `world_point_x`, `world_point_y`, and `world
 
 Plans containing `set-listener` use profile `0.1.5`. The command names an RSR listener with `listener_id` and sets its world position in millimeters with `position_x`, `position_y`, and `position_z`. Supply all three `forward_x_q`, `forward_y_q`, and `forward_z_q` fields to update its forward vector in millionths. Omit them to preserve the current forward vector. The command updates the listener on the declared replay tick.
 
+Plans containing `move-character` or `jump-character` use profile `0.1.6`. Both target an authored `character_id`. Movement requires `direction_x_q`, `direction_y_q`, and `direction_z_q` in millionths and accepts an optional `speed_q` multiplier.
+
+Plans containing `set-angular-velocity` use profile `0.1.7`. The command targets a rotatable dynamic or kinematic `body_id`. It takes signed integer `angular_velocity_x_mdeg_per_second`, `angular_velocity_y_mdeg_per_second`, and `angular_velocity_z_mdeg_per_second` values. RSR replaces the body's angular velocity before integration on the command tick. Three zero values clear the current angular velocity.
+
 ```bash
 npm test --workspace @taowind/rcl-rsr-spatial-bridge
 ```

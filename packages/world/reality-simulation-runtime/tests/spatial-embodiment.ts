@@ -141,6 +141,20 @@ test('rotating kinematic surfaces transfer contact motion to opted-in rigid bodi
   assert.equal(rotor.angularVelocityDeg.z, degrees(90));
   assert.deepEqual(rotor.velocity,{x:0,y:0,z:0});
 
+  const actuation: SpatialCommand = {id:'spin',tick:1,type:'set-angular-velocity',bodyId:'rotor',angularVelocityDeg:{x:0,y:0,z:degrees(90)}};
+  const controlled = testWorld(0,true);
+  const actuated = controlled.step([actuation]).snapshot;
+  assert.deepEqual(actuated.bodies.find(body=>body.id==='actor'),actor);
+  assert.deepEqual(actuated.contacts,driven.contacts);
+  assert.equal(actuated.bodies.find(body=>body.id==='rotor')!.rotationDeg.z,1500);
+  const stopped = controlled.step([{...actuation,id:'stop',tick:2,angularVelocityDeg:{x:0,y:0,z:0}}]).snapshot;
+  const stoppedRotor = stopped.bodies.find(body=>body.id==='rotor')!;
+  assert.equal(stoppedRotor.rotationDeg.z,1500);
+  assert.deepEqual(stoppedRotor.angularVelocityDeg,{x:0,y:0,z:0});
+  const locked = testWorld(0,true,true);
+  assert.throws(()=>locked.step([actuation]),/body rotor cannot be rotated/);
+  assert.equal(locked.tick, 0);
+
   for(const comparison of [testWorld(0,true),testWorld(degrees(90),false),testWorld(degrees(90),true,true)]){
     const body = comparison.step().snapshot.bodies[0]!;
     assert.equal(body.velocity.y,0);
@@ -185,6 +199,9 @@ test('non-finite command values leave the live world and the rest of the tick un
   const base = {id:'z:invalid',tick:1};
   const cases: Array<[SpatialCommand, RegExp]> = [
     [{...base,type:'set-velocity',bodyId:'actor',velocity:{x:NaN,y:0,z:0}}, /set-velocity\.velocity\.x/],
+    [{...base,type:'set-angular-velocity',bodyId:'actor',angularVelocityDeg:{x:0,y:Infinity,z:0}}, /set-angular-velocity\.angularVelocityDeg/],
+    [{...base,type:'set-angular-velocity',bodyId:'actor',angularVelocityDeg:{x:0,y:0,z:0.5}}, /set-angular-velocity\.angularVelocityDeg/],
+    [{...base,type:'set-angular-velocity',bodyId:'anchor',angularVelocityDeg:{x:0,y:0,z:1000}}, /body anchor cannot be rotated/],
     [{...base,type:'teleport',bodyId:'actor',position:{x:0,y:Infinity,z:0}}, /teleport\.position\.y/],
     [{...base,type:'teleport',bodyId:'actor',position:{x:0,y:1000,z:0},rotationDeg:{x:0,y:0,z:NaN}}, /teleport\.rotationDeg\.z/],
     [{...base,type:'apply-impulse',bodyId:'actor',impulse:{x:0,y:NaN,z:0}}, /apply-impulse\.impulse\.y/],

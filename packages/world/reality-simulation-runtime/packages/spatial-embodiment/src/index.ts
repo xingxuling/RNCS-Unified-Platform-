@@ -130,6 +130,7 @@ export interface SpatialEmbodimentWorldConfig {
 export type SpatialCommand =
   | { id: string; tick: number; type: 'apply-impulse'; bodyId: string; impulse: IntVector3; worldPoint?: IntVector3 }
   | { id: string; tick: number; type: 'set-velocity'; bodyId: string; velocity: IntVector3 }
+  | { id: string; tick: number; type: 'set-angular-velocity'; bodyId: string; angularVelocityDeg: IntVector3 }
   | { id: string; tick: number; type: 'teleport'; bodyId: string; position: IntVector3; rotationDeg?: IntVector3 }
   | { id: string; tick: number; type: 'patch-heightfield'; bodyId: string; fixtureId: string; samples: Array<{ index: number; height: number }>; expectedHeightfieldRoot?: string }
   | { id: string; tick: number; type: 'move-character'; characterId: string; direction: IntVector3; speedQ?: number }
@@ -1312,6 +1313,15 @@ export class SpatialEmbodimentWorld {
     if (command.type === 'set-velocity') {
       const velocity = copyCommandVector('set-velocity.velocity', command.velocity);
       return () => { wake(); body.velocity = velocity; };
+    }
+    if (command.type === 'set-angular-velocity') {
+      if (body.kind === 'static' || body.fixedRotation) throw new Error(`body ${body.id} cannot be rotated`);
+      const vector = command.angularVelocityDeg;
+      if (!vector || ![vector.x, vector.y, vector.z].every(Number.isSafeInteger)) {
+        throw new Error('set-angular-velocity.angularVelocityDeg must use safe integers');
+      }
+      const velocity = cloneVec(vector);
+      return () => { wake(); body.angularVelocityDeg = velocity; };
     }
     if (command.type === 'teleport') {
       if (command.rotationDeg && body.fixtures.some(fixture => fixture.shape.type === 'heightfield') && (command.rotationDeg.x !== 0 || command.rotationDeg.y !== 0 || command.rotationDeg.z !== 0)) throw new Error(`body ${body.id} heightfield rotation is unsupported`);

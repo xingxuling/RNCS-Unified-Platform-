@@ -493,3 +493,62 @@ test('native RCL moves and jumps an authored character on the replay clock', asy
   downgraded.plan.source.rcl_physical_command_profile_root = RCL_PHYSICAL_COMMAND_PROFILE.root;
   assert.throws(() => lowerRclSpatialCommandPlan(downgraded), /RCL_SPATIAL_COMMAND_PLAN_PROFILE_COMMAND_UNSUPPORTED:move-character/);
 });
+
+test('native RCL actuates and stops a kinematic contact surface on declared ticks', async () => {
+  const source = `reality RclRotatingSurface {
+    facet rncs.world.world_id : Text = "world:rcl-rsr-spatial-bridge"
+    facet rncs.spatial.command.start.type : Text = "set-angular-velocity"
+    facet rncs.spatial.command.start.id : Text = "command:start"
+    facet rncs.spatial.command.start.tick : Number = 1
+    facet rncs.spatial.command.start.body_id : Text = "rotor"
+    facet rncs.spatial.command.start.angular_velocity_x_mdeg_per_second : Number = 0
+    facet rncs.spatial.command.start.angular_velocity_y_mdeg_per_second : Number = 0
+    facet rncs.spatial.command.start.angular_velocity_z_mdeg_per_second : Number = 90000
+    facet rncs.spatial.command.stop.type : Text = "set-angular-velocity"
+    facet rncs.spatial.command.stop.id : Text = "command:stop"
+    facet rncs.spatial.command.stop.tick : Number = 3
+    facet rncs.spatial.command.stop.body_id : Text = "rotor"
+    facet rncs.spatial.command.stop.angular_velocity_x_mdeg_per_second : Number = 0
+    facet rncs.spatial.command.stop.angular_velocity_y_mdeg_per_second : Number = 0
+    facet rncs.spatial.command.stop.angular_velocity_z_mdeg_per_second : Number = 0
+  }`;
+  const plan = await compileRclAuthorityPlan(source);
+  assert.equal(plan.physicalCommandProfile.version, '0.1.7');
+  assert.equal(plan.plan.source.rcl_physical_command_profile_root, plan.physicalCommandProfile.root);
+  const config = {...spatialConfig(), gravity:{x:0,y:0,z:0}, floorY:-100_000, bodies:[
+    {id:'actor',kind:'dynamic',position:{x:0,y:2000,z:0},velocity:{x:6000,y:0,z:0},
+      fixtures:[{id:'actor:sphere',shape:{type:'sphere',radius:500}}],massQ:1_000_000,
+      inertiaQ:{x:600_000,y:600_000,z:600_000},angularContactResponse:true,
+      frictionQ:500_000,linearDampingQ:0,angularDampingQ:0,allowSleep:false},
+    {id:'rotor',kind:'kinematic',position:{x:1050,y:2000,z:0},
+      fixtures:[{id:'rotor:sphere',shape:{type:'sphere',radius:500}}],frictionQ:500_000,allowSleep:false},
+  ]};
+  const {session,lowering} = createRclSpatialRealityEngineSession({authorityPlan:plan,spatialConfig:config});
+  assert.deepEqual(lowering.commands, [
+    {id:'command:start',tick:1,type:'set-angular-velocity',bodyId:'rotor',angularVelocityDeg:{x:0,y:0,z:90000}},
+    {id:'command:stop',tick:3,type:'set-angular-velocity',bodyId:'rotor',angularVelocityDeg:{x:0,y:0,z:0}},
+  ]);
+  assert.equal(verifyEntityCommandBatch(lowering.kernel_command_batch), true);
+  assert.equal(verifyRclRsrSpatialLowering(JSON.parse(JSON.stringify(lowering))), true);
+  const initial = session.spatialSnapshot();
+  session.propose(createRclSpatialEngineProposalInput({authorityPlan:plan,snapshot:initial}));
+  const candidate = session.simulate();
+  assert.equal(session.spatialSnapshot().stateRoot, initial.stateRoot);
+  const replay = session.createReplayBundle({commands:lowering.commands,ticks:3,checkpointEvery:1});
+  assert.equal(verifySpatialReplayBundle(replay).deterministic, true);
+  assert.equal(replay.final_snapshot.stateRoot, candidate.spatial.rsrAfterStateRoot);
+  const [start,turn,stop] = replay.checkpoints.map(record=>record.snapshot);
+  assert.equal(start.bodies[0].velocity.y, -542);
+  assert.equal(start.bodies[0].angularVelocityDeg.z, -24_585);
+  assert.equal(start.bodies[1].rotationDeg.z, 1500);
+  assert.equal(turn.bodies[1].rotationDeg.z, 3000);
+  assert.equal(stop.bodies[1].rotationDeg.z, 3000);
+  assert.equal(stop.bodies[1].angularVelocityDeg.z, 0);
+
+  const incomplete = source.replace(/^.*start\.angular_velocity_z_mdeg_per_second.*$/m, '');
+  await assert.rejects(compileRclAuthorityPlan(incomplete), /RCL_RNCS_SPATIAL_COMMAND_ANGULAR_VELOCITY_Z_INVALID:start/);
+  const downgraded = structuredClone(plan);
+  downgraded.physicalCommandProfile = RCL_PHYSICAL_COMMAND_PROFILE;
+  downgraded.plan.source.rcl_physical_command_profile_root = RCL_PHYSICAL_COMMAND_PROFILE.root;
+  assert.throws(() => lowerRclSpatialCommandPlan(downgraded), /RCL_SPATIAL_COMMAND_PLAN_PROFILE_COMMAND_UNSUPPORTED:set-angular-velocity/);
+});
