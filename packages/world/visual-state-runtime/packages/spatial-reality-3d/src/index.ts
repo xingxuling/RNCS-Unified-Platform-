@@ -1108,18 +1108,94 @@ function triangleTangentFrame(a:ScreenVertex,b:ScreenVertex,c:ScreenVertex,norma
   const inv=1/det,tangent=normalize3(sub3(scale3(edge1,dv2*inv),scale3(edge2,dv1*inv))),bitangent=normalize3(sub3(scale3(edge2,du1*inv),scale3(edge1,du2*inv)));
   return{tangent,bitangent}
 }
-function sampleSpatialMaterial(material:VSRSpatialMaterial,textures:Map<string,VSRSpatialTexture>,uv:Vec2,lightmapUv:Vec2,geometricNormal:Vec3,tangent:Vec3,bitangent:Vec3):SampledSpatialMaterial{
-  const m=sanitizeMaterial(material),baseFactor=materialColor(m.baseColor),baseTexture=m.baseColorTextureId?textures.get(m.baseColorTextureId):undefined,baseSample=baseTexture?sampleSpatialTexture(baseTexture,uv,'srgb'):[1,1,1,1] as Vec4;
-  let metallic=m.metallic,roughness=m.roughness;if(m.metallicRoughnessTextureId){const texture=textures.get(m.metallicRoughnessTextureId);if(texture){const sample=sampleSpatialTexture(texture,uv,'linear');roughness=clamp(roughness*sample[1],.04,1);metallic=clamp(metallic*sample[2],0,1)}}
-  let occlusion=1;if(m.occlusionTextureId){const texture=textures.get(m.occlusionTextureId);if(texture){const sample=sampleSpatialTexture(texture,uv,'linear');occlusion=1-m.occlusionStrength*(1-sample[0])}}
-  const emissiveFactor=materialColor(m.emissive),emissiveTexture=m.emissiveTextureId?textures.get(m.emissiveTextureId):undefined,emissiveSample=emissiveTexture?sampleSpatialTexture(emissiveTexture,uv,'srgb'):[1,1,1,1] as Vec4;
-  let normal=normalize3(geometricNormal);if(m.normalTextureId){const texture=textures.get(m.normalTextureId);if(texture){const sample=sampleSpatialTexture(texture,uv,'linear'),local=normalize3([(sample[0]*2-1)*m.normalScale,(sample[1]*2-1)*m.normalScale,sample[2]*2-1]);normal=normalize3(add3(add3(scale3(tangent,local[0]),scale3(bitangent,local[1])),scale3(normal,local[2])))}}
-  const lightmapTexture=m.lightmapTextureId?textures.get(m.lightmapTextureId):undefined,lightmapSample=lightmapTexture?sampleSpatialTexture(lightmapTexture,m.lightmapUvSet===1?lightmapUv:uv,'linear'):[0,0,0,1] as Vec4,reactiveTexture=m.reactiveMaskTextureId?textures.get(m.reactiveMaskTextureId):undefined,reactiveSample=reactiveTexture?sampleSpatialTexture(reactiveTexture,uv,'linear'):[0,0,0,1] as Vec4,opacity=clamp(m.opacity*baseSample[3],0,1),discarded=m.alphaMode==='MASK'&&opacity<m.alphaCutoff;
-  return{baseColor:mul3(baseFactor,[baseSample[0],baseSample[1],baseSample[2]]),metallic,roughness,emissive:scale3(mul3(emissiveFactor,[emissiveSample[0],emissiveSample[1],emissiveSample[2]]),m.emissiveStrength),lightmap:scale3([lightmapSample[0],lightmapSample[1],lightmapSample[2]],m.lightmapIntensity),occlusion,normal,opacity:m.alphaMode==='MASK'?1:opacity,reactive:clamp(Math.max(m.temporalReactive,reactiveSample[0]??0),0,1),discarded}
+function prepareSpatialReferenceMaterial(material:VSRSpatialMaterial,textures:Map<string,VSRSpatialTexture>){
+  const values=sanitizeMaterial(material);
+  const textureFor=(id:string|undefined)=>id?textures.get(id):undefined;
+  return {
+    ...values,
+    baseFactor:materialColor(values.baseColor),
+    emissiveFactor:materialColor(values.emissive),
+    baseTexture:textureFor(values.baseColorTextureId),
+    metallicRoughnessTexture:textureFor(values.metallicRoughnessTextureId),
+    occlusionTexture:textureFor(values.occlusionTextureId),
+    emissiveTexture:textureFor(values.emissiveTextureId),
+    normalTexture:textureFor(values.normalTextureId),
+    lightmapTexture:textureFor(values.lightmapTextureId),
+    reactiveTexture:textureFor(values.reactiveMaskTextureId),
+  };
 }
-function shade(material:VSRSpatialMaterial,sample:SampledSpatialMaterial,world:Vec3,camera:Vec3,environment:VSRSpatialResolvedEnvironment,textures:Map<string,VSRSpatialTexture>,lights:VSRSpatialLight[],shadow:ShadowContext|undefined,receiveShadow:boolean):Vec3{
-  const m=sanitizeMaterial(material),v=normalize3(sub3(camera,world)),n=normalize3(sample.normal),nDotV=Math.max(.0001,dot3(n,v)),dielectric=Math.pow((m.ior-1)/(m.ior+1),2),f0=mix3([dielectric,dielectric,dielectric],sample.baseColor,sample.metallic),environmentF=fresnelSchlick(nDotV,f0),environmentKd=scale3([1-environmentF[0],1-environmentF[1],1-environmentF[2]],1-sample.metallic),reflection=normalize3(sub3(scale3(n,2*nDotV),v)),environmentTexture=environment.textureId?textures.get(environment.textureId):undefined,baseEnvironmentDiffuseColor=environmentTexture?sampleSpatialEnvironment(environmentTexture,n,1):materialColor(environment.diffuseColor),baseEnvironmentSpecularColor=environmentTexture?sampleSpatialEnvironment(environmentTexture,reflection,sample.roughness):materialColor(environment.specularColor),probeEnvironment=sampleSpatialEnvironmentProbes(environment,world,baseEnvironmentDiffuseColor,baseEnvironmentSpecularColor),environmentDiffuse=scale3(mul3(mul3(environmentKd,sample.baseColor),probeEnvironment.diffuse),environment.intensity*sample.occlusion/Math.PI),environmentSpecular=scale3(mul3(probeEnvironment.specular,environmentF),environment.intensity*(.35+.65*(1-sample.roughness))),lightmapIndirect=scale3(mul3(sample.baseColor,sample.lightmap),sample.occlusion);let color:Vec3=add3(lightmapIndirect,add3([sample.emissive[0],sample.emissive[1],sample.emissive[2]],add3(environmentDiffuse,environmentSpecular)));
-  for(const light of lights){const lc=materialColor(light.color??'#ffffff'),intensity=Math.max(0,light.intensity??1);if(light.kind==='ambient'){color=add3(color,scale3(mul3(sample.baseColor,lc),intensity*sample.occlusion));continue}let l:Vec3,attenuation=1;if(light.kind==='directional')l=normalize3(scale3(light.direction??[-.4,-1,-.3],-1));else{const delta=sub3(light.position??[0,2,0],world),distance=Math.max(.001,length3(delta));l=scale3(delta,1/distance);const range=Math.max(.001,light.range??10);attenuation=Math.pow(clamp(1-distance/range,0,1),2)}const visibility=receiveShadow&&light.kind==='directional'&&light.castShadow?shadowFactor(shadow,world):1,direct=evaluatePBRLighting({baseColor:sample.baseColor,metallic:sample.metallic,roughness:sample.roughness,ior:m.ior,clearcoat:m.clearcoat,clearcoatRoughness:m.clearcoatRoughness,normal:sample.normal,view:v,light:l,radiance:scale3(lc,intensity*attenuation*visibility)});color=add3(color,direct)}return color
+type SpatialReferenceMaterial=ReturnType<typeof prepareSpatialReferenceMaterial>;
+function sampleSpatialMaterial(m:SpatialReferenceMaterial,uv:Vec2,lightmapUv:Vec2,geometricNormal:Vec3,tangent:Vec3,bitangent:Vec3):SampledSpatialMaterial{
+  const baseSample=m.baseTexture?sampleSpatialTexture(m.baseTexture,uv,'srgb'):[1,1,1,1] as Vec4;
+  let metallic=m.metallic,roughness=m.roughness;
+  if(m.metallicRoughnessTexture){
+    const sample=sampleSpatialTexture(m.metallicRoughnessTexture,uv,'linear');
+    roughness=clamp(roughness*sample[1],.04,1);
+    metallic=clamp(metallic*sample[2],0,1);
+  }
+  const occlusion=m.occlusionTexture?1-m.occlusionStrength*(1-sampleSpatialTexture(m.occlusionTexture,uv,'linear')[0]):1;
+  const emissiveSample=m.emissiveTexture?sampleSpatialTexture(m.emissiveTexture,uv,'srgb'):[1,1,1,1] as Vec4;
+  let normal=normalize3(geometricNormal);
+  if(m.normalTexture){
+    const sample=sampleSpatialTexture(m.normalTexture,uv,'linear');
+    const local=normalize3([(sample[0]*2-1)*m.normalScale,(sample[1]*2-1)*m.normalScale,sample[2]*2-1]);
+    normal=normalize3(add3(add3(scale3(tangent,local[0]),scale3(bitangent,local[1])),scale3(normal,local[2])));
+  }
+  const lightmapSample=m.lightmapTexture?sampleSpatialTexture(m.lightmapTexture,m.lightmapUvSet===1?lightmapUv:uv,'linear'):[0,0,0,1] as Vec4;
+  const reactiveSample=m.reactiveTexture?sampleSpatialTexture(m.reactiveTexture,uv,'linear'):[0,0,0,1] as Vec4;
+  const opacity=clamp(m.opacity*baseSample[3],0,1),discarded=m.alphaMode==='MASK'&&opacity<m.alphaCutoff;
+  return{baseColor:mul3(m.baseFactor,[baseSample[0],baseSample[1],baseSample[2]]),metallic,roughness,emissive:scale3(mul3(m.emissiveFactor,[emissiveSample[0],emissiveSample[1],emissiveSample[2]]),m.emissiveStrength),lightmap:scale3([lightmapSample[0],lightmapSample[1],lightmapSample[2]],m.lightmapIntensity),occlusion,normal,opacity:m.alphaMode==='MASK'?1:opacity,reactive:clamp(Math.max(m.temporalReactive,reactiveSample[0]??0),0,1),discarded}
+}
+function prepareSpatialReferenceLighting(plan:VSRSpatialFramePlan,textures:Map<string,VSRSpatialTexture>){
+  const environment=plan.environment;
+  const environmentTexture=environment.textureId?textures.get(environment.textureId):undefined;
+  const lights=plan.lights.map(light=>({
+    kind:light.kind,
+    castShadow:light.castShadow,
+    color:materialColor(light.color??'#ffffff'),
+    intensity:Math.max(0,light.intensity??1),
+    direction:light.kind==='directional'?normalize3(scale3(light.direction??[-.4,-1,-.3],-1)):undefined,
+    position:light.position??[0,2,0] as Vec3,
+    range:Math.max(.001,light.range??10),
+  }));
+  return {environment,environmentTexture,lights,
+    diffuseColor:materialColor(environment.diffuseColor),
+    specularColor:materialColor(environment.specularColor)};
+}
+type SpatialReferenceLighting=ReturnType<typeof prepareSpatialReferenceLighting>;
+function shade(m:SpatialReferenceMaterial,sample:SampledSpatialMaterial,world:Vec3,camera:Vec3,lighting:SpatialReferenceLighting,shadow:ShadowContext|undefined,receiveShadow:boolean):Vec3{
+  const {environment,environmentTexture,lights}=lighting;
+  const v=normalize3(sub3(camera,world)),n=normalize3(sample.normal),nDotV=Math.max(.0001,dot3(n,v));
+  const dielectric=Math.pow((m.ior-1)/(m.ior+1),2),f0=mix3([dielectric,dielectric,dielectric],sample.baseColor,sample.metallic);
+  const environmentF=fresnelSchlick(nDotV,f0);
+  const environmentKd=scale3([1-environmentF[0],1-environmentF[1],1-environmentF[2]],1-sample.metallic);
+  const baseEnvironmentDiffuseColor=environmentTexture?sampleSpatialEnvironment(environmentTexture,n,1):lighting.diffuseColor;
+  const baseEnvironmentSpecularColor=environmentTexture
+    ?sampleSpatialEnvironment(environmentTexture,normalize3(sub3(scale3(n,2*nDotV),v)),sample.roughness)
+    :lighting.specularColor;
+  const probeEnvironment=sampleSpatialEnvironmentProbes(environment,world,baseEnvironmentDiffuseColor,baseEnvironmentSpecularColor);
+  const environmentDiffuse=scale3(mul3(mul3(environmentKd,sample.baseColor),probeEnvironment.diffuse),environment.intensity*sample.occlusion/Math.PI);
+  const environmentSpecular=scale3(mul3(probeEnvironment.specular,environmentF),environment.intensity*(.35+.65*(1-sample.roughness)));
+  const lightmapIndirect=scale3(mul3(sample.baseColor,sample.lightmap),sample.occlusion);
+  let color=add3(lightmapIndirect,add3(sample.emissive,add3(environmentDiffuse,environmentSpecular)));
+  for(const light of lights){
+    if(light.kind==='ambient'){
+      color=add3(color,scale3(mul3(sample.baseColor,light.color),light.intensity*sample.occlusion));
+      continue;
+    }
+    let direction=light.direction,attenuation=1;
+    if(!direction){
+      const delta=sub3(light.position,world),distance=Math.max(.001,length3(delta));
+      direction=scale3(delta,1/distance);
+      attenuation=Math.pow(clamp(1-distance/light.range,0,1),2);
+    }
+    const visibility=receiveShadow&&light.kind==='directional'&&light.castShadow?shadowFactor(shadow,world):1;
+    const direct=evaluatePBRLighting({baseColor:sample.baseColor,metallic:sample.metallic,roughness:sample.roughness,
+      ior:m.ior,clearcoat:m.clearcoat,clearcoatRoughness:m.clearcoatRoughness,normal:sample.normal,view:v,
+      light:direction,radiance:scale3(light.color,light.intensity*attenuation*visibility)});
+    color=add3(color,direct);
+  }
+  return color;
 }
 function sampleSpatialBloom(color:Float32Array,width:number,height:number,x:number,y:number,postProcess:VSRSpatialResolvedPostProcess):Vec3{if(postProcess.bloomIntensity<=0)return[0,0,0];let result:Vec3=[0,0,0];for(let offsetY=-1;offsetY<=1;offsetY++)for(let offsetX=-1;offsetX<=1;offsetX++){const weight=offsetX===0&&offsetY===0?.32:offsetX===0||offsetY===0?.12:.05,sampleX=Math.max(0,Math.min(width-1,Math.round(x+offsetX*postProcess.bloomRadius))),sampleY=Math.max(0,Math.min(height-1,Math.round(y+offsetY*postProcess.bloomRadius))),index=(sampleY*width+sampleX)*4,sample:Vec3=[color[index]??0,color[index+1]??0,color[index+2]??0],luminance=dot3(sample,[.2126,.7152,.0722]),threshold=clamp((luminance-postProcess.bloomThreshold)/Math.max(luminance,.0001),0,1);result=add3(result,scale3(sample,weight*threshold))}return scale3(result,postProcess.bloomIntensity)}
 function sampleSpatialDepthOfField(color:Float32Array,depth:Float32Array,width:number,height:number,x:number,y:number,postProcess:VSRSpatialResolvedPostProcess):Vec3{const index=(y*width+x)*4,base:Vec3=[color[index]??0,color[index+1]??0,color[index+2]??0];if(postProcess.dofIntensity<=0||postProcess.dofRadius<=0)return base;const currentDepth=Number.isFinite(depth[y*width+x]!)?depth[y*width+x]!:1,coc=clamp(Math.abs(currentDepth-postProcess.dofFocus)/Math.max(postProcess.dofRange,.0001)*postProcess.dofIntensity,0,1);if(coc<=0)return base;let blurred:Vec3=[0,0,0];for(let offsetY=-1;offsetY<=1;offsetY++)for(let offsetX=-1;offsetX<=1;offsetX++){const weight=offsetX===0&&offsetY===0?.32:offsetX===0||offsetY===0?.12:.05,sampleX=Math.max(0,Math.min(width-1,Math.round(x+offsetX*postProcess.dofRadius))),sampleY=Math.max(0,Math.min(height-1,Math.round(y+offsetY*postProcess.dofRadius))),sampleIndex=(sampleY*width+sampleX)*4;blurred=add3(blurred,scale3([color[sampleIndex]??0,color[sampleIndex+1]??0,color[sampleIndex+2]??0],weight))}return mix3(base,blurred,coc)}
@@ -1139,9 +1215,10 @@ function rasterizeSpatialReference(scene:VSRSpatialScene3D,options:VSRSpatialCom
   for(let i=0;i<width*height;i++){color[i*4]=bg[0]/255;color[i*4+1]=bg[1]/255;color[i*4+2]=bg[2]/255;color[i*4+3]=1}
   const oitAccumulation=plan.transparencyMode==='weighted-blended-oit'?new Float32Array(width*height*4):undefined,oitRevealage=plan.transparencyMode==='weighted-blended-oit'?new Float32Array(width*height).fill(1):undefined,oitVelocity=plan.transparencyMode==='weighted-blended-oit'?new Float32Array(width*height*4):undefined,reactiveMask=new Float32Array(width*height);
   const meshById=new Map(scene.meshes.map(mesh=>[mesh.id,{...mesh,normals:mesh.normals??calculateMeshNormals(mesh)}])),materialById=new Map(scene.materials.map(material=>[material.id,material])),textureById=new Map((scene.textures??[]).map(texture=>[texture.id,texture])),shadow=buildShadow(scene,plan,new Map([...meshById.entries()].map(([id,mesh])=>[id,mesh])));
+  const lighting=prepareSpatialReferenceLighting(plan,textureById);
   for(const packet of [...plan.drawPackets].sort((a,b)=>{const aBlend=(materialById.get(a.materialId)?.alphaMode??'OPAQUE')==='BLEND',bBlend=(materialById.get(b.materialId)?.alphaMode??'OPAQUE')==='BLEND';if(aBlend!==bBlend)return aBlend?1:-1;if(plan.transparencyMode==='weighted-blended-oit')return a.nodeId.localeCompare(b.nodeId);return(aBlend?b.distanceToCamera-a.distanceToCamera:a.distanceToCamera-b.distanceToCamera)||a.nodeId.localeCompare(b.nodeId)})){
-    const mesh=deformSpatialMesh(meshById.get(packet.meshId)!,packet),material=materialById.get(packet.materialId)??{id:packet.materialId},sanitized=sanitizeMaterial(material);
-    const transparent=sanitized.alphaMode==='BLEND';
+    const mesh=deformSpatialMesh(meshById.get(packet.meshId)!,packet),material=materialById.get(packet.materialId)??{id:packet.materialId},prepared=prepareSpatialReferenceMaterial(material,textureById);
+    const transparent=prepared.alphaMode==='BLEND';
     for(const instance of packetInstances(packet)) {
       const worldMatrix=instance.worldMatrix;
       for(let i=0;i<mesh.indices.length;i+=3) {
@@ -1160,7 +1237,7 @@ function rasterizeSpatialReference(scene:VSRSpatialScene3D,options:VSRSpatialCom
         const a=projected[0]!;
         for(let vertex=1;vertex+1<projected.length;vertex++) {
           const b=projected[vertex]!,c=projected[vertex+1]!,area=edge(a,b,c.x,c.y);
-          if(Math.abs(area)<EPS||(area<0&&!sanitized.doubleSided))continue;
+          if(Math.abs(area)<EPS||(area<0&&!prepared.doubleSided))continue;
           const internalEdge=vertex>1;
           const faceNormal=normalize3(cross3(sub3(b.world,a.world),sub3(c.world,a.world))),basis=triangleTangentFrame(a,b,c,faceNormal);
           const minX=Math.max(0,Math.floor(Math.min(a.x,b.x,c.x))),maxX=Math.min(width-1,Math.ceil(Math.max(a.x,b.x,c.x)));
@@ -1176,8 +1253,8 @@ function rasterizeSpatialReference(scene:VSRSpatialScene3D,options:VSRSpatialCom
             const z=w0*a.depth+w1*b.depth+w2*c.depth,index=y*width+x;
             if(z<0||z>1||z>=depth[index]!)continue;
             const p0=w0*a.invW/inv,p1=w1*b.invW/inv,p2=w2*c.invW/inv;
-            const world:Vec3=[p0*a.world[0]+p1*b.world[0]+p2*c.world[0],p0*a.world[1]+p1*b.world[1]+p2*c.world[1],p0*a.world[2]+p1*b.world[2]+p2*c.world[2]],normal=normalize3([p0*a.normal[0]+p1*b.normal[0]+p2*c.normal[0],p0*a.normal[1]+p1*b.normal[1]+p2*c.normal[1],p0*a.normal[2]+p1*b.normal[2]+p2*c.normal[2]]),uv:Vec2=[p0*a.uv[0]+p1*b.uv[0]+p2*c.uv[0],p0*a.uv[1]+p1*b.uv[1]+p2*c.uv[1]],lightmapUv:Vec2=[p0*a.lightmapUv[0]+p1*b.lightmapUv[0]+p2*c.lightmapUv[0],p0*a.lightmapUv[1]+p1*b.lightmapUv[1]+p2*c.lightmapUv[1]],motion:SpatialMotionVector={x:p0*a.motion.x+p1*b.motion.x+p2*c.motion.x,y:p0*a.motion.y+p1*b.motion.y+p2*c.motion.y,previousDepth:p0*a.motion.previousDepth+p1*b.motion.previousDepth+p2*c.motion.previousDepth,alpha:p0*a.motion.alpha+p1*b.motion.alpha+p2*c.motion.alpha},sample=sampleSpatialMaterial(material,textureById,uv,lightmapUv,normal,basis.tangent,basis.bitangent);sample.reactive=Math.max(sample.reactive,packet.temporalReactive);if(sample.discarded)continue;
-            reactiveMask[index]=Math.max(reactiveMask[index]!,sample.reactive*sample.opacity);if(!transparent)depth[index]=z;const rgb=shade(material,sample,world,plan.camera.position,plan.environment,textureById,plan.lights,shadow,packet.receiveShadow),opacity=sample.opacity;if(transparent&&plan.transparencyMode==='weighted-blended-oit'&&oitAccumulation&&oitRevealage&&oitVelocity){const weight=weightedTransparencyWeight(z);oitAccumulation[index*4]=oitAccumulation[index*4]!+rgb[0]*opacity*weight;oitAccumulation[index*4+1]=oitAccumulation[index*4+1]!+rgb[1]*opacity*weight;oitAccumulation[index*4+2]=oitAccumulation[index*4+2]!+rgb[2]*opacity*weight;oitAccumulation[index*4+3]=oitAccumulation[index*4+3]!+opacity*weight;oitVelocity[index*4]=oitVelocity[index*4]!+motion.x*opacity*weight;oitVelocity[index*4+1]=oitVelocity[index*4+1]!+motion.y*opacity*weight;oitVelocity[index*4+2]=oitVelocity[index*4+2]!+motion.previousDepth*opacity*weight;oitVelocity[index*4+3]=oitVelocity[index*4+3]!+opacity*weight;oitRevealage[index]=oitRevealage[index]!*Math.max(0,1-opacity)}else{color[index*4]=rgb[0]*opacity+color[index*4]!*(1-opacity);color[index*4+1]=rgb[1]*opacity+color[index*4+1]!*(1-opacity);color[index*4+2]=rgb[2]*opacity+color[index*4+2]!*(1-opacity);color[index*4+3]=1;velocity[index*4]=motion.x*opacity+velocity[index*4]!*(1-opacity);velocity[index*4+1]=motion.y*opacity+velocity[index*4+1]!*(1-opacity);velocity[index*4+2]=motion.previousDepth*opacity+velocity[index*4+2]!*(1-opacity);velocity[index*4+3]=Math.max(velocity[index*4+3]!,motion.alpha*opacity)}
+            const world:Vec3=[p0*a.world[0]+p1*b.world[0]+p2*c.world[0],p0*a.world[1]+p1*b.world[1]+p2*c.world[1],p0*a.world[2]+p1*b.world[2]+p2*c.world[2]],normal=normalize3([p0*a.normal[0]+p1*b.normal[0]+p2*c.normal[0],p0*a.normal[1]+p1*b.normal[1]+p2*c.normal[1],p0*a.normal[2]+p1*b.normal[2]+p2*c.normal[2]]),uv:Vec2=[p0*a.uv[0]+p1*b.uv[0]+p2*c.uv[0],p0*a.uv[1]+p1*b.uv[1]+p2*c.uv[1]],lightmapUv:Vec2=[p0*a.lightmapUv[0]+p1*b.lightmapUv[0]+p2*c.lightmapUv[0],p0*a.lightmapUv[1]+p1*b.lightmapUv[1]+p2*c.lightmapUv[1]],motion:SpatialMotionVector={x:p0*a.motion.x+p1*b.motion.x+p2*c.motion.x,y:p0*a.motion.y+p1*b.motion.y+p2*c.motion.y,previousDepth:p0*a.motion.previousDepth+p1*b.motion.previousDepth+p2*c.motion.previousDepth,alpha:p0*a.motion.alpha+p1*b.motion.alpha+p2*c.motion.alpha},sample=sampleSpatialMaterial(prepared,uv,lightmapUv,normal,basis.tangent,basis.bitangent);sample.reactive=Math.max(sample.reactive,packet.temporalReactive);if(sample.discarded)continue;
+            reactiveMask[index]=Math.max(reactiveMask[index]!,sample.reactive*sample.opacity);if(!transparent)depth[index]=z;const rgb=shade(prepared,sample,world,plan.camera.position,lighting,shadow,packet.receiveShadow),opacity=sample.opacity;if(transparent&&plan.transparencyMode==='weighted-blended-oit'&&oitAccumulation&&oitRevealage&&oitVelocity){const weight=weightedTransparencyWeight(z);oitAccumulation[index*4]=oitAccumulation[index*4]!+rgb[0]*opacity*weight;oitAccumulation[index*4+1]=oitAccumulation[index*4+1]!+rgb[1]*opacity*weight;oitAccumulation[index*4+2]=oitAccumulation[index*4+2]!+rgb[2]*opacity*weight;oitAccumulation[index*4+3]=oitAccumulation[index*4+3]!+opacity*weight;oitVelocity[index*4]=oitVelocity[index*4]!+motion.x*opacity*weight;oitVelocity[index*4+1]=oitVelocity[index*4+1]!+motion.y*opacity*weight;oitVelocity[index*4+2]=oitVelocity[index*4+2]!+motion.previousDepth*opacity*weight;oitVelocity[index*4+3]=oitVelocity[index*4+3]!+opacity*weight;oitRevealage[index]=oitRevealage[index]!*Math.max(0,1-opacity)}else{color[index*4]=rgb[0]*opacity+color[index*4]!*(1-opacity);color[index*4+1]=rgb[1]*opacity+color[index*4+1]!*(1-opacity);color[index*4+2]=rgb[2]*opacity+color[index*4+2]!*(1-opacity);color[index*4+3]=1;velocity[index*4]=motion.x*opacity+velocity[index*4]!*(1-opacity);velocity[index*4+1]=motion.y*opacity+velocity[index*4+1]!*(1-opacity);velocity[index*4+2]=motion.previousDepth*opacity+velocity[index*4+2]!*(1-opacity);velocity[index*4+3]=Math.max(velocity[index*4+3]!,motion.alpha*opacity)}
           }
         }
       }
