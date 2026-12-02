@@ -48,3 +48,9 @@ through both projections. The RSR solver preserves passage from below and
 collisions when a body approaches from above.
 
 The `model-3d` Studio asset kind is explicitly lowered to the closed World Body `mesh` kind. The original kind, asset root, file root, and mapping reason remain in the sidecar. Studio's 2D scene transform is also preserved as source metadata; it is not silently treated as a 3D transform.
+
+### 接触角响应
+
+在 Studio 动态刚体上设置 `angularContactResponse: true` 和 `inertiaQ`，可让 RSR 在接触点计算线速度、角速度和有效质量。惯量沿用刚体局部坐标的对角量，以 `kg·m² × 1000000` 表示。固定旋转的刚体沿用平移响应。
+
+World Body IR、Kernel 的 `angular_contact_response` 字段及 Aether 运行时均携带这项设置。可从完整 RSR 快照恢复其接触角响应。

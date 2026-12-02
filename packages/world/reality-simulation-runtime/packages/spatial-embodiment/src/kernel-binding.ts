@@ -39,6 +39,7 @@ export interface KernelSpatialBodyFields {
   position: string;
   mass_q?: string;
   inertia_q?: string;
+  angular_contact_response?: string;
   rotation?: string;
   velocity?: string;
   angular_velocity?: string;
@@ -147,7 +148,7 @@ const BODY_NUMERIC_SETTINGS = {
   angularDampingQ: 'angular_damping_q', frictionQ: 'friction_q', restitutionQ: 'restitution_q',
   sleepSpeedThreshold: 'sleep_speed_threshold', sleepTicks: 'sleep_ticks',
 } as const;
-const BODY_BOOLEAN_SETTINGS = {fixedRotation: 'fixed_rotation', allowSleep: 'allow_sleep', bullet: 'bullet'} as const;
+const BODY_BOOLEAN_SETTINGS = {fixedRotation: 'fixed_rotation', allowSleep: 'allow_sleep', bullet: 'bullet', angularContactResponse: 'angular_contact_response'} as const;
 
 function fail(condition: unknown, code: string, detail = ''): asserts condition {
   if (!condition) throw new Error(`${code}${detail ? `:${detail}` : ''}`);
@@ -324,6 +325,9 @@ function materializeBody(
   for (const [name, key] of Object.entries(BODY_BOOLEAN_SETTINGS)) {
     const field = bodyFields[key];
     if (field && bodyFragment[field] !== undefined) settings[name] = booleanValue(bodyFragment[field], `entity:${bodyId}.${field}`);
+  }
+  if (settings.angularContactResponse) {
+    fail(kind === 'dynamic' && inertiaQ !== undefined, 'KERNEL_BINDING_ANGULAR_CONTACT_INERTIA_REQUIRED', `entity:${bodyId}`);
   }
   return {
     id: bodyId,

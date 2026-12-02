@@ -81,6 +81,47 @@ test('off-center impulse applies authored local inertia in world coordinates', (
   const invalid = {...bodies[0]!,inertiaQ:{x:0,y:10*Q,z:5*Q}};
   assert.throws(() => new SpatialEmbodimentWorld(config([invalid])), /inertiaQ must contain positive safe integers/);
 });
+test('authored inertia couples an eccentric contact to translational and angular motion', () => {
+  const inertiaQ = {x:1_100_000,y:800_000,z:1_000_000};
+  const moving = (offsetY: number, useAngular = true, fixedRotation = false): SpatialBodySpec => ({
+    ...sphere('actor', 150, 2000, 0), inertiaQ, massQ: 2 * Q,
+    ...(useAngular ? {angularContactResponse:true} : {}), fixedRotation,
+    velocity:{x:6000,y:0,z:0}, linearDampingQ:0, angularDampingQ:0, frictionQ:0, allowSleep:false,
+    fixtures:[{id:'actor:offset-sphere',localPosition:{x:0,y:offsetY,z:0},shape:{type:'sphere',radius:300}}],
+  });
+  const wall = {...box('wall', 1000, 2000, 0, 'static', 500, 2000, 1000),frictionQ:0};
+  const run = (actor: SpatialBodySpec) => {
+    const world = new SpatialEmbodimentWorld(config([actor,wall],{gravity:{x:0,y:0,z:0},floorY:-100_000}));
+    return {world,snapshot:world.step().snapshot};
+  };
+  const offset = run(moving(500));
+  const actor = offset.snapshot.bodies[0]!;
+  assert.equal(offset.snapshot.contacts.length,1);
+  assert.equal(offset.snapshot.contacts[0]!.normalImpulse,8000);
+  assert.deepEqual(actor.velocity,{x:2000,y:0,z:0});
+  assert.deepEqual(actor.angularVelocityDeg,{x:0,y:0,z:degrees(4*180/Math.PI)});
+
+  for (const legacy of [run(moving(500,false)),run(moving(0)),run(moving(500,true,true))]) {
+    assert.equal(legacy.snapshot.contacts[0]!.normalImpulse,12000);
+    assert.deepEqual(legacy.snapshot.bodies[0]!.velocity,{x:0,y:0,z:0});
+    assert.deepEqual(legacy.snapshot.bodies[0]!.angularVelocityDeg,{x:0,y:0,z:0});
+  }
+  const frictionWorld = new SpatialEmbodimentWorld(config([
+    {...moving(500),velocity:{x:6000,y:1000,z:0},frictionQ:Q / 2}, {...wall,frictionQ:Q / 2},
+  ],{gravity:{x:0,y:0,z:0},floorY:-100_000}));
+  const friction = frictionWorld.step().snapshot;
+  const contact = friction.contacts[0]!;
+  const sliding = friction.bodies[0]!;
+  const energy = Object.values(sliding.velocity).reduce((sum, value) => sum + (value / 1000) ** 2, 0)
+    + (sliding.angularVelocityDeg.z * Math.PI / 180_000) ** 2 / 2;
+  assert.ok(contact.tangentImpulse > 0 && contact.tangentImpulse <= Math.round(contact.normalImpulse / 2));
+  assert.ok(energy < 37);
+  const recovered=SpatialEmbodimentWorld.fromSnapshot(JSON.parse(JSON.stringify(offset.snapshot)));
+  assert.equal(recovered.snapshot().stateRoot,offset.snapshot.stateRoot);
+  assert.equal(recovered.run(5).stateRoot,offset.world.run(5).stateRoot);
+  assert.throws(()=>run({...moving(500),inertiaQ:undefined}),/angularContactResponse.*inertiaQ/);
+});
+
 // 11
 test('gravity integrates on Y axis', () => { const s = new SpatialEmbodimentWorld(config([sphere('a', 0, 10_000, 0)])).run(10); assert.ok(s.bodies[0]!.velocity.y < 0); });
 // 12

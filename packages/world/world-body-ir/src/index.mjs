@@ -56,7 +56,7 @@ const JOINT_FIELDS = new Map([
 ]);
 const JOINT_VECTOR_FIELDS = new Set(['localAnchorA', 'localAnchorB', 'axis']);
 const RSR_BODY_INTEGER_FIELDS = ['inverseMassQ', 'gravityScaleQ', 'linearDampingQ', 'angularDampingQ', 'frictionQ', 'restitutionQ', 'sleepSpeedThreshold', 'sleepTicks'];
-const RSR_BODY_BOOLEAN_FIELDS = ['enabled', 'allowSleep', 'bullet'];
+const RSR_BODY_BOOLEAN_FIELDS = ['enabled', 'allowSleep', 'bullet', 'angularContactResponse'];
 const RSR_WORLD_SETTING_MINIMUMS = {
   floorY: Number.MIN_SAFE_INTEGER,
   velocityIterations: 1,
@@ -448,6 +448,10 @@ function validatePhysical(ir, errors) {
       push(errors, validMass, 'WBIR_FIXED_POINT_MASS_INVALID', `/physicalBodyState/bodies/${id}/massQ`, 'massQ must match the RSR integer mass contract');
     }
     const inertia = body.inertiaQ;
+    if (body.angularContactResponse === true) {
+      push(errors, body.kind === 'dynamic' && inertia !== undefined, 'WBIR_BODY_ANGULAR_CONTACT_INERTIA_REQUIRED',
+        `/physicalBodyState/bodies/${id}/angularContactResponse`, 'angular contact response requires a dynamic body with inertiaQ');
+    }
     if (inertia !== undefined) {
       const validInertia = isRecord(inertia) && Object.keys(inertia).length === 3
         && ['x', 'y', 'z'].every(axis => Number.isSafeInteger(inertia[axis]) && inertia[axis] > 0);

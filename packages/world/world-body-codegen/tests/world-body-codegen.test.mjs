@@ -164,13 +164,14 @@ test('authored body-local inertia survives codegen and governs an off-center imp
   const hero = input.entities.find(entity => entity.physical?.bodyId === 'body:hero');
   const inertiaQ = {x: 1_040_000, y: 1_360_000, z: 400_000};
   Object.assign(hero.physical, {
-    inertiaQ, massGrams: 3000, angularDampingQ: 0, linearDampingQ: 0,
+    inertiaQ, angularContactResponse:true, massGrams: 3000, angularDampingQ: 0, linearDampingQ: 0,
     positionMm: {x: 0, y: 10_000, z: 0}, rotationEulerMilliDegrees: {x: 0, y: 90_000, z: 0},
     linearVelocityMmPerSecond: {x: 0, y: 0, z: 0},
   });
   const compilation = compileWorldDeclaration(input);
   const physical = compilation.ir.physicalBodyState.bodies.find(body => body.id === 'body:hero');
   assert.deepEqual(physical.inertiaQ, inertiaQ);
+  assert.equal(physical.angularContactResponse, true);
   const config = compileRsrWorldConfig(compilation, input);
   const {snapshot} = new SpatialEmbodimentWorld(config).step([{
     type: 'apply-impulse', tick: 1, bodyId: physical.id, id: 'inertia-probe',
@@ -178,6 +179,7 @@ test('authored body-local inertia survives codegen and governs an off-center imp
   }]);
   const body = snapshot.bodies.find(item => item.id === physical.id);
   assert.deepEqual(body.inertiaQ, inertiaQ);
+  assert.equal(body.angularContactResponse, true);
   assert.deepEqual(body.velocity, {x: 0, y: 800, z: 0});
   assert.deepEqual(body.angularVelocityDeg, {x: 0, y: 0, z: 13_222});
 
@@ -185,6 +187,8 @@ test('authored body-local inertia survives codegen and governs an off-center imp
     hero.physical.inertiaQ = invalid;
     assert.throws(() => compileWorldDeclaration(input), /WBIR_BODY_INERTIA_INVALID/);
   }
+  delete hero.physical.inertiaQ;
+  assert.throws(() => compileWorldDeclaration(input), /WBIR_BODY_ANGULAR_CONTACT_INERTIA_REQUIRED/);
 });
 
 test('an authored fixture material reaches the real RSR contact audio event', () => {

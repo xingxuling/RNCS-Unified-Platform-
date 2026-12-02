@@ -47,7 +47,7 @@ const ASSET_KIND_MAP = Object.freeze({
 });
 const BODY_RUNTIME_FIELDS = Object.freeze({
   massQ: 'mass_q', inverseMassQ: 'inverse_mass_q', inertiaQ: 'inertia_q', gravityScaleQ: 'gravity_scale_q', linearDampingQ: 'linear_damping_q',
-  angularDampingQ: 'angular_damping_q', frictionQ: 'friction_q', restitutionQ: 'restitution_q',
+  angularDampingQ: 'angular_damping_q', angularContactResponse: 'angular_contact_response', frictionQ: 'friction_q', restitutionQ: 'restitution_q',
   fixedRotation: 'fixed_rotation', enabled: 'enabled', allowSleep: 'allow_sleep', sleepSpeedThreshold: 'sleep_speed_threshold',
   sleepTicks: 'sleep_ticks', bullet: 'bullet',
 });
@@ -846,13 +846,19 @@ function verifyRuntimeWorldSettings(expected, runtime) {
 }
 
 function verifyRuntimeBodyInertia(batch, runtime) {
-  const rows = batch.rows.filter(row => row.fragments['spatial.body']?.inertia_q !== undefined);
+  const rows = batch.rows.filter(row => {
+    const body = row.fragments['spatial.body'];
+    return body?.inertia_q !== undefined || body?.angular_contact_response !== undefined;
+  });
   if (!rows.length) return true;
-  const configured = new Map(runtime?.binding?.config?.bodies?.map(body => [body.id, body.inertiaQ]));
-  const simulated = new Map(runtime?.snapshot?.bodies?.map(body => [body.id, body.inertiaQ]));
+  const configured = new Map(runtime?.binding?.config?.bodies?.map(body => [body.id, body]));
+  const simulated = new Map(runtime?.snapshot?.bodies?.map(body => [body.id, body]));
   return rows.every(row => {
-    const inertia = row.fragments['spatial.body'].inertia_q;
-    return isDeepStrictEqual(configured.get(row.entity_id), inertia) && isDeepStrictEqual(simulated.get(row.entity_id), inertia);
+    const expected = row.fragments['spatial.body'];
+    const matches = (actual) => Boolean(actual)
+      && isDeepStrictEqual(actual.inertiaQ, expected.inertia_q)
+      && actual.angularContactResponse === expected.angular_contact_response;
+    return matches(configured.get(row.entity_id)) && matches(simulated.get(row.entity_id));
   });
 }
 
@@ -1113,7 +1119,7 @@ export async function projectStudioWorldBodyCandidateToRealityCell(bundle, optio
   };
   const runtime = await projectKernelStateToRealityCell(projection.batch, runtimeOptionsWithBindings);
   if (!verifyRuntimeWorldSettings(projection.worldSettings, runtime)) fail('STUDIO_WB_AETHER_WORLD_SETTINGS_MISMATCH', 'Aether Reality Cell solver settings differ from the projection');
-  if (!verifyRuntimeBodyInertia(projection.batch, runtime)) fail('STUDIO_WB_AETHER_BODY_INERTIA_MISMATCH', 'Aether Reality Cell body inertia differs from the projection');
+  if (!verifyRuntimeBodyInertia(projection.batch, runtime)) fail('STUDIO_WB_AETHER_BODY_INERTIA_MISMATCH', 'Aether Reality Cell body inertia or angular contact response differs from the projection');
   if (!verifyRuntimeJointBindings(projection.batch, runtime)) fail('STUDIO_WB_AETHER_JOINT_BINDING_INCOMPLETE', 'Aether Reality Cell joint constraints differ from the projected batch');
   if (!verifyRuntimeWorldCollections(projection.batch, runtime)) fail('STUDIO_WB_AETHER_WORLD_COLLECTION_INCOMPLETE', 'Aether Reality Cell materials or listeners differ from the projected batch');
   const cellVerification = verifyRealityCellState(runtime.cellState);

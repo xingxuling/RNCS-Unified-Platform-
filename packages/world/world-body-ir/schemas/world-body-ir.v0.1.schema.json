@@ -216,6 +216,7 @@
         "gravityScaleQ": { "type": "integer" },
         "linearDampingQ": { "type": "integer" },
         "angularDampingQ": { "type": "integer" },
+        "angularContactResponse": { "type": "boolean" },
         "frictionQ": { "type": "integer" },
         "restitutionQ": { "type": "integer" },
         "sleepSpeedThreshold": { "type": "integer" },
@@ -227,6 +228,8 @@
         "fixtures": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/fixture" } },
         "tags": { "type": "array", "items": { "type": "string" }, "uniqueItems": true }
       },
+      "if": { "required": ["angularContactResponse"], "properties": { "angularContactResponse": { "const": true } } },
+      "then": { "required": ["inertiaQ"], "properties": { "kind": { "const": "dynamic" }, "inertiaQ": {} } },
       "additionalProperties": false
     },
     "physicalJoint": {

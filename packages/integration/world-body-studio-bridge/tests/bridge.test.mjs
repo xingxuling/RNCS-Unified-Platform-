@@ -44,7 +44,7 @@ function fixture({ secondaryFixture = false, authoredJoints = false } = {}) {
       if (type !== 'distance') created.session.spatialPatchJoint(`joint:studio:${type}`, {enabled: false});
     }
     created.session.spatialPatchBody(bodyA, {massQ: 1234567, frictionQ: 410000, gravityScaleQ: 800000, allowSleep: false,
-      inertiaQ: {x: 1040000, y: 1360000, z: 400000}});
+      inertiaQ: {x: 1040000, y: 1360000, z: 400000}, angularContactResponse:true});
   }
   return { project: created.session.project, networkCompilation: secondaryFixture || authoredJoints ? created.session.networkCompile() : created.compilation };
 }
@@ -178,6 +178,7 @@ test('Aether projection lowers verified Studio assets, joint constraints and net
   assert.equal(generatedBlue.gravityScaleQ, 800_000);
   assert.equal(generatedBlue.allowSleep, false);
   assert.deepEqual(generatedBlue.inertiaQ, {x: 1040000, y: 1360000, z: 400000});
+  assert.equal(generatedBlue.angularContactResponse, true);
   assert.deepEqual(generatedRsr.materials, bundle.worldBody.ir.physicalBodyState.materials);
   assert.equal(generatedRsr.materials.find(item => item.id === generatedBlue.fixtures[0].materialId).impactSound, 'impact.object');
   assert.deepEqual(generatedRsr.characters, bundle.worldBody.ir.physicalBodyState.characters);
@@ -240,6 +241,10 @@ test('Aether projection lowers verified Studio assets, joint constraints and net
   assert.equal(body.allowSleep, false);
   assert.deepEqual(result.batch.rows.find(row => row.entity_id === body.id).fragments['spatial.body'].inertia_q, generatedBlue.inertiaQ);
   assert.deepEqual(body.inertiaQ, generatedBlue.inertiaQ);
+  assert.equal(result.batch.rows.find(row => row.entity_id === body.id).fragments['spatial.body'].angular_contact_response, true);
+  assert.equal(body.angularContactResponse, true);
+  const alteredContact = result.runtime.snapshot.bodies.map(item => item.id === body.id ? {...item, angularContactResponse:false} : item);
+  assert.equal(verifyStudioWorldBodyAetherProjection({...result, runtime:{...result.runtime, snapshot:{...result.runtime.snapshot,bodies:alteredContact}}}), false);
   const material = result.runtime.snapshot.materials.find(item => item.id === body.fixtures[0].materialId);
   assert.equal(material.frictionQ, 620000);
   assert.equal(material.impactSound, 'impact.object');
