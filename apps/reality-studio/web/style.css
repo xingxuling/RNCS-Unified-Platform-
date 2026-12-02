@@ -28,6 +28,8 @@
 
 .spatial-replay-dialog {width:min(760px, calc(100vw - 32px)); max-height:calc(100dvh - 32px); overflow:auto; padding:20px; color:var(--text); background:var(--panel); border:1px solid var(--line); border-radius:12px}
 .spatial-replay-dialog::backdrop {background:#060a11cc}
+#spatialReplayControls {flex-wrap:wrap}
+#spatialReplayControls button {flex:0 0 auto; padding-inline:7px; white-space:nowrap}
 .spatial-replay-header,.spatial-replay-timeline,.spatial-replay-file {display:flex; align-items:center; gap:12px}
 .spatial-replay-header {justify-content:space-between; margin-bottom:16px}
 .spatial-replay-header h2 {margin:0; font-size:18px}
