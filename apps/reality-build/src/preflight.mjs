@@ -44,7 +44,10 @@ function firstLine(text){return String(text??'').trim().split(/\r?\n/).find(Bool
 function probe(name,args=['--version'],options={}){
   const command=findCommand(name,options);if(!command)return{name,available:false,version:null};
   const invocation=commandInvocation(command,args,options),r=spawnSync(invocation.command,invocation.args,{encoding:'utf8',timeout:5000,windowsHide:true,windowsVerbatimArguments:process.platform==='win32'&&path.basename(invocation.command).toLowerCase()==='cmd.exe',env:options.env??process.env});
-  const version=firstLine(r.stdout)||firstLine(r.stderr);
+  const reportedVersion=options.versionLine
+    ? [r.stdout,r.stderr].flatMap(output=>String(output??'').split(/\r?\n/)).find(line=>options.versionLine.test(line.trim()))?.trim()
+    : null;
+  const version=reportedVersion||firstLine(r.stdout)||firstLine(r.stderr);
   const available=options.versionPattern
     ? r.status===0&&options.versionPattern.test(version??'')
     : r.status===0||Boolean(r.stdout)||Boolean(r.stderr);
@@ -60,7 +63,8 @@ function androidSdkRoot(env=process.env){
     process.platform==='win32'&&env.LOCALAPPDATA?path.join(env.LOCALAPPDATA,'Android','Sdk'):null,
     process.platform==='darwin'?path.join(os.homedir(),'Library','Android','sdk'):null,
     path.join(os.homedir(),'Android','Sdk'),'/opt/android-sdk','/usr/local/lib/android/sdk'].filter(Boolean);
-  return candidates.find(p=>{try{return fs.statSync(p).isDirectory();}catch{return false;}})??null;
+  const root=candidates.find(p=>{try{return fs.statSync(p).isDirectory();}catch{return false;}});
+  return root?path.resolve(root):null;
 }
 
 function findSdkTool(root,name){
@@ -75,13 +79,16 @@ function findSdkTool(root,name){
 }
 
 export function inspectToolchains({env=process.env,includePaths=false}={}){
-  const go=inspectGoToolchain({env}),java=probe('java',['-version'],{env}),gradle=probe('gradle',['--version'],{env});
-  const sdkRoot=androidSdkRoot(env),apksigner=findSdkTool(sdkRoot,'apksigner'),adb=findSdkTool(sdkRoot,'adb');
+  const go=inspectGoToolchain({env}),java=probe('java',['-version'],{env}),gradle=probe('gradle',['--version'],{env,versionLine:/^Gradle \d/});
+  const sdkRoot=androidSdkRoot(env);
+  const sdkTools=Object.fromEntries(['apksigner','aapt','adb'].map(name=>{
+    const tool=findSdkTool(sdkRoot,name);return[name,includePaths?tool:Boolean(tool)];
+  }));
   const clean=t=>includePaths?t:(({command,...rest})=>rest)(t);
   return{
     platform:{os:process.platform,arch:process.arch},
     go:clean(go),java:clean(java),gradle:clean(gradle),
-    android_sdk:{available:Boolean(sdkRoot),root:includePaths?sdkRoot:undefined,apksigner:includePaths?apksigner:Boolean(apksigner),adb:includePaths?adb:Boolean(adb)}
+    android_sdk:{available:Boolean(sdkRoot),root:includePaths?sdkRoot:undefined,...sdkTools}
   };
 }
 

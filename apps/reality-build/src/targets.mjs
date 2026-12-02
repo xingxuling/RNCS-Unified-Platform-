@@ -487,6 +487,7 @@ export function buildReplayBundle({project,identity,outRoot,runtimeEvidence,asse
 
 function javaPackagePath(appId){return appId.split('.').join('/');}
 function xmlEscape(value){return String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');}
+const ANDROID_SDK_LEVELS={min_sdk:24,target_sdk:35,compile_sdk:35};
 
 export function generateAndroidProject({dir,project,request,identity,assetManifest,publicAssetManifest,runtimeEvidence,assetDatabase,browserRuntime,target='android-project'}){
   emptyDir(dir);const appDir=path.join(dir,'app'),assetsDir=ensureDir(path.join(appDir,'src/main/assets')),uiInputRuntime=createBuildUIInputRuntime(project);
@@ -494,7 +495,7 @@ export function generateAndroidProject({dir,project,request,identity,assetManife
   writeText(path.join(dir,'settings.gradle'),`pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }\ndependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }\nrootProject.name='${safeName(request.app.title,'RealityApp').replaceAll("'",'')}'\ninclude ':app'\n`);
   writeText(path.join(dir,'build.gradle'),`plugins { id 'com.android.application' version '8.5.2' apply false }\n`);
   writeText(path.join(dir,'gradle.properties'),'org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8\nandroid.useAndroidX=true\nandroid.nonTransitiveRClass=true\n');
-  writeText(path.join(appDir,'build.gradle'),`plugins { id 'com.android.application' }\n\nandroid { namespace '${request.app.app_id}'; compileSdk 35\n defaultConfig { applicationId '${request.app.app_id}'; minSdk 24; targetSdk 35; versionCode ${request.app.version_code}; versionName '${request.app.version_name}' }\n buildTypes { debug { debuggable true; }\n release { minifyEnabled false; proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'; } }\n}\n`);
+  writeText(path.join(appDir,'build.gradle'),`plugins { id 'com.android.application' }\n\nandroid { namespace '${request.app.app_id}'; compileSdk ${ANDROID_SDK_LEVELS.compile_sdk}\n defaultConfig { applicationId '${request.app.app_id}'; minSdk ${ANDROID_SDK_LEVELS.min_sdk}; targetSdk ${ANDROID_SDK_LEVELS.target_sdk}; versionCode ${request.app.version_code}; versionName '${request.app.version_name}' }\n buildTypes { debug { debuggable true; }\n release { minifyEnabled false; proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'; } }\n}\n`);
   writeText(path.join(appDir,'proguard-rules.pro'),'# Reality Build Fabric Android host\n');
   const manifest=`<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application android:theme="@style/AppTheme" android:label="@string/app_name" android:allowBackup="false" android:usesCleartextTraffic="false" android:hardwareAccelerated="true"><activity android:name=".MainActivity" android:screenOrientation="${request.app.orientation==='portrait'?'portrait':'landscape'}" android:configChanges="keyboardHidden|orientation|screenSize" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity></application></manifest>`;
   writeText(path.join(appDir,'src/main/AndroidManifest.xml'),manifest);
@@ -550,26 +551,76 @@ public class MainActivity extends Activity {
 
 export function buildAndroidProject(ctx){
   const dir=path.join(ctx.outRoot,'android-project');generateAndroidProject({...ctx,dir,target:'android-project'});
-  writeJson(path.join(dir,'android-build-manifest.json'),{format:'reality-build.android-project.v0.2',app_id:ctx.request.app.app_id,version_name:ctx.request.app.version_name,version_code:ctx.request.app.version_code,min_sdk:24,target_sdk:35,compile_sdk:35,entry:'app/src/main/assets/index.html',artifact_status:'source-project',apk_built:false,automatic_build_script:true,build_id:ctx.identity.build_id});
+  writeJson(path.join(dir,'android-build-manifest.json'),{format:'reality-build.android-project.v0.2',app_id:ctx.request.app.app_id,version_name:ctx.request.app.version_name,version_code:ctx.request.app.version_code,...ANDROID_SDK_LEVELS,entry:'app/src/main/assets/index.html',artifact_status:'source-project',apk_built:false,automatic_build_script:true,build_id:ctx.identity.build_id});
   return{dir,receipt:manifestForTarget(dir,'android-project',ctx.identity)};
 }
 
 function verifyApkStructure(file){const data=fs.readFileSync(file);return data.length>4&&data[0]===0x50&&data[1]===0x4b;}
+function runAndroidTool(tool,args,options={}){
+  const invocation=commandInvocation(tool,args);
+  return spawnSync(invocation.command,invocation.args,{encoding:'utf8',timeout:60_000,windowsHide:true,
+    windowsVerbatimArguments:process.platform==='win32'&&path.basename(invocation.command).toLowerCase()==='cmd.exe',...options});
+}
+
+function verifyApkSignature(signer,apkFile){
+  if(!signer)return {status:'not-run',reason:'apksigner-unavailable'};
+  const result=runAndroidTool(signer,['verify','--verbose',apkFile]);
+  const output=String(result.stdout||result.stderr||result.error?.message||'').trim().slice(0,2000);
+  if(result.status!==0)throw new BuildError('ANDROID_APK_SIGNATURE_INVALID',output);
+  return {status:'verified',output};
+}
+
+function verifyApkMetadata(aapt,apkFile,app){
+  if(!aapt)return {status:'not-run',reason:'aapt-unavailable'};
+  const result=runAndroidTool(aapt,['dump','badging',apkFile]);
+  if(result.status!==0){
+    throw new BuildError('ANDROID_APK_METADATA_INVALID',String(result.stderr||result.stdout||result.error?.message||'').trim().slice(0,2000));
+  }
+  const lines=result.stdout.split(/\r?\n/);
+  const pkg=lines.find(line=>line.startsWith('package:'))??'';
+  const metadata={
+    app_id:pkg.match(/\bname='([^']*)'/)?.[1]??null,
+    version_code:Number(pkg.match(/\bversionCode='(\d+)'/)?.[1])||null,
+    version_name:pkg.match(/\bversionName='([^']*)'/)?.[1]??null,
+    min_sdk:Number(lines.find(line=>line.startsWith('sdkVersion:'))?.match(/^sdkVersion:'(\d+)'$/)?.[1])||null,
+    target_sdk:Number(lines.find(line=>line.startsWith('targetSdkVersion:'))?.match(/^targetSdkVersion:'(\d+)'$/)?.[1])||null,
+    compile_sdk:Number(pkg.match(/\bcompileSdkVersion='(\d+)'/)?.[1])||null,
+    launch_activity:lines.find(line=>line.startsWith('launchable-activity:'))?.match(/^launchable-activity: name='([^']*)'/)?.[1]??null,
+    debuggable:lines.includes('application-debuggable'),
+  };
+  const expected={app_id:app.app_id,version_code:app.version_code,version_name:app.version_name,
+    ...ANDROID_SDK_LEVELS,launch_activity:`${app.app_id}.MainActivity`,debuggable:true};
+  const mismatches=Object.entries(expected).filter(([field,value])=>metadata[field]!==value)
+    .map(([field,value])=>({field,expected:value,actual:metadata[field]}));
+  if(mismatches.length)throw new BuildError('ANDROID_APK_METADATA_MISMATCH',
+    mismatches.map(({field,expected,actual})=>`${field}: expected ${expected}, received ${actual}`).join(', '),{mismatches});
+  return {status:'verified',...metadata};
+}
+
 export function buildAndroidApk(ctx){
-  const dir=emptyDir(path.join(ctx.outRoot,'android-apk')),projectDir=path.join(ctx.outRoot,'_android-apk-project');generateAndroidProject({...ctx,dir:projectDir,target:'android-apk'});
-  const gradle=findCommand('gradle');if(!gradle){fs.rmSync(projectDir,{recursive:true,force:true});throw new BuildError('ANDROID_GRADLE_UNAVAILABLE','Gradle command not found');}
-  const invocation=commandInvocation(gradle,['--no-daemon','app:assembleDebug']);
-  const r=spawnSync(invocation.command,invocation.args,{cwd:projectDir,encoding:'utf8',windowsHide:true,windowsVerbatimArguments:process.platform==='win32'&&path.basename(invocation.command).toLowerCase()==='cmd.exe',timeout:10*60*1000,env:process.env});
-  if(r.status!==0){fs.rmSync(projectDir,{recursive:true,force:true});throw new BuildError('ANDROID_APK_BUILD_FAILED',String(r.stderr||r.stdout||`exit ${r.status}`));}
-  const sourceApk=path.join(projectDir,'app','build','outputs','apk','debug','app-debug.apk');if(!fs.existsSync(sourceApk)){fs.rmSync(projectDir,{recursive:true,force:true});throw new BuildError('ANDROID_APK_NOT_PRODUCED',sourceApk);}
-  const apkName=`${safeName(ctx.request.app.title)}-${ctx.request.app.version_name}-debug.apk`,apkFile=path.join(dir,apkName);copyFileDeterministic(sourceApk,apkFile);
-  if(!verifyApkStructure(apkFile)){fs.rmSync(projectDir,{recursive:true,force:true});throw new BuildError('ANDROID_APK_INVALID_ZIP',apkFile);}
-  const tools=inspectToolchains({includePaths:true});let signatureVerification={status:'not-run',reason:'apksigner-unavailable'};
-  if(tools.android_sdk.apksigner){const invocation=commandInvocation(tools.android_sdk.apksigner,['verify','--verbose',apkFile]);const vr=spawnSync(invocation.command,invocation.args,{encoding:'utf8',windowsHide:true,windowsVerbatimArguments:process.platform==='win32'&&path.basename(invocation.command).toLowerCase()==='cmd.exe',env:process.env});signatureVerification={status:vr.status===0?'verified':'failed',output:String(vr.stdout||vr.stderr||'').trim().slice(0,2000)};if(vr.status!==0){fs.rmSync(projectDir,{recursive:true,force:true});throw new BuildError('ANDROID_APK_SIGNATURE_INVALID',signatureVerification.output);}}
-  writeJson(path.join(dir,'android-build-manifest.json'),{format:'reality-build.android-apk.v0.2',app_id:ctx.request.app.app_id,version_name:ctx.request.app.version_name,version_code:ctx.request.app.version_code,variant:'debug',artifact:apkName,artifact_status:'compiled',apk_built:true,signed:true,signing_identity:'android-debug-keystore',signature_verification:signatureVerification,sha256:sha256File(apkFile),build_id:ctx.identity.build_id});
-  writeText(path.join(dir,'README_Android_APK.txt'),`${ctx.request.app.title}\r\n\r\n${apkName} 已由 Gradle 编译，并使用 Android 调试密钥自动签名。\r\n适用于设备验收；商店发布仍需正式发布密钥与 AAB。\r\n`);
-  fs.rmSync(projectDir,{recursive:true,force:true});
-  return{dir,receipt:manifestForTarget(dir,'android-apk',ctx.identity)};
+  const dir=emptyDir(path.join(ctx.outRoot,'android-apk')),projectDir=path.join(ctx.outRoot,'_android-apk-project');
+  const app=ctx.request.app;
+  try{
+    generateAndroidProject({...ctx,dir:projectDir,target:'android-apk'});
+    const gradle=findCommand('gradle');
+    if(!gradle)throw new BuildError('ANDROID_GRADLE_UNAVAILABLE','Gradle command not found');
+    const {root:sdkRoot,apksigner,aapt}=inspectToolchains({includePaths:true}).android_sdk;
+    const env=sdkRoot?{...process.env,ANDROID_HOME:sdkRoot,ANDROID_SDK_ROOT:sdkRoot}:process.env;
+    const result=runAndroidTool(gradle,['--no-daemon','app:assembleDebug'],{cwd:projectDir,timeout:10*60*1000,env});
+    if(result.status!==0)throw new BuildError('ANDROID_APK_BUILD_FAILED',String(result.stderr||result.stdout||result.error?.message||`exit ${result.status}`));
+    const sourceApk=path.join(projectDir,'app','build','outputs','apk','debug','app-debug.apk');
+    if(!fs.existsSync(sourceApk))throw new BuildError('ANDROID_APK_NOT_PRODUCED',sourceApk);
+    if(!verifyApkStructure(sourceApk))throw new BuildError('ANDROID_APK_INVALID_ZIP',sourceApk);
+    const signatureVerification=verifyApkSignature(apksigner,sourceApk);
+    const packageVerification=verifyApkMetadata(aapt,sourceApk,app);
+    const apkName=`${safeName(app.title)}-${app.version_name}-debug.apk`,apkFile=path.join(dir,apkName);
+    copyFileDeterministic(sourceApk,apkFile);
+    writeJson(path.join(dir,'android-build-manifest.json'),{format:'reality-build.android-apk.v0.2',app_id:app.app_id,version_name:app.version_name,version_code:app.version_code,...ANDROID_SDK_LEVELS,variant:'debug',artifact:apkName,artifact_status:'compiled',apk_built:true,signed:true,signing_identity:'android-debug-keystore',signature_verification:signatureVerification,package_verification:packageVerification,sha256:sha256File(apkFile),build_id:ctx.identity.build_id});
+    writeText(path.join(dir,'README_Android_APK.txt'),`${app.title}\r\n\r\n${apkName} 已由 Gradle 编译，并使用 Android 调试密钥自动签名。\r\n适用于设备验收；商店发布仍需正式发布密钥与 AAB。\r\n`);
+    return{dir,receipt:manifestForTarget(dir,'android-apk',ctx.identity)};
+  }finally{
+    fs.rmSync(projectDir,{recursive:true,force:true});
+  }
 }
 
 export const TARGET_BUILDERS={'web-release':buildWebRelease,'web-single':buildWebSingle,'windows-portable':buildWindowsPortable,'windows-native':buildWindowsNative,'android-project':buildAndroidProject,'android-apk':buildAndroidApk,'headless-server':buildHeadlessServer,'replay-bundle':buildReplayBundle};
