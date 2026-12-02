@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, fork, spawn } from 'node:child_process';
@@ -53,6 +54,31 @@ async function requestJson(url, method = 'GET', payload) {
   const body = await response.json();
   assert.equal(response.ok, true, JSON.stringify(body));
   return body;
+}
+
+function requestSplitUtf8(url, payload, marker) {
+  const bytes = Buffer.from(JSON.stringify(payload));
+  const splitAt = bytes.indexOf(marker) + 1;
+  assert.ok(splitAt > 1);
+  return new Promise((resolve, reject) => {
+    const request = http.request(url, {
+      method:'POST', headers:{'content-type':'application/json','content-length':bytes.length},
+    }, async response => {
+      try {
+        response.setEncoding('utf8');
+        let body = '';
+        for await (const chunk of response) body += chunk;
+        assert.equal(response.statusCode,200,body);
+        resolve(JSON.parse(body));
+      } catch (error) {
+        reject(error);
+      }
+    });
+    request.setNoDelay(true);
+    request.setTimeout(15_000, () => request.destroy(new Error('Split JSON request timed out')));
+    request.on('error',reject);
+    request.write(bytes.subarray(0,splitAt),()=>setTimeout(()=>request.end(bytes.subarray(splitAt)),25));
+  });
 }
 
 function readSnapshotEvents(reader) {
@@ -230,6 +256,10 @@ test('Reality Build boots a bundled headless target outside the workspace and re
     const health = await requestJson(`${baseUrl}/health`);
     assert.equal(health.deterministic, true);
     assert.equal(health.format, 'reality-build.headless-server.v0.2');
+    const localizedInput = {move_right:true,description:'沿台阶行走 🌌'};
+    const stepped = await requestSplitUtf8(`${baseUrl}/step`,{input:localizedInput},'沿');
+    assert.deepEqual(stepped.runtime_timeline.entries.at(-1).input,localizedInput);
+    assert.equal((await requestJson(`${baseUrl}/replay`)).deterministic,true);
     const observerUrl = baseUrl + AUTHORITY_OBSERVER_ENDPOINT;
     const redirect = await fetch(observerUrl.slice(0,-1), {redirect: 'manual'});
     assert.equal(redirect.status, 308);
