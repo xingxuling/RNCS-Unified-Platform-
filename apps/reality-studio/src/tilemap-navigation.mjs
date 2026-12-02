@@ -1,4 +1,4 @@
-import {seal,StudioError} from './canonical.mjs';
+import {seal,rootHash,StudioError} from './canonical.mjs';
 import {searchNavigationGrid} from './navigation-search.mjs';
 
 export const TILEMAP_FORMAT='reality-studio.tilemap.v1.1';
@@ -144,27 +144,40 @@ function nodeBounds(node,position=null){
   return{x:x-8,y:y-8,width:16,height:16};
 }
 
+function obstacleFootprints(tilemap,dynamicObstacles){
+  return dynamicObstacles.map((obstacle,i)=>{
+    const id=obstacle.obstacle_id??obstacle.node_id??`obstacle:${i}`;
+    const b=obstacle.bounds??obstacle;
+    if(!(b.width>0&&b.height>0))return {id,bounds:null};
+    const first=worldToCell(tilemap,b.x,b.y);
+    const left=Math.max(first.x,0),top=Math.max(first.y,0);
+    const right=Math.min(tilemap.width-1,Math.ceil((b.x+b.width-tilemap.origin.x)/tilemap.cell_size)-1);
+    const bottom=Math.min(tilemap.height-1,Math.ceil((b.y+b.height-tilemap.origin.y)/tilemap.cell_size)-1);
+    return {id,bounds:left<=right&&top<=bottom?{left,top,right,bottom}:null};
+  });
+}
+
+export function navigationGridInputsRoot(tilemap,{dynamicObstacles=[],allowDiagonal=false}={}){
+  return rootHash({tilemap_root:tilemap.tilemap_root,allow_diagonal:allowDiagonal,obstacles:obstacleFootprints(tilemap,dynamicObstacles)});
+}
+
 export function compileNavigationGrid(tilemap,{dynamicObstacles=[],allowDiagonal=false}={}){
   const layer=layerByKind(tilemap,'navigation')??layerByKind(tilemap,'visual');
   const walkable=new Array(tilemap.width*tilemap.height).fill(1),costs=new Array(tilemap.width*tilemap.height).fill(10),blockedBy=[];
   for(let y=0;y<tilemap.height;y++)for(let x=0;x<tilemap.width;x++){
     const t=layer.cells[idx(x,y,tilemap.width)],def=tilemap.tileset.tiles[String(t)]??tilemap.tileset.tiles['0'];walkable[idx(x,y,tilemap.width)]=def.walkable&&!def.solid?1:0;costs[idx(x,y,tilemap.width)]=Math.max(1,Math.round(def.cost??10));
   }
-  for(const o of dynamicObstacles){
-    const b=o.bounds??o;
+  for(const {id,bounds} of obstacleFootprints(tilemap,dynamicObstacles)){
     let count=0;
-    if(b.width>0&&b.height>0){
-      const c0=worldToCell(tilemap,b.x,b.y);
-      const lastX=Math.ceil((b.x+b.width-tilemap.origin.x)/tilemap.cell_size)-1;
-      const lastY=Math.ceil((b.y+b.height-tilemap.origin.y)/tilemap.cell_size)-1;
-      for(let y=Math.max(0,c0.y);y<=Math.min(lastY,tilemap.height-1);y++){
-        for(let x=Math.max(0,c0.x);x<=Math.min(lastX,tilemap.width-1);x++){
+    if(bounds){
+      for(let y=bounds.top;y<=bounds.bottom;y++){
+        for(let x=bounds.left;x<=bounds.right;x++){
           walkable[idx(x,y,tilemap.width)]=0;
           count++;
         }
       }
     }
-    blockedBy.push({obstacle_id:o.obstacle_id??o.node_id??`obstacle:${blockedBy.length}`,cells:count});
+    blockedBy.push({obstacle_id:id,cells:count});
   }
   return seal({format:NAVIGATION_FORMAT,version:TILEMAP_VERSION,tilemap_id:tilemap.tilemap_id,tilemap_root:tilemap.tilemap_root,width:tilemap.width,height:tilemap.height,cell_size:tilemap.cell_size,origin:deep(tilemap.origin),allow_diagonal:allowDiagonal,walkable,costs,dynamic_obstacles:blockedBy},'navigation_root');
 }

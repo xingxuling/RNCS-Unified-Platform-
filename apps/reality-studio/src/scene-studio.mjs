@@ -5,7 +5,7 @@ import {clone,now,rootHash,seal,StudioError} from './canonical.mjs';
 import {BehaviorEditorSession} from './behavior-studio.mjs';
 import {normalizeProgram,validateProgram,rootHash as behaviorRootHash} from '@taowind/reality-behavior-fabric';
 import {compileStudioGPUFrame,serializeStudioGPUFrame,summarizeStudioGPUFrame,createGPUViewportManifest,GPU_STUDIO_VERSION} from './gpu-studio.mjs';
-import {TILEMAP_VERSION,generateFrostTrialTileMap,validateTileMap,setTile,paintTiles,paintRect,floodFill,compileTileMapProjection,compileSceneNavigation,findPath,smoothPath,pathWorldPoints,worldToCell,navigationReceipt} from './tilemap-navigation.mjs';
+import {TILEMAP_VERSION,generateFrostTrialTileMap,validateTileMap,setTile,paintTiles,paintRect,floodFill,compileTileMapProjection,collectDynamicObstacles,compileNavigationGrid,compileSceneNavigation,findPath,smoothPath,pathWorldPoints,worldToCell,navigationGridInputsRoot,navigationReceipt} from './tilemap-navigation.mjs';
 import {UI_INPUT_VERSION,createDefaultUITree,createDefaultInputProfile,validateUITree,validateInputProfile,layoutUITree,routePointerEvent,moveUIFocus,InputActionRuntime,compileUIInputManifest} from './ui-input.mjs';
 import {ASSET_CONTINUITY_VERSION,createLocalAssetRecord,createEmbeddedAssetRecord,reimportLocalAsset,importAssetSource,auditAssetContinuity,buildAssetDependencyGraph,createAssetContinuityLedger} from './asset-continuity.mjs';
 import {ASSET_DATABASE_FORMAT,ASSET_DATABASE_VERSION,createAssetDatabase} from './asset-database.mjs';
@@ -367,20 +367,42 @@ export class UnifiedManufacturingSession{
     const scene=activeScene(this.project),tilemap=this.activeTileMap();if(!tilemap)throw new StudioError('SCENE_TILEMAP_REQUIRED');
     const pos=id=>this.navigation.positions[id]??findNode(this.project,id)?.node?.transform;
     const a=startNodeId?pos(startNodeId):start,b=endNodeId?pos(endNodeId):end;if(!a||!b)throw new StudioError('NAVIGATION_ENDPOINT_REQUIRED');
-    const nav=compileSceneNavigation(scene,{tilemapId:tilemap.tilemap_id,positions:this.navigation.positions,excludeNodeIds:[...excludeNodeIds,...[startNodeId,endNodeId].filter(Boolean)],allowDiagonal});
-    let path=findPath(nav.grid,worldToCell(tilemap,a.x,a.y),worldToCell(tilemap,b.x,b.y),{allowDiagonal});if(smooth)path=smoothPath(nav.grid,path);const points=pathWorldPoints(tilemap,path);this.navigation.queries++;const id=`path:${this.navigation.queries}`;this.navigation.paths[id]={path_id:id,...deep(path),world_points:points,start_node_id:startNodeId,end_node_id:endNodeId};this.navigation.last_receipt=navigationReceipt({sceneId:scene.scene_id,tilemap,grid:nav.grid,paths:[path],agents:Object.entries(this.navigation.targets).map(([node_id,t])=>({node_id,target:t}))});this.record('navigation.path-queried',{path_id:id,status:path.status,cells:path.cells.length,cost:path.cost});return{id,path:this.navigation.paths[id],grid_root:nav.grid.navigation_root,receipt:this.navigation.last_receipt};
+    const dynamicObstacles=collectDynamicObstacles(scene,{positions:this.navigation.positions,
+      excludeNodeIds:[...excludeNodeIds,...[startNodeId,endNodeId].filter(Boolean)]});
+    const grid=compileNavigationGrid(tilemap,{dynamicObstacles,allowDiagonal});
+    return this.#queryNavigationGrid({scene,tilemap,grid,start:a,end:b,startNodeId,endNodeId,smooth});
+  }
+  #queryNavigationGrid({scene,tilemap,grid,start,end,startNodeId=null,endNodeId=null,smooth=true}){
+    let path=findPath(grid,worldToCell(tilemap,start.x,start.y),worldToCell(tilemap,end.x,end.y));
+    if(smooth)path=smoothPath(grid,path);
+    const id=`path:${++this.navigation.queries}`;
+    this.navigation.paths[id]={path_id:id,...deep(path),world_points:pathWorldPoints(tilemap,path),
+      start_node_id:startNodeId,end_node_id:endNodeId};
+    this.navigation.last_receipt=navigationReceipt({sceneId:scene.scene_id,tilemap,grid,paths:[path],
+      agents:Object.entries(this.navigation.targets).map(([node_id,t])=>({node_id,target:t}))});
+    this.record('navigation.path-queried',{path_id:id,status:path.status,cells:path.cells.length,cost:path.cost});
+    return {id,path:this.navigation.paths[id],grid_root:grid.navigation_root,receipt:this.navigation.last_receipt};
   }
   setNavigationTarget({nodeId,x,y,speedMilli=null,allowDiagonal=false}={}){const found=findNode(this.project,nodeId);if(!found)throw new StudioError('NODE_NOT_FOUND',nodeId);const current=this.navigation.positions[nodeId]??{x:found.node.transform.x,y:found.node.transform.y,status:'idle',speed_milli:2400};if(speedMilli!==null)current.speed_milli=Math.max(100,Math.round(speedMilli));this.navigation.positions[nodeId]=current;this.navigation.targets[nodeId]={x:Math.round(x),y:Math.round(y),allow_diagonal:Boolean(allowDiagonal),path_id:null,waypoint:0};current.status='pathing';this.record('navigation.target-set',{node_id:nodeId,target:this.navigation.targets[nodeId]});return this.inspect();}
   clearNavigationTarget(nodeId){delete this.navigation.targets[nodeId];if(this.navigation.positions[nodeId])this.navigation.positions[nodeId].status='idle';this.record('navigation.target-cleared',{node_id:nodeId});return this.inspect();}
   stepNavigation(){
     const scene=activeScene(this.project),tilemap=this.activeTileMap();if(!tilemap)return;
+    const positions=deep(this.navigation.positions);
     for(const [nodeId,target] of Object.entries(this.navigation.targets)){
       const found=findNode(this.project,nodeId);if(!found)continue;
       const p=this.navigation.positions[nodeId]??{x:found.node.transform.x,y:found.node.transform.y,status:'pathing',speed_milli:2400};
+      const dynamicObstacles=collectDynamicObstacles(scene,{positions,excludeNodeIds:[nodeId]});
+      const gridOptions={dynamicObstacles,allowDiagonal:target.allow_diagonal};
+      const inputsRoot=navigationGridInputsRoot(tilemap,gridOptions);
       let cached=target.path_id?this.navigation.paths[target.path_id]:null;
-      if(!cached){
-        const q=this.queryPath({start:p,end:target,startNodeId:nodeId,allowDiagonal:target.allow_diagonal,smooth:true,excludeNodeIds:[nodeId]});
-        cached=q.path;target.path_id=q.id;target.waypoint=0;
+      if(cached?.grid_inputs_root!==inputsRoot){
+        const grid=compileNavigationGrid(tilemap,gridOptions);
+        const q=this.#queryNavigationGrid({scene,tilemap,grid,start:p,end:target,startNodeId:nodeId});
+        if(cached)delete this.navigation.paths[cached.path_id];
+        cached=q.path;
+        cached.grid_inputs_root=inputsRoot;
+        target.path_id=q.id;
+        target.waypoint=0;
       }
       const points=cached?.world_points??[];
       if(cached?.status!=='ok'||points.length<1){p.status='blocked';this.navigation.positions[nodeId]=p;continue;}

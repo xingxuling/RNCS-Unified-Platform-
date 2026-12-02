@@ -121,6 +121,43 @@ test('an agent follows the active tilemap and waits at a safe endpoint for a blo
   session.stepNavigation();
   assert.deepEqual(session.navigation.positions[nodeId],{x:122,y:15,status:'arrived',speed_milli:1000});
 });
+test('moving an obstacle replans an active route only when its occupied cells change',()=>{
+  const authored=project(),scene=authored.scenes[0],scoutId='node:navigation-scout',obstacleId='node:door';
+  const tilemap=createTileMap({width:6,height:3,cellSize:10,origin:{x:0,y:0}});
+  scene.tilemaps=[tilemap];
+  authored.editor.active_tilemap_id=tilemap.tilemap_id;
+  for(const node of scene.nodes)node.components.navigation_obstacle=false;
+  const scout=scene.nodes.find(node=>node.node_id===scoutId);
+  const obstacle=scene.nodes.find(node=>node.node_id===obstacleId);
+  Object.assign(scout.transform,{x:5,y:15});
+  Object.assign(obstacle.transform,{x:105,y:15});
+  Object.assign(obstacle.components,{navigation_obstacle:true,collider:{kind:'box',width:6,height:6}});
+  const session=new UnifiedManufacturingSession(sealUnifiedProject(authored));
+  session.setNavigationTarget({nodeId:scoutId,x:55,y:15,speedMilli:5_000});
+  session.stepNavigation();
+  const initial=session.navigation.targets[scoutId].path_id;
+  assert.equal(session.navigation.queries,1);
+
+  session.moveNode(obstacleId,{x:25,y:15,snap:false});
+  session.stepNavigation();
+  const changed=session.navigation.targets[scoutId].path_id;
+  assert.notEqual(changed,initial);
+  assert.equal(session.navigation.paths[initial],undefined);
+  assert.equal(session.navigation.queries,2);
+  session.moveNode(obstacleId,{x:26,y:15,snap:false});
+  for(let i=0;i<3;i++){
+    session.stepNavigation();
+    const {x,y}=session.navigation.positions[scoutId];
+    assert.ok(x<20||x>=30||y<10||y>=20);
+  }
+  assert.equal(session.navigation.queries,2);
+
+  session.moveNode(obstacleId,{x:105,y:15,snap:false});
+  for(let i=0;i<20;i++)session.stepNavigation();
+  assert.deepEqual(session.navigation.positions[scoutId],{x:55,y:15,status:'arrived',speed_milli:5000});
+  assert.equal(session.navigation.queries,3);
+  assert.equal(session.navigation.paths[changed],undefined);
+});
 test('reset restores navigation agent start',()=>{const s=new UnifiedManufacturingSession(project()),start={...s.inspect().navigation.positions['node:navigation-scout']};for(let i=0;i<10;i++)s.step({});s.reset();assert.equal(s.inspect().navigation.positions['node:navigation-scout'].x,start.x);assert.equal(s.inspect().navigation.positions['node:navigation-scout'].y,start.y)});
 test('export includes tilemap navigation manifest',()=>{const s=new UnifiedManufacturingSession(project()),e=s.exportArtifacts();assert.ok(e.tilemap_navigation_manifest.manifest_root);assert.equal(e.tilemap_navigation_manifest.tilemap.format,TILEMAP_FORMAT);assert.ok(e.build_plan.files.includes('tilemap-navigation.manifest.json'))});
 test('GPU display state contains batched tilemap items',()=>{const s=new UnifiedManufacturingSession(project()),d=sceneProjectionToVSRDisplayState(s.project,s.inspect().scene.projection);assert.ok(d.items.some(i=>i.tags?.includes('tilemap')));assert.ok(d.items.length>10)});
