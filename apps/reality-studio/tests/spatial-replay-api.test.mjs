@@ -95,4 +95,12 @@ test('Studio HTTP samples and branches a replay while the live world stays at it
   assert.equal(live.spatial.snapshot.stateRoot, current.spatial.snapshot.stateRoot);
   assert.equal(live.spatial.snapshot.tick, current.spatial.snapshot.tick);
   assert.equal(live.spatial.frame.frame_root, current.spatial.frame.frame_root);
+  const recording = await command('spatial-replay-record-start', {options:{label:'沿台阶行走'}});
+  const stepped = await command('spatial-step', {});
+  assert.equal(stepped.spatial.replay_recording.last_tick,1);
+  const captured = await command('spatial-replay-record-finish', {recording_id:recording.recording_id});
+  assert.equal(captured.final_snapshot.stateRoot,stepped.spatial.snapshot.stateRoot);
+  assert.equal(captured.metadata.label,'沿台阶行走');
+  const verified = await command('spatial-replay-sample',{bundle:captured,tick:1});
+  assert.equal(verified.sample.state_root,captured.final_snapshot.stateRoot);
 });

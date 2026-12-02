@@ -119,6 +119,23 @@ test('verified sampling includes the initial state and ticks between checkpoints
     'SPATIAL_REPLAY_SAMPLE_REQUIRES_REPLAY');
 });
 
+test('replay generation checks recorded state at every tick between sparse checkpoints', () => {
+  const dense = bundle({checkpointEvery:1});
+  const expectedStateRoots = [dense.initial_snapshot.stateRoot,...dense.checkpoints.map(item=>item.state_root)];
+  const checked = bundle({checkpointEvery:3,expectedStateRoots});
+  assert.deepEqual(checked,bundle({checkpointEvery:3}));
+  assert.throws(()=>bundle({checkpointEvery:3,expectedStateRoots:expectedStateRoots.slice(1)}),
+    {code:'SPATIAL_REPLAY_EXPECTED_STATE_ROOTS_INVALID'});
+  expectedStateRoots[1] = 'unexpected';
+  assert.throws(()=>bundle({checkpointEvery:3,expectedStateRoots}), error=>
+    error.code==='SPATIAL_REPLAY_RECORDED_STATE_MISMATCH' && error.details.tick===1);
+  const forgedRecording = bundle({checkpointEvery:3,metadata:{recorded_state_roots:expectedStateRoots}});
+  assert.equal(verifySpatialReplayBundle(forgedRecording,{replay:false}).valid,true);
+  const result = verifySpatialReplayBundle(forgedRecording);
+  assert.equal(result.deterministic,false);
+  assert.ok(result.errors.includes('SPATIAL_REPLAY_EXECUTION_FAILED:SPATIAL_REPLAY_RECORDED_STATE_MISMATCH'));
+});
+
 test('verified replay cursor owns its archive and seeks in either direction from nonzero ticks', () => {
   const parent = bundle();
   const trace = createSpatialReplayBranch(parent, {

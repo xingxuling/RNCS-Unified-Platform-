@@ -176,6 +176,9 @@ export async function startStudioServer({host='127.0.0.1',port=17608,dataDir=pat
         else if(b.command==='spatial-restore')result=s.spatialRestore(b.snapshot_id);
         else if(b.command==='spatial-projection')result=s.spatialProjection({width:Number(b.width??480),height:Number(b.height??270),qualityTier:b.quality_tier??'balanced'});
         else if(b.command==='spatial-replay-create')result=s.spatial.createReplayBundle(b.options??{});
+        else if(b.command==='spatial-replay-record-start')result=s.spatial.startReplayRecording(b.options??{});
+        else if(b.command==='spatial-replay-record-finish')result=s.spatial.finishReplayRecording(b.recording_id);
+        else if(b.command==='spatial-replay-record-cancel')result=s.spatial.cancelReplayRecording(b.recording_id);
         else if(b.command==='spatial-replay-sample')result=s.spatial.verifyReplayBundle(b.bundle,{sampleTick:b.tick??null});
         else if(b.command==='spatial-replay-open')result=s.spatial.openReplayBundle(b.bundle);
         else if(b.command==='spatial-replay-seek')result=s.spatial.seekReplayBundle(b.bundle_root,b.tick,{preview:b.preview===true});

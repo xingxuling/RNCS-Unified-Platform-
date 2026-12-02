@@ -175,15 +175,32 @@ function compileSpatialEditorFrame(editor, snapshot, {width=null,height=null,qua
 
 export class SpatialStudioSession{
   #replayCursor = null;
+  #replayRecording = null;
 
-  constructor(workspace){
+  constructor(workspace, {previous = null} = {}){
     const validation=validateSpatialWorkspace(workspace);if(!validation.valid)throw new StudioError('SPATIAL_WORKSPACE_INVALID','',validation);
     this.workspace=sealSpatialWorkspace(workspace);this.events=[];this.snapshots=[];this.resetRuntime();
+    if(previous){
+      this.#replayCursor = previous.#replayCursor;
+      this.#replayRecording = previous.#replayRecording;
+      previous.#replayCursor = null;
+      previous.#replayRecording = null;
+      this.#interruptReplayRecording('history-change');
+    }
   }
   get config(){return this.workspace.worlds[this.workspace.active_world_id]}
   record(type,data={}){this.events.push({sequence:this.events.length+1,type,...deep(data)});if(this.events.length>300)this.events.shift()}
   syncWorkspace(){this.workspace=sealSpatialWorkspace(this.workspace);}
-  resetRuntime(){this.world=new SpatialEmbodimentWorld(this.config);this.lastSnapshot=this.world.snapshot();this.lastProjection=null;this.record('spatial.runtime-reset',{state_root:this.lastSnapshot.stateRoot});return this.lastSnapshot}
+  resetRuntime(){
+    const world = new SpatialEmbodimentWorld(this.config);
+    const snapshot = world.snapshot();
+    this.#interruptReplayRecording('runtime-reset');
+    this.world = world;
+    this.lastSnapshot = snapshot;
+    this.lastProjection = null;
+    this.record('spatial.runtime-reset',{state_root:snapshot.stateRoot});
+    return snapshot;
+  }
   rebuild(){this.syncWorkspace();return this.resetRuntime()}
   #editWorld(event,data,change) {
     const worldId=this.workspace.active_world_id;
@@ -194,6 +211,7 @@ export class SpatialStudioSession{
     const world=new SpatialEmbodimentWorld(workspace.worlds[worldId]);
     const snapshot=world.snapshot();
     const frame=compileSpatialEditorFrame(workspace.editor,snapshot);
+    this.#interruptReplayRecording('world-edited');
     this.workspace=workspace;
     this.world=world;
     this.lastSnapshot=snapshot;
@@ -289,21 +307,125 @@ export class SpatialStudioSession{
     });
   }
   setCamera({positionMilli,rotationMdeg,fovMdeg,qualityTier,width,height,showContacts,showSensory,showGrid}={}){const e=this.workspace.editor;if(positionMilli)e.camera.position_milli={...e.camera.position_milli,...deep(positionMilli)};if(rotationMdeg)e.camera.rotation_mdeg={...e.camera.rotation_mdeg,...deep(rotationMdeg)};if(fovMdeg!==undefined)e.camera.fov_mdeg=q(fovMdeg);if(qualityTier)e.viewport.quality_tier=qualityTier;if(width)e.viewport.width=Math.max(160,q(width));if(height)e.viewport.height=Math.max(90,q(height));if(showContacts!==undefined)e.show_contacts=Boolean(showContacts);if(showSensory!==undefined)e.show_sensory=Boolean(showSensory);if(showGrid!==undefined)e.show_grid=Boolean(showGrid);this.syncWorkspace();this.record('spatial.camera-changed',{camera:e.camera,viewport:e.viewport});return this.inspect()}
-  command(command){const next={...deep(command),id:command.id??`command:${randomUUID()}`,tick:command.tick??this.world.tick+1};const result=this.world.step([next]);this.lastSnapshot=result.snapshot;this.record('spatial.command',{command:next,event_count:result.events.length,state_root:this.lastSnapshot.stateRoot});return this.inspect()}
-  step({commands=[]}={}){const normalized=commands.map(c=>({...deep(c),id:c.id??`command:${randomUUID()}`,tick:c.tick??this.world.tick+1}));const result=this.world.step(normalized);this.lastSnapshot=result.snapshot;this.record('spatial.step',{tick:this.lastSnapshot.tick,commands:normalized.length,events:result.events.length,state_root:this.lastSnapshot.stateRoot});return this.inspect()}
+  #stepWorld(commands) {
+    const result = this.world.step(commands);
+    this.lastSnapshot = result.snapshot;
+    const recording = this.#replayRecording;
+    if (recording && recording.interruption === null) {
+      const tick = result.snapshot.tick;
+      const due = commands.filter(command => command.tick === tick).sort((a, b) => a.id.localeCompare(b.id));
+      const width = String(due.length).length;
+      for (const [index, command] of due.entries()) {
+        // Preserve the runtime's order even when the live client reuses input identifiers.
+        const id = `recorded:${tick}:${String(index).padStart(width, '0')}`;
+        recording.commands.push({...command, id});
+        recording.sourceIds.push(String(command.id));
+      }
+      recording.stateRoots.push(result.snapshot.stateRoot);
+    }
+    return result;
+  }
+  command(command){const next={...deep(command),id:command.id??`command:${randomUUID()}`,tick:command.tick??this.world.tick+1};const result=this.#stepWorld([next]);this.record('spatial.command',{command:next,event_count:result.events.length,state_root:this.lastSnapshot.stateRoot});return this.inspect()}
+  step({commands=[]}={}){const normalized=commands.map(c=>({...deep(c),id:c.id??`command:${randomUUID()}`,tick:c.tick??this.world.tick+1}));const result=this.#stepWorld(normalized);this.record('spatial.step',{tick:this.lastSnapshot.tick,commands:normalized.length,events:result.events.length,state_root:this.lastSnapshot.stateRoot});return this.inspect()}
   run({ticks=1,commands=[]}={}){for(let i=0;i<Math.max(0,q(ticks));i++)this.step({commands});return this.inspect()}
   reset(){this.resetRuntime();return this.inspect()}
   createSnapshot(label='snapshot'){const snapshot=deep(this.lastSnapshot),entry={snapshot_id:`spatial-snapshot:${randomUUID()}`,label,tick:snapshot.tick,state_root:snapshot.stateRoot,snapshot};this.snapshots.push(entry);if(this.snapshots.length>50)this.snapshots.shift();this.record('spatial.snapshot-created',{snapshot_id:entry.snapshot_id,tick:entry.tick,state_root:entry.state_root});return entry}
-  restoreSnapshot(snapshotId){const entry=this.snapshots.find(s=>s.snapshot_id===snapshotId);if(!entry)throw new StudioError('SPATIAL_SNAPSHOT_NOT_FOUND',snapshotId);this.world=SpatialEmbodimentWorld.fromSnapshot(entry.snapshot);this.lastSnapshot=this.world.snapshot();this.record('spatial.snapshot-restored',{snapshot_id:snapshotId,tick:this.lastSnapshot.tick,state_root:this.lastSnapshot.stateRoot});return this.inspect()}
+  restoreSnapshot(snapshotId){
+    const entry = this.snapshots.find(s=>s.snapshot_id===snapshotId);
+    if(!entry)throw new StudioError('SPATIAL_SNAPSHOT_NOT_FOUND',snapshotId);
+    const world = SpatialEmbodimentWorld.fromSnapshot(entry.snapshot);
+    const snapshot = world.snapshot();
+    this.#interruptReplayRecording('snapshot-restored');
+    this.world = world;
+    this.lastSnapshot = snapshot;
+    this.record('spatial.snapshot-restored',{snapshot_id:snapshotId,tick:snapshot.tick,state_root:snapshot.stateRoot});
+    return this.inspect();
+  }
   compileFrame(options={}) {
     const projection=compileSpatialEditorFrame(this.workspace.editor,this.lastSnapshot,options);
     this.lastProjection=projection;
     return projection;
   }
   renderReference({width=480,height=270,qualityTier='balanced'}={}){const e=this.workspace.editor,position=e.camera.position_milli,rotation=e.camera.rotation_mdeg;const result=projectSpatialEmbodiment(this.lastSnapshot,{width,height,qualityTier,cameraPosition:[position.x/1000,position.y/1000,position.z/1000],cameraRotationDeg:[rotation.x/1000,rotation.y/1000,rotation.z/1000],includeContacts:e.show_contacts,includeSensoryEvents:e.show_sensory});this.lastProjection={scene:result.scene,framePlan:result.framePlan,verification:{ok:result.frameVerified,diagnostics:[]},pixelRoot:result.pixelRoot,projectionRoot:result.projectionRoot};return result}
-  createReplayBundle({ticks=1,commands=[],checkpointEvery=1,branchId=null,metadata={}}={}){const e=this.workspace.editor,position=e.camera.position_milli,rotation=e.camera.rotation_mdeg,startTick=this.lastSnapshot.tick,normalized=commands.map((command,index)=>({...deep(command),id:command.id??`studio-replay-command:${startTick+1}:${index+1}`,tick:command.tick??startTick+1})),bundle=createSpatialReplayBundle({initialSnapshot:this.lastSnapshot,commands:normalized,ticks,checkpointEvery,branchId:branchId??`branch:studio:${this.config.worldId}:${startTick}`,projectionOptions:{width:e.viewport.width,height:e.viewport.height,qualityTier:e.viewport.quality_tier,cameraPosition:[position.x/1000,position.y/1000,position.z/1000],cameraRotationDeg:[rotation.x/1000,rotation.y/1000,rotation.z/1000],includeContacts:e.show_contacts,includeSensoryEvents:e.show_sensory},metadata:{workspace_root:this.workspace.workspace_root,world_id:this.config.worldId,source_state_root:this.lastSnapshot.stateRoot,...deep(metadata)}});this.record('spatial.replay-bundle-created',{bundle_root:bundle.bundle_root,branch_id:bundle.branch_id,checkpoint_count:bundle.checkpoints.length});return bundle}
+  #replayContext() {
+    const editor = this.workspace.editor;
+    const position = editor.camera.position_milli;
+    const rotation = editor.camera.rotation_mdeg;
+    return {
+      projectionOptions:{
+        width:editor.viewport.width,height:editor.viewport.height,qualityTier:editor.viewport.quality_tier,
+        cameraPosition:[position.x/1000,position.y/1000,position.z/1000],
+        cameraRotationDeg:[rotation.x/1000,rotation.y/1000,rotation.z/1000],
+        includeContacts:editor.show_contacts,includeSensoryEvents:editor.show_sensory,
+      },
+      metadata:{workspace_root:this.workspace.workspace_root,world_id:this.config.worldId,source_state_root:this.lastSnapshot.stateRoot},
+    };
+  }
+  createReplayBundle({ticks=1,commands=[],checkpointEvery=1,branchId=null,metadata={}}={}) {
+    const startTick = this.lastSnapshot.tick;
+    const normalized = commands.map((command,index)=>({...deep(command),
+      id:command.id??`studio-replay-command:${startTick+1}:${index+1}`,tick:command.tick??startTick+1}));
+    const context = this.#replayContext();
+    const bundle = createSpatialReplayBundle({initialSnapshot:this.lastSnapshot,commands:normalized,ticks,checkpointEvery,
+      branchId:branchId??`branch:studio:${this.config.worldId}:${startTick}`,projectionOptions:context.projectionOptions,
+      metadata:{...context.metadata,...deep(metadata)}});
+    this.record('spatial.replay-bundle-created',{bundle_root:bundle.bundle_root,branch_id:bundle.branch_id,checkpoint_count:bundle.checkpoints.length});
+    return bundle;
+  }
   createReplayBranch(bundle,options={}){const branch=createSpatialReplayBranch(bundle,options);this.record('spatial.replay-branch-created',{bundle_root:branch.bundle_root,parent_bundle_root:branch.parent_bundle_root,branch_id:branch.branch_id});return branch}
   verifyReplayBundle(bundle,options={}){return verifySpatialReplayBundle(bundle,options)}
+  replayRecordingInfo() {
+    const recording = this.#replayRecording;
+    if (!recording) return null;
+    return {
+      recording_id:recording.id,
+      label:recording.label,
+      first_tick:recording.initialSnapshot.tick,
+      last_tick:recording.initialSnapshot.tick + recording.stateRoots.length - 1,
+      interruption:recording.interruption,
+    };
+  }
+  startReplayRecording({label = '空间回放', checkpointEvery = 30} = {}) {
+    if (this.#replayRecording) throw new StudioError('SPATIAL_REPLAY_RECORDING_ALREADY_OPEN');
+    if (typeof label !== 'string' || !label.trim()) throw new StudioError('SPATIAL_REPLAY_RECORDING_LABEL_INVALID');
+    if (!Number.isSafeInteger(checkpointEvery) || checkpointEvery < 1) {
+      throw new StudioError('SPATIAL_REPLAY_CHECKPOINT_INTERVAL_INVALID');
+    }
+    this.#replayRecording = {
+      id:`recording:${randomUUID()}`,label,checkpointEvery,
+      initialSnapshot:deep(this.lastSnapshot),stateRoots:[this.lastSnapshot.stateRoot],
+      commands:[],sourceIds:[],interruption:null,...this.#replayContext(),
+    };
+    return this.replayRecordingInfo();
+  }
+  #interruptReplayRecording(reason) {
+    const recording = this.#replayRecording;
+    if (recording && recording.interruption === null) recording.interruption = reason;
+  }
+  #requireReplayRecording(recordingId) {
+    const recording = this.#replayRecording;
+    if (!recording || recording.id !== recordingId) throw new StudioError('SPATIAL_REPLAY_RECORDING_NOT_OPEN');
+    return recording;
+  }
+  finishReplayRecording(recordingId) {
+    const recording = this.#requireReplayRecording(recordingId);
+    const ticks = recording.stateRoots.length - 1;
+    if (!ticks) throw new StudioError('SPATIAL_REPLAY_RECORDING_EMPTY');
+    const bundle = createSpatialReplayBundle({
+      initialSnapshot:recording.initialSnapshot,commands:recording.commands,ticks,expectedStateRoots:recording.stateRoots,
+      checkpointEvery:Math.min(recording.checkpointEvery,ticks),projectionOptions:recording.projectionOptions,
+      branchId:`branch:studio:${recording.id}`,metadata:{...recording.metadata,
+        recording_id:recording.id,label:recording.label,interruption:recording.interruption,
+        source_command_ids:recording.sourceIds,recorded_state_roots:recording.stateRoots},
+    });
+    this.#replayRecording = null;
+    return bundle;
+  }
+  cancelReplayRecording(recordingId) {
+    this.#requireReplayRecording(recordingId);
+    this.#replayRecording = null;
+    return {recording_id:recordingId,cancelled:true};
+  }
   openReplayBundle(bundle) {
     const cursor = createSpatialReplayCursor(bundle);
     this.#replayCursor = cursor;
@@ -328,7 +450,7 @@ export class SpatialStudioSession{
   compareReplayBranches(left,right,options={}){const comparison=compareSpatialReplayBranches(left,right,options);this.record('spatial.replay-branches-compared',{comparison_root:comparison.comparison_root,...(comparison.tick===undefined?{}:{tick:comparison.tick}),same_state:comparison.same_state,same_frame:comparison.same_frame});return comparison}
   causalDelta(baseRealityRoot=this.config.reality?.realityRoot??'rfe:uncommitted'){return spatialEmbodimentSnapshotToCausalDelta(this.lastSnapshot,baseRealityRoot)}
   inspect(){return this.#inspection(this.compileFrame());}
-  #inspection(frame){const selectedBody=this.config.bodies.find(b=>b.id===this.workspace.editor.selected_body_id)??null,selectedJoint=(this.config.joints??[]).find(j=>j.id===this.workspace.editor.selected_joint_id)??null;return{format:'reality-studio.spatial-session.v1.4',version:SPATIAL_STUDIO_VERSION,workspace:deep(this.workspace),validation:validateSpatialWorkspace(this.workspace),config:deep(this.config),snapshot:deep(this.lastSnapshot),selected_body:deep(selectedBody),selected_joint:deep(selectedJoint),frame:{frame_root:frame.framePlan.frameRoot,command_root:frame.framePlan.commandRoot,geometry_root:frame.framePlan.geometryRoot,material_root:frame.framePlan.materialRoot,stats:deep(frame.framePlan.stats),viewport:deep(frame.framePlan.viewport),verified:frame.verification.ok},causal_delta:this.causalDelta(),snapshots:this.snapshots.map(({snapshot,...x})=>deep(x)),event_tail:deep(this.events.slice(-80)),versions:{studio:SPATIAL_STUDIO_VERSION,rsr:SPATIAL_EMBODIMENT_VERSION,rsr_vsr:SPATIAL_EMBODIMENT_VSR_VERSION,vsr:VSR_SPATIAL_REALITY_VERSION}}}
+  #inspection(frame){const selectedBody=this.config.bodies.find(b=>b.id===this.workspace.editor.selected_body_id)??null,selectedJoint=(this.config.joints??[]).find(j=>j.id===this.workspace.editor.selected_joint_id)??null;return{format:'reality-studio.spatial-session.v1.4',version:SPATIAL_STUDIO_VERSION,workspace:deep(this.workspace),validation:validateSpatialWorkspace(this.workspace),config:deep(this.config),snapshot:deep(this.lastSnapshot),selected_body:deep(selectedBody),selected_joint:deep(selectedJoint),frame:{frame_root:frame.framePlan.frameRoot,command_root:frame.framePlan.commandRoot,geometry_root:frame.framePlan.geometryRoot,material_root:frame.framePlan.materialRoot,stats:deep(frame.framePlan.stats),viewport:deep(frame.framePlan.viewport),verified:frame.verification.ok},causal_delta:this.causalDelta(),snapshots:this.snapshots.map(({snapshot,...x})=>deep(x)),event_tail:deep(this.events.slice(-80)),...(this.#replayRecording?{replay_recording:this.replayRecordingInfo()}:{}),versions:{studio:SPATIAL_STUDIO_VERSION,rsr:SPATIAL_EMBODIMENT_VERSION,rsr_vsr:SPATIAL_EMBODIMENT_VSR_VERSION,vsr:VSR_SPATIAL_REALITY_VERSION}}}
   exportArtifacts(){const frame=this.compileFrame(),delta=this.causalDelta(),manifest=createSpatialRuntimeManifest({workspace:this.workspace,snapshot:this.lastSnapshot,framePlan:frame.framePlan,causalDelta:delta});return{spatial_workspace:deep(this.workspace),spatial_world:deep(this.config),spatial_snapshot:deep(this.lastSnapshot),spatial_scene:deep(frame.scene),spatial_frame_plan:deep(frame.framePlan),spatial_causal_delta:delta,spatial_runtime_manifest:manifest}}
 }
 

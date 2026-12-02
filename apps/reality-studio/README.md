@@ -98,6 +98,9 @@ npm run verify:v15
 | Command | 请求字段 | 返回内容 |
 |---|---|---|
 | `spatial-replay-create` | `options` 中传入 `ticks`、`checkpointEvery` 和 `commands` | 当前空间状态生成的回放包 |
+| `spatial-replay-record-start` | 可选 `options.label` 和 `options.checkpointEvery` | 录制 ID 与起止 tick |
+| `spatial-replay-record-finish` | `recording_id` | 已逐刻核对状态根的回放包 |
+| `spatial-replay-record-cancel` | `recording_id` | 取消收据 |
 | `spatial-replay-sample` | `bundle` 和绝对 `tick` | 校验状态及该 tick 的状态、帧与因果数据 |
 | `spatial-replay-open` | `bundle` | 完整校验后返回 `bundle_root`、`first_tick` 和 `last_tick` |
 | `spatial-replay-seek` | `bundle_root`、区间内的绝对 `tick`，可选 `preview: true` | 默认返回完整采样。预览返回场景及同一份根哈希收据 |
@@ -107,3 +110,5 @@ npm run verify:v15
 | `spatial-replay-verify-branch` | `parent` 和 `branch` | 分叉来源校验收据 |
 
 客户端保存与传回生成的回放包，以便在另一个会话继续检查。每个 Studio 会话可以打开一个回放包，成功打开新包会替换旧包。打开后可按任意顺序反复查看区间内的 tick，直到关闭。查看、分叉和比较均使用独立于实时场景的状态。
+
+录制从实时场景当前 tick 开始，捕获随后推进的刻及实际执行的命令。回放包记录每刻的状态根，加载时会逐刻校验。重置、恢复快照、变更物理配置或撤销项目历史会结束当前段。已录制的片段可以导出，后续操作从新的运行状态继续。

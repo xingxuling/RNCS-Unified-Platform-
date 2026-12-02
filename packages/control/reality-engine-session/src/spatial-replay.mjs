@@ -74,6 +74,12 @@ function replayEndTick(initialTick, ticks) {
   return Number.isSafeInteger(end) ? end : null;
 }
 
+function checkRecordedState(roots, snapshot, firstTick) {
+  const expected = roots[snapshot.tick - firstTick];
+  requireCondition(snapshot.stateRoot === expected, 'SPATIAL_REPLAY_RECORDED_STATE_MISMATCH',
+    {tick:snapshot.tick, expected, actual:snapshot.stateRoot});
+}
+
 function normalizeCommands(initialSnapshot, ticks, commands, {sort = true} = {}) {
   const count = Number(ticks);
   requireCondition(Number.isSafeInteger(count) && count > 0, 'SPATIAL_REPLAY_TICKS_INVALID');
@@ -195,11 +201,17 @@ export function createSpatialReplayBundle({
   parentBundleRoot = null,
   baseCheckpointRoot = null,
   metadata = {},
+  expectedStateRoots = null,
 } = {}) {
   const { world, snapshot: initial } = createWorld({ initialSnapshot, spatialConfig });
   const plan = normalizeCommands(initial, ticks, commands);
   const every = Number(checkpointEvery);
   requireCondition(Number.isSafeInteger(every) && every > 0 && every <= plan.ticks, 'SPATIAL_REPLAY_CHECKPOINT_INTERVAL_INVALID');
+  if (expectedStateRoots !== null) {
+    requireCondition(Array.isArray(expectedStateRoots) && expectedStateRoots.length === plan.ticks + 1,
+      'SPATIAL_REPLAY_EXPECTED_STATE_ROOTS_INVALID');
+    checkRecordedState(expectedStateRoots, initial, initial.tick);
+  }
   const initialProjection = projection(initial, projectionOptions);
   const byTick = groupCommandsByTick(plan.commands);
   let current = initial;
@@ -211,6 +223,7 @@ export function createSpatialReplayBundle({
     cumulativeCommands = [...cumulativeCommands, ...tickCommands];
     const before = current;
     current = world.step(tickCommands).snapshot;
+    if (expectedStateRoots !== null) checkRecordedState(expectedStateRoots, current, initial.tick);
     if ((tick - initial.tick) % every === 0 || tick === initial.tick + plan.ticks) {
       finalProjection = projection(current, projectionOptions);
       checkpoints.push(checkpointFor({
@@ -297,6 +310,11 @@ function verifyBundleStructure(bundle) {
   check(initialValid, 'SPATIAL_REPLAY_INITIAL_SNAPSHOT_INVALID');
   check(finalValid, 'SPATIAL_REPLAY_FINAL_SNAPSHOT_INVALID');
   const endTick = replayEndTick(initial?.tick, bundle?.ticks);
+  const recordedStateRoots = bundle?.metadata?.recorded_state_roots;
+  if (recordedStateRoots !== undefined) {
+    check(Array.isArray(recordedStateRoots) && recordedStateRoots.length === bundle.ticks + 1
+      && recordedStateRoots.every(root=>typeof root==='string' && root.length>0), 'SPATIAL_REPLAY_EXPECTED_STATE_ROOTS_INVALID');
+  }
   const interval = bundle?.checkpoint_every;
   const validInterval = Number.isSafeInteger(interval) && interval > 0 && interval <= bundle?.ticks;
   check(endTick !== null, 'SPATIAL_REPLAY_TICK_RANGE_INVALID');
@@ -394,8 +412,11 @@ function replayBundleInternal(bundle, sampleTick, recordState) {
   const commandsByTick = groupCommandsByTick(bundle.commands);
   const checkpoints = [];
   const options = bundle.projection_options ?? {};
+  const recordedStateRoots = bundle.metadata?.recorded_state_roots;
+  const firstTick = bundle.initial_snapshot.tick;
   const endTick = bundle.initial_snapshot.tick + bundle.ticks;
   let finalSnapshot = world.snapshot();
+  if (recordedStateRoots) checkRecordedState(recordedStateRoots, finalSnapshot, firstTick);
   const initialStateRoot = finalSnapshot.stateRoot;
   recordState?.(finalSnapshot, null, true);
   const initialProjection = projection(finalSnapshot, options);
@@ -405,6 +426,7 @@ function replayBundleInternal(bundle, sampleTick, recordState) {
   for (let tick = bundle.initial_snapshot.tick + 1; tick <= endTick; tick += 1) {
     const beforeRoot = finalSnapshot.stateRoot;
     finalSnapshot = world.step(commandsByTick.get(tick) ?? []).snapshot;
+    if (recordedStateRoots) checkRecordedState(recordedStateRoots, finalSnapshot, firstTick);
     const expected = checkpointByTick.get(tick);
     recordState?.(finalSnapshot, beforeRoot, Boolean(expected));
     const sampleHere = tick === sampleTick;
