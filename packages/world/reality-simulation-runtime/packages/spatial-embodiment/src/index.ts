@@ -129,6 +129,7 @@ export interface SpatialEmbodimentWorldConfig {
 
 export type SpatialCommand =
   | { id: string; tick: number; type: 'apply-impulse'; bodyId: string; impulse: IntVector3; worldPoint?: IntVector3 }
+  | { id: string; tick: number; type: 'apply-angular-impulse'; bodyId: string; angularImpulse: IntVector3 }
   | { id: string; tick: number; type: 'set-velocity'; bodyId: string; velocity: IntVector3 }
   | { id: string; tick: number; type: 'set-angular-velocity'; bodyId: string; angularVelocityDeg: IntVector3 }
   | { id: string; tick: number; type: 'teleport'; bodyId: string; position: IntVector3; rotationDeg?: IntVector3 }
@@ -486,18 +487,25 @@ function contactInverseMassQ(body: RuntimeSpatialBody | undefined, lever: IntVec
   return Math.round(response * Q * Q / (POSITION_SCALE * POSITION_SCALE));
 }
 
-function angularVelocityForImpulse(body: RuntimeSpatialBody, offset: IntVector3, impulse: IntVector3): IntVector3 {
-  const torque = fcross(toFloat3(offset), toFloat3(impulse));
-  const inertia = body.inertiaQ;
-  if (!inertia) return v3(Math.round(torque.x / 10_000), Math.round(torque.y / 10_000), Math.round(torque.z / 10_000));
-
-  const [x, y, z] = rotationAxes(body.rotationDeg);
-  // Convert mm²·kg/s and Q-scaled kg·m² into millidegrees per second.
+function angularVelocityForWorldImpulse(rotationDeg: IntVector3, inertia: IntVector3, torque: FloatVector3): IntVector3 {
+  const [x, y, z] = rotationAxes(rotationDeg);
+  // Convert µN·m·s and Q-scaled kg·m² into millidegrees per second.
   const scale = Q * 180 * ROTATION_SCALE / (POSITION_SCALE * POSITION_SCALE * Math.PI);
   const world = fadd(fadd(fscale(x, fdot(torque, x) / inertia.x), fscale(y, fdot(torque, y) / inertia.y)),
     fscale(z, fdot(torque, z) / inertia.z));
   return fromFloat3(fscale(world, scale));
 }
+
+function angularVelocityForImpulse(body: Pick<RuntimeSpatialBody, 'inertiaQ' | 'rotationDeg'>, offset: IntVector3, impulse: IntVector3): IntVector3 {
+  const torque = fcross(toFloat3(offset), toFloat3(impulse));
+  return body.inertiaQ
+    ? angularVelocityForWorldImpulse(body.rotationDeg, body.inertiaQ, torque)
+    : v3(Math.round(torque.x / 10_000), Math.round(torque.y / 10_000), Math.round(torque.z / 10_000));
+}
+
+type CommandMotion = Pick<RuntimeSpatialBody, 'position' | 'rotationDeg' | 'angularVelocityDeg' | 'inertiaQ'>;
+const safeIntegerVector = (value: IntVector3 | undefined): value is IntVector3 =>
+  Boolean(value && [value.x, value.y, value.z].every(Number.isSafeInteger));
 type RotationQuaternion = FloatVector3 & {w: number};
 const TURN = 360 * ROTATION_SCALE;
 
@@ -1266,7 +1274,8 @@ export class SpatialEmbodimentWorld {
     };
   }
 
-  private prepareCommand(command: SpatialCommand, stagedHeightfields: Map<RuntimeSpatialFixture, HeightfieldShape>): () => void {
+  private prepareCommand(command: SpatialCommand, stagedHeightfields: Map<RuntimeSpatialFixture, HeightfieldShape>,
+    stagedMotion: Map<string, CommandMotion>): () => void {
     if (command.type === 'patch-heightfield') return this.prepareHeightfieldPatch(command, stagedHeightfields);
     if (command.type === 'set-listener') {
       const listener = this.listenerMap.get(command.listenerId);
@@ -1310,6 +1319,7 @@ export class SpatialEmbodimentWorld {
     }
     const body = this.bodyMap.get(command.bodyId);
     if (!body) throw new Error(`body ${command.bodyId} missing`);
+    const motion = stagedMotion.get(body.id);
     const wake = () => {
       body.awake = true;
       body.sleepCounter = 0;
@@ -1321,16 +1331,36 @@ export class SpatialEmbodimentWorld {
     if (command.type === 'set-angular-velocity') {
       if (body.kind === 'static' || body.fixedRotation) throw new Error(`body ${body.id} cannot be rotated`);
       const vector = command.angularVelocityDeg;
-      if (!vector || ![vector.x, vector.y, vector.z].every(Number.isSafeInteger)) {
+      if (!safeIntegerVector(vector)) {
         throw new Error('set-angular-velocity.angularVelocityDeg must use safe integers');
       }
       const velocity = cloneVec(vector);
+      if (motion) motion.angularVelocityDeg = velocity;
+      return () => { wake(); body.angularVelocityDeg = velocity; };
+    }
+    if (command.type === 'apply-angular-impulse') {
+      if (body.kind !== 'dynamic' || body.fixedRotation) throw new Error(`body ${body.id} cannot receive an angular impulse`);
+      if (!body.inertiaQ) throw new Error(`body ${body.id} requires inertiaQ for an angular impulse`);
+      const impulse = command.angularImpulse;
+      if (!safeIntegerVector(impulse)) throw new Error('apply-angular-impulse.angularImpulse must use safe integers');
+      const impulseMotion = motion!;
+      const current = impulseMotion.angularVelocityDeg;
+      const delta = angularVelocityForWorldImpulse(impulseMotion.rotationDeg, body.inertiaQ, impulse);
+      const velocity = add(current, delta);
+      if (!safeIntegerVector(current) || !safeIntegerVector(delta) || !safeIntegerVector(velocity)) {
+        throw new Error('apply-angular-impulse.angularVelocityDeg exceeds the safe integer range');
+      }
+      impulseMotion.angularVelocityDeg = velocity;
       return () => { wake(); body.angularVelocityDeg = velocity; };
     }
     if (command.type === 'teleport') {
       if (command.rotationDeg && body.fixtures.some(fixture => fixture.shape.type === 'heightfield') && (command.rotationDeg.x !== 0 || command.rotationDeg.y !== 0 || command.rotationDeg.z !== 0)) throw new Error(`body ${body.id} heightfield rotation is unsupported`);
       const position = copyCommandVector('teleport.position', command.position);
       const rotation = command.rotationDeg ? copyCommandVector('teleport.rotationDeg', command.rotationDeg) : null;
+      if (motion) {
+        motion.position = position;
+        if (rotation) motion.rotationDeg = rotation;
+      }
       return () => {
         wake();
         body.position = position;
@@ -1344,6 +1374,10 @@ export class SpatialEmbodimentWorld {
     validateFiniteVec('apply-impulse.velocityChange', velocityChange);
     const point = !body.fixedRotation ? command.worldPoint : null;
     if (point && ![point.x, point.y, point.z].every(Number.isFinite)) throw new Error('SPATIAL_COMMAND_IMPULSE_POINT_INVALID');
+    if (point && motion) {
+      const angularChange = angularVelocityForImpulse(motion, sub(point, motion.position), impulse);
+      motion.angularVelocityDeg = add(motion.angularVelocityDeg, angularChange);
+    }
     return () => {
       wake();
       body.velocity = add(body.velocity, velocityChange);
@@ -1401,12 +1435,17 @@ export class SpatialEmbodimentWorld {
     for (const character of this.characterMap.values()) { character.grounded = false; character.supportBodyId = undefined; character.supportVelocity = v3(); }
   }
 
-  private applyMovingPlatformInheritance(): void {
+  private applyMovingPlatformInheritance(stagedMotion?: Map<string, CommandMotion>): void {
     for (const character of this.characterMap.values()) {
       if (!character.supportBodyId) continue;
       const body = this.bodyMap.get(character.bodyId), support = this.bodyMap.get(character.supportBodyId);
       if (!body || !support || support.kind !== 'kinematic') continue;
       const transfer = mul(support.velocity, character.platformInheritanceQ / Q / this.config.stepHz);
+      if (stagedMotion) {
+        const motion = stagedMotion.get(body.id);
+        if (motion) motion.position = add(motion.position, transfer);
+        continue;
+      }
       body.position = add(body.position, transfer); character.supportVelocity = cloneVec(support.velocity); this.diagnosticsValue.movingPlatformTransfers++;
     }
   }
@@ -1675,7 +1714,17 @@ export class SpatialEmbodimentWorld {
     const prepared: Array<() => void> = [];
     if (due.length) {
       const stagedHeightfields = new Map<RuntimeSpatialFixture, HeightfieldShape>();
-      for (const command of due) prepared.push(this.prepareCommand(command, stagedHeightfields));
+      const stagedMotion = new Map<string, CommandMotion>();
+      // Resolve the explicit impulse against commands that precede it at the same tick.
+      for (const command of due) {
+        if (command.type !== 'apply-angular-impulse' || stagedMotion.has(command.bodyId)) continue;
+        const body = this.bodyMap.get(command.bodyId);
+        if (body) stagedMotion.set(body.id, {
+          position:body.position, rotationDeg:body.rotationDeg, angularVelocityDeg:body.angularVelocityDeg, inertiaQ:body.inertiaQ,
+        });
+      }
+      if (stagedMotion.size) this.applyMovingPlatformInheritance(stagedMotion);
+      for (const command of due) prepared.push(this.prepareCommand(command, stagedHeightfields, stagedMotion));
     }
     this.tickValue++; this.currentEvents = []; this.diagnosticsValue = { broadPhasePairs: 0, narrowPhaseTests: 0, contacts: 0, sensorContacts: 0, groundedBodies: 0, sleepingBodies: 0, characterControllers: this.characterMap.size, jointConstraints: 0, microsteps: 1, ccdBodies: 0, audioEvents: 0, hapticEvents: 0, footstepEvents: 0, broadPhaseCells: 0, persistentManifolds: this.contactImpulseCache.size, warmStartedContacts: 0, steppedCharacters: 0, snappedCharacters: 0, movingPlatformTransfers: 0, solverIslands:0, largestSolverIsland:0, sleepingIslands:0, warmStartedFrictionContacts:0, coyoteJumps:0, bufferedJumps:0, capsuleObbContacts:0, gjkCalls: 0, epaCalls: 0, convexContacts: 0, convexFallbacks: 0 };
     this.applyMovingPlatformInheritance();

@@ -81,6 +81,56 @@ test('off-center impulse applies authored local inertia in world coordinates', (
   const invalid = {...bodies[0]!,inertiaQ:{x:0,y:10*Q,z:5*Q}};
   assert.throws(() => new SpatialEmbodimentWorld(config([invalid])), /inertiaQ must contain positive safe integers/);
 });
+test('angular impulses use authored world inertia without changing linear velocity', () => {
+  const body = {...box('rotor',0,10000,0), inertiaQ:{x:13*Q,y:10*Q,z:5*Q},
+    massQ:3*Q,linearDampingQ:0,angularDampingQ:0,allowSleep:false};
+  const cfg = config([body], {gravity:{x:0,y:0,z:0},floorY:-100000});
+  const angularImpulse = {x:0,y:0,z:3_000_000};
+  const drive:SpatialCommand = {id:'04-direct',tick:1,type:'apply-angular-impulse',bodyId:'rotor',angularImpulse};
+  const aligned = new SpatialEmbodimentWorld(cfg).step([drive]).snapshot;
+  assert.deepEqual(aligned.bodies[0]!.velocity,{x:0,y:0,z:0});
+  assert.deepEqual(aligned.bodies[0]!.angularVelocityDeg,{x:0,y:0,z:degrees(3/5*180/Math.PI)});
+  const prepared = new SpatialEmbodimentWorld(cfg);
+  const ordered:SpatialCommand[] = [
+    {...drive,angularImpulse:{x:0,y:0,z:-3_000_000}},
+    {id:'02-spin',tick:1,type:'set-angular-velocity',bodyId:'rotor',angularVelocityDeg:{x:0,y:0,z:1000}},
+    {id:'01-pose',tick:1,type:'teleport',bodyId:'rotor',position:{x:5000,y:10000,z:0},rotationDeg:{x:0,y:90_000,z:0}},
+    {id:'03-offset',tick:1,type:'apply-impulse',bodyId:'rotor',worldPoint:{x:6000,y:10000,z:0},impulse:{x:0,y:3000,z:0}},
+  ];
+  const changed = prepared.step(ordered).snapshot;
+  assert.deepEqual(changed.bodies[0]!.angularVelocityDeg,{x:0,y:0,z:1000});
+  assert.deepEqual(changed.bodies[0]!.velocity,{x:0,y:1000,z:0});
+  const restored=SpatialEmbodimentWorld.fromSnapshot(JSON.parse(JSON.stringify(changed)));
+  const next={...drive,tick:2};
+  assert.deepEqual(restored.step([next]).snapshot,prepared.step([next]).snapshot);
+});
+
+test('invalid or overflowing angular impulses reject a whole prepared tick', () => {
+  const common = {...box('rotor',0,10000,0),linearDampingQ:0,angularDampingQ:0};
+  const inertiaQ={x:Q,y:Q,z:Q};
+  const drive:SpatialCommand={id:'spin',tick:1,type:'apply-angular-impulse',bodyId:'rotor',angularImpulse:{x:0,y:0,z:1_000_000}};
+  const cases:Array<{body:SpatialBodySpec;command:SpatialCommand;error:RegExp}> = [
+    {body:common,command:drive,error:/requires inertiaQ/},
+    {body:{...common,inertiaQ,fixedRotation:true},command:drive,error:/cannot receive an angular impulse/},
+    {body:{...common,inertiaQ,kind:'static'},command:drive,error:/cannot receive an angular impulse/},
+    {body:{...common,inertiaQ,kind:'kinematic'},command:drive,error:/cannot receive an angular impulse/},
+    {body:{...common,inertiaQ},command:{...drive,angularImpulse:{x:0,y:0,z:0.5}},error:/must use safe integers/},
+    {body:{...common,inertiaQ:{x:1,y:1,z:1}},command:{...drive,angularImpulse:{x:0,y:0,z:Number.MAX_SAFE_INTEGER}},error:/exceeds the safe integer range/},
+  ];
+  for(const {body,command,error} of cases){
+    const world=new SpatialEmbodimentWorld(config([body]));
+    const initial=world.snapshot();
+    const teleport:SpatialCommand={id:'a-first',tick:1,type:'teleport',bodyId:'rotor',position:{x:1000,y:10000,z:0}};
+    assert.throws(()=>world.step([teleport,command]),error);
+    assert.deepEqual(world.snapshot(),initial);
+  }
+  const world=new SpatialEmbodimentWorld(config([{...common,inertiaQ}]));
+  const initial=world.snapshot();
+  const nearLimit:SpatialCommand={id:'a-limit',tick:1,type:'set-angular-velocity',bodyId:'rotor',
+    angularVelocityDeg:{x:0,y:0,z:Number.MAX_SAFE_INTEGER}};
+  assert.throws(()=>world.step([nearLimit,drive]),/exceeds the safe integer range/);
+  assert.deepEqual(world.snapshot(),initial);
+});
 test('authored inertia couples an eccentric contact to translational and angular motion', () => {
   const inertiaQ = {x:1_100_000,y:800_000,z:1_000_000};
   const moving = (offsetY: number, useAngular = true, fixedRotation = false): SpatialBodySpec => ({
