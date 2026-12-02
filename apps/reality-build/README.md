@@ -224,6 +224,12 @@ const candidate = createSpatialPresentationCandidate({
 
 将返回值作为 `sequenceAnimationPlayback` 传入候选构造函数。镜头与动画可以一起播放，两份切换表须来自同一 Studio 序列并使用同一固定时钟。
 
+### 角色触觉输出
+
+宿主可通过 `window.__RNCS_GAME__.setSpatialHapticBindings([{bodyId, gamepadIndex}])` 将 RSR 刚体的触觉事件绑定到浏览器可见的控制器。支持 `dual-rumble` 的控制器接收 RSR 时长和振幅。同一 tick 发往同一控制器的事件取振幅最高的一个，振幅相同时按事件 ID 排序。
+
+`spatialHapticSnapshot()` 返回绑定和设备调度状态。页面隐藏时停止活动效果，`reset()` 清理本轮绑定和回执。宿主无需为纯键盘或触屏操作配置控制器。
+
 ### 固定 tick 音频 cue
 
 用 Studio 的 `setAudioCueBinding()` 把 cue 绑定到资产文件，再在音频片段的 `payload.cue_id` 中引用该 cue。可选的 `payload.gain` 用于设置 0 至 2 的线性增益。Build 校验项目音频配置及打包文件的哈希。片段在首个到达起点的 RSR tick 触发一次，音频 Provider 负责解码和调度。

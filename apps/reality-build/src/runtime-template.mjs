@@ -3,6 +3,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {canonicalJson} from './canonical.mjs';
 import {createBrowserWorldBodyAudioProvider,createBrowserWorldBodyEvents} from './browser-world-body-events.mjs';
+import {createBrowserSpatialHaptics} from './browser-spatial-haptics.mjs';
 import {selectSequencePlaybackCut,sequenceAnimationPlaybackOptions} from './sequence-playback-clock.mjs';
 import {applySequenceCameraPose,sampleSequenceCameraPose} from './sequence-camera-playback.mjs';
 
@@ -99,6 +100,10 @@ function rclSpatialPlaybackState(){
 }
 let spatialCanvas=document.createElement('canvas');spatialCanvas.id='spatial-game';spatialCanvas.width=Number(spatial3dPayload.frame_plan?.viewport?.width??480);spatialCanvas.height=Number(spatial3dPayload.frame_plan?.viewport?.height??270);spatialCanvas.style.marginTop='10px';spatialCanvas.setAttribute('aria-label','3D spatial viewport');document.querySelector('.stage')?.append(spatialCanvas);
 ${createBrowserWorldBodyEvents.toString()}
+${createBrowserSpatialHaptics.toString()}
+const spatialHaptics=createBrowserSpatialHaptics();
+document.addEventListener('visibilitychange',()=>{if(document.hidden)spatialHaptics.stopEffects();});
+window.addEventListener('pagehide',spatialHaptics.stopEffects);
 ${createBrowserWorldBodyAudioProvider.toString()}
 ${selectSequencePlaybackCut.toString()}
 ${sequenceAnimationPlaybackOptions.toString()}
@@ -215,6 +220,7 @@ function stepSpatial3D(){
     if(checkpoint&&result.snapshot.stateRoot!==checkpoint.state_root)throw new Error('RCL_SPATIAL_PLAYBACK_ROOT_MISMATCH:'+tick);
     if(checkpoint)rclReplayVerifiedTick=tick;
     spatial3dSnapshot=result.snapshot;
+    spatialHaptics.dispatch(tick,result.events??[]);
     audioFollowSpatialListener('rsr-spatial3d');
     dispatchSequenceAudioTick(spatial3dSnapshot.tick);if(audioTargetPlan)for(const event of (result.events??[]).filter(item=>item.kind==='spatial-audio'))audioCue(event.cue,{tick:event.tick,source_event_id:event.id,gainQ:event.gainQ,pitchQ:event.pitchQ,minDistance:event.minDistance,maxDistance:event.maxDistance,occlusionQ:event.occlusionQ,position:event.position,source_body_id:event.sourceBodyId??null,spatial_source:'rsr-spatial3d'});
     spatial3dStateRoot=spatial3dSnapshot.stateRoot;syncSpatial3DScene();syncSpatial3DFrame();
@@ -375,7 +381,7 @@ function inputStateLegacy(){const input={};for(const action of program.input_act
 function setPaused(value){paused=Boolean(value);statusEl.textContent=paused?'已暂停':'运行中';uiRender(true);}
 function createRuntime(){
  runtime=new BehaviorRuntime(program,{providers:{'experience.audio.emit':({inputs})=>{const result=audioCue(inputs.cue,{source_event_id:inputs.source_event_id});return{accepted:true,played:result.status==='scheduled'||result.status==='legacy-procedural-fallback',status:result.status,provider_id:result.provider_id??null,receipt:result.receipt??null}},'experience.effect.emit':({inputs})=>{burst(inputs);return{emitted:true}}}});
- lastTick=runtime.state.tick;gpuPlan=null;gpuPlanTick=-1;gpuDynamicRoot='';paused=false;worldBodyEvents.dispose();worldBodyEvents=createBrowserWorldBodyEvents(worldBodyEventPlan);audioResetAssetStreaming();audioProviderStatsReset();audioStopActiveSources();audioSpatialSource=null;audioListenerPose=null;audioReceipts=[];audioBufferCache.clear();audioBufferLoads.clear();uiInputRuntime?.reset?.();uiTouchNodes.clear();uiPulseActions.clear();uiLastFrame=null;uiLastEvent=null;uiRenderKey='';resetSpatialRuntime();spatial3dReset();spatial3dAssetTransition=null;spatial3dAssetOperation=loadSpatial3DAssets();void spatial3dAssetOperation;if(spatial3dSnapshot)dispatchSequenceAudioTick(spatial3dSnapshot.tick);statusEl.textContent='运行中';uiRender(true);
+ lastTick=runtime.state.tick;gpuPlan=null;gpuPlanTick=-1;gpuDynamicRoot='';paused=false;worldBodyEvents.dispose();worldBodyEvents=createBrowserWorldBodyEvents(worldBodyEventPlan);spatialHaptics.reset();audioResetAssetStreaming();audioProviderStatsReset();audioStopActiveSources();audioSpatialSource=null;audioListenerPose=null;audioReceipts=[];audioBufferCache.clear();audioBufferLoads.clear();uiInputRuntime?.reset?.();uiTouchNodes.clear();uiPulseActions.clear();uiLastFrame=null;uiLastEvent=null;uiRenderKey='';resetSpatialRuntime();spatial3dReset();spatial3dAssetTransition=null;spatial3dAssetOperation=loadSpatial3DAssets();void spatial3dAssetOperation;if(spatial3dSnapshot)dispatchSequenceAudioTick(spatial3dSnapshot.tick);statusEl.textContent='运行中';uiRender(true);
 }
 createRuntime();uiSetup();uiRender(true);void startSpatial3D();
 async function startGPU(){
@@ -412,6 +418,9 @@ window.__RNCS_GAME__.uiSnapshot=uiSnapshot;Object.defineProperty(window.__RNCS_G
 window.__RNCS_GAME__.setSpatial3DObserver=(position,options={})=>setSpatial3DObserver(position,options);
 window.__RNCS_GAME__.setSpatial3DCamera=(position,options={})=>setSpatial3DObserver(position,{...options,moveCamera:true});
 window.__RNCS_GAME__.audioSnapshot=audioSnapshot;
+window.__RNCS_GAME__.setSpatialHapticBindings=bindings=>spatialHaptics.setBindings(bindings,
+  new Set((spatial3dSnapshot?.bodies??[]).map(body=>body.id)));
+window.__RNCS_GAME__.spatialHapticSnapshot=spatialHaptics.snapshot;
 window.__RNCS_GAME__.setWorldBodyAudioCueBindings=bindings=>worldBodyEvents.setProvider('audio',createBrowserWorldBodyAudioProvider(worldBodyEventPlan,audioTargetPlan,bindings,audioCue));
 window.__RNCS_GAME__.spatial3dWorkingSetSnapshot=()=>({observerPosition:[...spatial3dObserverPosition],previousActiveCellIds:[...spatial3dPreviousActiveCellIds],activeCellIds:[...spatial3dActiveCellIds],enteredCellIds:spatial3dStreamingResolution?.enteredCellIds??[],exitedCellIds:spatial3dStreamingResolution?.exitedCellIds??[],resolutionRoot:spatial3dStreamingResolution?.root??null,assetTransitionRoot:spatial3dAssetTransition?.root??null});
 window.__RNCS_GAME__.spatial3dAssetSnapshot=()=>({bindingCount:spatial3dAssetBindings.length,bindingRoot:spatial3dAssetBindingRoot||null,importFailedCount:spatial3dAssetImportFailedCount,receiptRoot:spatial3dAssetReceipt?.receiptRoot??null,readyCount:spatial3dAssetReceipt?.readyAssetIds?.length??0,transitionRoot:spatial3dAssetTransition?.root??null,releasedAssetIds:spatial3dAssetTransition?.releasedAssetIds??[],evictedAssetIds:spatial3dAssetTransition?.evictedAssetIds??[],cache:spatial3dAssetCache?.inspect?.()??null,error:spatial3dAssetError});
