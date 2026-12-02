@@ -26,6 +26,19 @@ test('frost trial map validates with four layers',()=>{const t=generateFrostTria
 test('projection merges adjacent tiles into fewer rectangles',()=>{const t=generateFrostTrialTileMap(),p=compileTileMapProjection(t);const nonzero=t.layers.filter(l=>l.kind==='visual').flatMap(l=>l.cells).filter(Boolean).length;assert.ok(p.rects.length<nonzero/3);assert.match(p.projection_root,/^[a-f0-9]{64}$/)});
 test('collision compiler merges walls',()=>{const c=compileCollisionShapes(generateFrostTrialTileMap());assert.ok(c.shapes.length>0);assert.ok(c.shapes.length<100);assert.equal(c.shapes.every(s=>s.kind==='box'),true)});
 test('navigation grid marks border wall blocked',()=>{const t=generateFrostTrialTileMap(),g=compileNavigationGrid(t);assert.equal(g.walkable[0],0);assert.equal(g.walkable[1+t.width],1);assert.match(g.navigation_root,/^[a-f0-9]{64}$/)});
+test('a collision-only wall blocks routing until a gate opens',()=>{
+  const map=paintRect(createTileMap({width:4,height:3}),{layerId:'layer:collision',x0:1,y0:0,x1:1,y1:2,tileId:2});
+  const start={x:0,y:1},end={x:3,y:1};
+  assert.equal(compileCollisionShapes(map).shapes.length,1);
+  const closed=compileNavigationGrid(map,{allowDiagonal:true});
+  assert.deepEqual(closed.walkable,[1,0,1,1,1,0,1,1,1,0,1,1]);
+  assert.equal(findPath(closed,start,end).status,'unreachable');
+  const opened=compileNavigationGrid(setTile(map,{layerId:'layer:collision',x:1,y:1,tileId:0}),{allowDiagonal:true});
+  const route=findPath(opened,start,end);
+  assert.equal(route.status,'ok');
+  assert.ok(route.cells.some(cell=>cell.x===1&&cell.y===1));
+  assert.notEqual(opened.navigation_root,closed.navigation_root);
+});
 test('world cell conversion is stable',()=>{const t=generateFrostTrialTileMap(),c=worldToCell(t,72,272),w=cellToWorld(t,c.x,c.y);assert.deepEqual(w,{x:72,y:272})});
 test('A star finds route around ruins',()=>{const t=generateFrostTrialTileMap(),g=compileNavigationGrid(t),p=findPath(g,worldToCell(t,72,272),worldToCell(t,568,224));assert.equal(p.status,'ok');assert.ok(p.cells.length>25);assert.ok(p.visited>0)});
 test('path finding is deterministic',()=>{const t=generateFrostTrialTileMap(),g=compileNavigationGrid(t),s=worldToCell(t,72,272),e=worldToCell(t,568,224),a=findPath(g,s,e),b=findPath(g,s,e);assert.equal(a.path_root,b.path_root);assert.deepEqual(a.cells,b.cells)});

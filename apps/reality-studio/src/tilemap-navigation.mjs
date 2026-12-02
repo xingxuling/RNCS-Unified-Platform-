@@ -162,10 +162,15 @@ export function navigationGridInputsRoot(tilemap,{dynamicObstacles=[],allowDiago
 }
 
 export function compileNavigationGrid(tilemap,{dynamicObstacles=[],allowDiagonal=false}={}){
-  const layer=layerByKind(tilemap,'navigation')??layerByKind(tilemap,'visual');
+  const visualLayer=layerByKind(tilemap,'visual');
+  const layer=layerByKind(tilemap,'navigation')??visualLayer;
+  const collisionLayer=layerByKind(tilemap,'collision')??visualLayer;
   const walkable=new Array(tilemap.width*tilemap.height).fill(1),costs=new Array(tilemap.width*tilemap.height).fill(10),blockedBy=[];
-  for(let y=0;y<tilemap.height;y++)for(let x=0;x<tilemap.width;x++){
-    const t=layer.cells[idx(x,y,tilemap.width)],def=tilemap.tileset.tiles[String(t)]??tilemap.tileset.tiles['0'];walkable[idx(x,y,tilemap.width)]=def.walkable&&!def.solid?1:0;costs[idx(x,y,tilemap.width)]=Math.max(1,Math.round(def.cost??10));
+  for(let index=0;index<walkable.length;index++){
+    const tile=tilemap.tileset.tiles[String(layer.cells[index])]??tilemap.tileset.tiles['0'];
+    const collision=tilemap.tileset.tiles[String(collisionLayer?.cells[index])];
+    walkable[index]=tile.walkable&&!tile.solid&&!collision?.solid?1:0;
+    costs[index]=Math.max(1,Math.round(tile.cost??10));
   }
   for(const {id,bounds} of obstacleFootprints(tilemap,dynamicObstacles)){
     let count=0;
