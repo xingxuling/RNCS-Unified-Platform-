@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {performance} from 'node:perf_hooks';
 import {isDeepStrictEqual} from 'node:util';
+import {fileURLToPath} from 'node:url';
+import {buildSync} from 'esbuild';
 import {readJson,writeJson,ensureDir,seal,verifySeal,sha256,sha256File,rootHash,BuildError,clone} from './canonical.mjs';
 import {normalizeBuildRequest,assertRequest,assertProject,validateBuildRequest,validateUnifiedProject,createBuildIdentity,TARGET_PROFILES} from './contracts.mjs';
 import {bakeAssets,syncAssetDatabase,writeAssetDatabaseEvidence,publicAssetManifest as createPublicAssetManifest} from './assets.mjs';
@@ -21,6 +23,7 @@ import {verifySpatialReplayBundle} from '@taowind/reality-engine-session/spatial
 
 const BROWSER_TARGETS = new Set(['web-release', 'web-single', 'windows-portable', 'windows-native', 'android-project', 'android-apk']);
 const generatorDirectory = new URL('.', import.meta.url);
+const workspaceDirectory = fileURLToPath(new URL('../../../', import.meta.url));
 const INTEGRITY_FIELDS = [
   'build_id', 'build_key', 'implementation_root', 'graph_root', 'asset_database_root',
   'network_compilation_root', 'asset_manifest_root', 'runtime_evidence_root',
@@ -36,6 +39,26 @@ function createIntegrityManifest(receipt) {
   return seal({format: 'reality-build.integrity-manifest.v0.2', version: '0.2.0-alpha.1', ...references, targets}, 'integrity_root');
 }
 
+let buildTimeModuleRoot;
+function getBuildTimeModuleRoot() {
+  // Node keeps the imported compiler modules for the lifetime of this process.
+  if (buildTimeModuleRoot) return buildTimeModuleRoot;
+  let metafile;
+  try {
+    ({metafile} = buildSync({
+      absWorkingDir:workspaceDirectory, entryPoints:[fileURLToPath(import.meta.url)],
+      bundle:true, platform:'node', format:'esm', target:'node20', conditions:['node'], external:['esbuild'],
+      write:false, metafile:true, logLevel:'silent',
+    }));
+  } catch (error) {
+    throw new BuildError('BUILD_IMPLEMENTATION_GRAPH_FAILED', error.message);
+  }
+  const modules = Object.entries(metafile.inputs).map(([file, {imports}]) =>
+    [file, {sha256:sha256File(path.resolve(workspaceDirectory,file)), imports}]);
+  buildTimeModuleRoot = rootHash(Object.fromEntries(modules));
+  return buildTimeModuleRoot;
+}
+
 function prepareBuildImplementation(targets, {networkEnabled}) {
   const browserRuntime = targets.some(target => BROWSER_TARGETS.has(target)) ? buildBrowserRuntimeSources() : null;
   const headlessRuntime = targets.includes('headless-server') ? buildHeadlessRuntime({networkEnabled}) : null;
@@ -48,7 +71,8 @@ function prepareBuildImplementation(targets, {networkEnabled}) {
   for (const [entry, source] of Object.entries(authorityObserverSources ?? {})) runtimeFiles.push([entry, sha256(source)]);
   if (headlessRuntime) runtimeFiles.push([HEADLESS_RUNTIME_FILE, headlessRuntime.sha256]);
   if (replayRuntime) runtimeFiles.push([`replay-bundle/${HEADLESS_RUNTIME_FILE}`, replayRuntime.sha256]);
-  const root = rootHash({generatorFiles: Object.fromEntries(generatorFiles), runtimeFiles: Object.fromEntries(runtimeFiles)});
+  const root = rootHash({buildTimeModuleRoot:getBuildTimeModuleRoot(),
+    generatorFiles:Object.fromEntries(generatorFiles), runtimeFiles:Object.fromEntries(runtimeFiles)});
   return {root, browserRuntime, headlessRuntime, replayRuntime, authorityObserverSources};
 }
 

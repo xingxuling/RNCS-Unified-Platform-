@@ -238,6 +238,40 @@ test('a changed browser runtime invalidates the build cache without changing the
   assert.equal(buildProject(request).cache_hit, true);
 });
 
+test('a changed Studio compiler dependency invalidates a web-only build across processes', t => {
+  const output = dir();
+  t.after(() => fs.rmSync(output, {recursive:true, force:true}));
+  const request = req(output);
+  const script = `
+import fs from 'node:fs';
+import path from 'node:path';
+if (process.argv[2] === 'edited') {
+  const readFile = fs.readFileSync;
+  fs.readFileSync = (file, ...options) => {
+    const value = readFile(file, ...options);
+    return typeof file === 'string' && path.basename(file) === 'tilemap-navigation.mjs' && Buffer.isBuffer(value)
+      ? Buffer.concat([value, Buffer.from('\\n// changed Studio compiler dependency\\n')]) : value;
+  };
+}
+const {buildProject} = await import('./src/builder.mjs');
+const result = buildProject(JSON.parse(process.argv[1]));
+console.log(JSON.stringify({buildId:result.build_id,buildKey:result.build_key,implementation:result.implementation_root,
+  cacheHit:result.cache_hit,verified:result.verification.valid}));
+`;
+  const build = revision => JSON.parse(execFileSync(process.execPath,
+    ['--input-type=module','-e',script,JSON.stringify(request),revision],{cwd:root,encoding:'utf8'}));
+  const before = build('original');
+  assert.equal(before.verified,true);
+  assert.equal(build('original').cacheHit,true);
+  const after = build('edited');
+  assert.equal(after.verified,true);
+  assert.equal(after.cacheHit,false);
+  assert.equal(after.buildId,before.buildId);
+  assert.notEqual(after.implementation,before.implementation);
+  assert.notEqual(after.buildKey,before.buildKey);
+  assert.equal(build('edited').cacheHit,true);
+});
+
 test('the integrity manifest and receipt must agree on the verified build graph', t => {
   const directory = dir();
   t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
