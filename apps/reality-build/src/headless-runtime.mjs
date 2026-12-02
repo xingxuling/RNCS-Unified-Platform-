@@ -14,6 +14,7 @@ export function buildHeadlessRuntime({networkEnabled = false} = {}) {
   const exports = [
     "export {UnifiedManufacturingSession} from '@taowind/reality-studio-native';",
     "export {createSpatialReplayBranch, replaySpatialReplayBundle, verifySpatialReplayBranch, verifySpatialReplayBundle} from '@taowind/reality-engine-session/spatial-replay';",
+    "export {verifyRclReplayAttachment} from '@taowind/rcl-rsr-spatial-bridge';",
   ];
   if (networkEnabled) exports.push(
     "export {RealityNetworkRuntime} from '@taowind/reality-network-runtime';",

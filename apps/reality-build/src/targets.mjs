@@ -65,7 +65,7 @@ import path from'node:path';
 import{createHash}from'node:crypto';
 import{fileURLToPath}from'node:url';
 import{isDeepStrictEqual,parseArgs}from'node:util';
-import{UnifiedManufacturingSession,verifySpatialReplayBranch,verifySpatialReplayBundle}from'./${HEADLESS_RUNTIME_FILE}';
+import{UnifiedManufacturingSession,verifyRclReplayAttachment,verifySpatialReplayBranch,verifySpatialReplayBundle}from'./${HEADLESS_RUNTIME_FILE}';
 const root=path.dirname(fileURLToPath(import.meta.url));
 function readSpatialEvidence(file){
   try{return JSON.parse(fs.readFileSync(file,'utf8'));}catch{return null;}
@@ -87,14 +87,15 @@ function verifyExternalArchive(args){
     const sampleValue=values['sample-tick'];
     const sampleTick=sampleValue===undefined?undefined:/^(0|[1-9][0-9]*)$/.test(sampleValue)?Number(sampleValue):null;
     const verification=verifySpatialReplayBundle(archive,{sampleTick});
+    const rclLowering=verification.deterministic?verifyRclReplayAttachment(archive):null;
     let lineage;
     if(values.parent!==undefined){
       const parent=readSpatialEvidence(values.parent);
       if(!parent)throw new Error('SPATIAL_REPLAY_PARENT_UNREADABLE');
       lineage=verifySpatialReplayBranch(parent,archive);
     }
-    report({format,archive:verification,...(lineage?{lineage}:{}),
-      ok:verification.deterministic&&(sampleTick===undefined||verification.sample!==null)&&(!lineage||lineage.valid)});
+    report({format,archive:verification,...(lineage?{lineage}:{}),...(rclLowering?{rcl_spatial_lowering:rclLowering}:{}),
+      ok:verification.deterministic&&(sampleTick===undefined||verification.sample!==null)&&(!lineage||lineage.valid)&&(!rclLowering||rclLowering.valid)});
   }catch(error){report({format,archive:null,error:error.message,ok:false});}
 }
 function verifyPackagedReplay(args){

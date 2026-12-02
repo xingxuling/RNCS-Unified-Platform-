@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import test from 'node:test';
-import {verifySpatialReplayBundle} from '@taowind/reality-engine-session/spatial-replay';
+import {createSpatialReplayBranch,verifySpatialReplayBundle} from '@taowind/reality-engine-session/spatial-replay';
 import {createStudioNetworkWorld} from '../../../examples/studio-authored-network-world-v03/project.mjs';
 import {buildProject, verifyBuild, verifyTarget} from '../src/builder.mjs';
 import {readJson, rootHash, seal, writeJson} from '../src/canonical.mjs';
@@ -148,6 +148,34 @@ test('the Build CLI binds native RCL to an independently verified tick in a spar
   assert.equal(lowering.kernel_command_batch.tick,2);
   assert.equal(lowering.kernel_command_batch.generation_root,rootHash(sample.snapshot));
   assert.equal(lowering.commands[0].tick,3);
+  const build=path.join(workspace,'build');
+  const project=path.join(workspace,'project.json');
+  writeJson(project,session.project);
+  assert.equal(buildProject({project_file:project,output_dir:build,targets:['replay-bundle']}).verification.valid,true);
+  const tools=path.join(workspace,'portable');
+  fs.mkdirSync(tools);
+  for(const name of ['verify-replay.mjs','rncs-runtime.mjs']){
+    fs.copyFileSync(path.join(build,'replay-bundle',name),path.join(tools,name));
+  }
+  const branchFile=path.join(workspace,'branch.json');
+  const verify=(fromTick,commands)=>{
+    const branch=createSpatialReplayBranch(archive,{fromTick,ticks:4-fromTick,commands,metadata:{rcl_spatial_lowering:lowering}});
+    writeJson(branchFile,branch);
+    const checked=spawnSync(process.execPath,['verify-replay.mjs','--archive',branchFile,'--parent',archiveFile],
+      {cwd:tools,encoding:'utf8',env:{...process.env,NODE_PATH:''}});
+    const report=JSON.parse(checked.stdout);
+    assert.equal(report.archive.deterministic,true);
+    assert.equal(report.lineage.valid,true);
+    assert.equal(checked.status,report.ok?0:1);
+    return report;
+  };
+  assert.deepEqual(verify(2,lowering.commands).rcl_spatial_lowering,{
+    valid:true,lowering_root:lowering.lowering_root,profile_version:lowering.profile.version,
+    source_state_root:lowering.source_state_root,target_generation_root:lowering.kernel_command_batch.generation_root,
+  });
+  const wrongCommand={...lowering.commands[0],position:{...lowering.commands[0].position,x:0}};
+  assert.equal(verify(2,[wrongCommand]).rcl_spatial_lowering.error,'RCL_RSR_SPATIAL_REPLAY_COMMANDS_MISMATCH');
+  assert.equal(verify(1,lowering.commands).rcl_spatial_lowering.error,'RCL_RSR_SPATIAL_REPLAY_TARGET_MISMATCH');
   const error=(flags,code)=>{
     const attempt=run(...flags);
     assert.equal(attempt.status,1,attempt.stdout);

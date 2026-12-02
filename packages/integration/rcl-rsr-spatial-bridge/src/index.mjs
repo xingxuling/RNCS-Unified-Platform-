@@ -10,8 +10,8 @@ import {
   createSpatialEngineProposalInput,
   SpatialRealityEngineSession,
 } from '@taowind/reality-engine-session/spatial';
-import {createRclReplaySnapshotTarget} from './replay-target.mjs';
-export {matchesRclReplaySnapshotTarget} from './replay-target.mjs';
+import {createRclReplaySnapshotTarget,matchesRclReplaySnapshotTarget} from './replay-target.mjs';
+export {matchesRclReplaySnapshotTarget};
 
 export const RCL_RSR_SPATIAL_LOWERING_FORMAT = 'rncs.rcl-rsr-spatial-lowering.v0.1';
 export const RCL_RSR_SPATIAL_LOWERING_VERSION = '0.1.0';
@@ -150,6 +150,28 @@ export function verifyRclRsrSpatialLowering(lowering) {
     return true;
   } catch {
     return false;
+  }
+}
+
+export function verifyRclReplayAttachment(bundle) {
+  const lowering = bundle?.metadata?.rcl_spatial_lowering;
+  if (lowering === undefined) return null;
+  // Packaged builds may reference a separate receipt by its file digest.
+  if (lowering && typeof lowering.artifact_sha256 === 'string' && lowering.format === undefined && lowering.commands === undefined) {
+    return null;
+  }
+  const loweringRoot = typeof lowering?.lowering_root === 'string' ? lowering.lowering_root : null;
+  try {
+    assertRclRsrSpatialLowering(lowering);
+    const batch = lowering.kernel_command_batch;
+    if (!batch) throw new Error('RCL_RSR_SPATIAL_REPLAY_TARGET_REQUIRED');
+    if (!matchesRclReplaySnapshotTarget(batch,bundle.initial_snapshot)) throw new Error('RCL_RSR_SPATIAL_REPLAY_TARGET_MISMATCH');
+    const commands = [...lowering.commands].sort((left,right) => left.tick - right.tick || left.id.localeCompare(right.id));
+    if (rootHash(commands) !== rootHash(bundle.commands)) throw new Error('RCL_RSR_SPATIAL_REPLAY_COMMANDS_MISMATCH');
+    return {valid:true,lowering_root:loweringRoot,profile_version:lowering.profile.version,
+      source_state_root:lowering.source_state_root,target_generation_root:batch.generation_root};
+  } catch (error) {
+    return {valid:false,lowering_root:loweringRoot,error:error.message};
   }
 }
 
