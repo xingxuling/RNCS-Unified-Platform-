@@ -541,6 +541,7 @@ export function replaySpatialReplayBundle(bundle) {
 
 export function createSpatialReplayBranch(bundle, {
   fromCheckpoint = null,
+  fromTick,
   branchId,
   bundleId = null,
   commands = [],
@@ -549,17 +550,26 @@ export function createSpatialReplayBranch(bundle, {
   projectionOptions = bundle?.projection_options ?? {},
   metadata = {},
 } = {}) {
-  const verification = verifySpatialReplayBundle(bundle);
+  requireCondition(fromTick === undefined || fromCheckpoint === null, 'SPATIAL_REPLAY_BRANCH_SOURCE_CONFLICT');
+  const verification = verifySpatialReplayBundle(bundle, {sampleTick: fromTick});
   requireCondition(verification.valid, 'SPATIAL_REPLAY_PARENT_INVALID', verification);
-  const checkpoint = typeof fromCheckpoint === 'number'
-    ? bundle.checkpoints[fromCheckpoint]
-    : typeof fromCheckpoint === 'string'
-      ? bundle.checkpoints.find(item => item.checkpoint_root === fromCheckpoint || String(item.index) === fromCheckpoint)
-      : bundle.checkpoints.at(-1);
-  requireCondition(checkpoint, 'SPATIAL_REPLAY_CHECKPOINT_NOT_FOUND', { fromCheckpoint });
-  const id = String(branchId ?? `branch:${bundle.bundle_id}:${checkpoint.index + 1}`);
+  let checkpoint;
+  if (fromTick !== undefined) {
+    requireCondition(verification.sample, 'SPATIAL_REPLAY_BRANCH_TICK_UNAVAILABLE', {fromTick, reason: verification.sample_error});
+    checkpoint = bundle.checkpoints.find(item => item.tick === fromTick);
+  } else {
+    checkpoint = typeof fromCheckpoint === 'number'
+      ? bundle.checkpoints[fromCheckpoint]
+      : typeof fromCheckpoint === 'string'
+        ? bundle.checkpoints.find(item => item.checkpoint_root === fromCheckpoint || String(item.index) === fromCheckpoint)
+        : bundle.checkpoints.at(-1);
+    requireCondition(checkpoint, 'SPATIAL_REPLAY_CHECKPOINT_NOT_FOUND', {fromCheckpoint});
+  }
+  const start = checkpoint ? checkpoint.index + 1 : `tick-${fromTick}`;
+  const id = String(branchId ?? `branch:${bundle.bundle_id}:${start}`);
+  const parentCheckpointRoot = checkpoint?.checkpoint_root ?? null;
   return createSpatialReplayBundle({
-    initialSnapshot: checkpoint.snapshot,
+    initialSnapshot: checkpoint?.snapshot ?? verification.sample.snapshot,
     commands,
     ticks,
     checkpointEvery,
@@ -567,23 +577,36 @@ export function createSpatialReplayBranch(bundle, {
     branchId: id,
     bundleId: bundleId ?? `${bundle.bundle_id}/${id}`,
     parentBundleRoot: bundle.bundle_root,
-    baseCheckpointRoot: checkpoint.checkpoint_root,
-    metadata: { ...clone(metadata), parent_branch_id: bundle.branch_id, parent_checkpoint_root: checkpoint.checkpoint_root },
+    baseCheckpointRoot: parentCheckpointRoot,
+    metadata: {
+      ...clone(metadata),
+      parent_branch_id: bundle.branch_id,
+      parent_checkpoint_root: parentCheckpointRoot,
+      ...(checkpoint ? {} : {parent_sample_tick: fromTick, parent_sample_root: verification.sample.sample_root}),
+    },
   });
 }
 
-export function compareSpatialReplayBranches(left, right) {
-  const leftVerification = verifySpatialReplayBundle(left);
-  const rightVerification = verifySpatialReplayBundle(right);
+export function compareSpatialReplayBranches(left, right, {atTick} = {}) {
+  const leftVerification = verifySpatialReplayBundle(left, {sampleTick: atTick});
+  const rightVerification = verifySpatialReplayBundle(right, {sampleTick: atTick});
   requireCondition(leftVerification.valid, 'SPATIAL_REPLAY_LEFT_INVALID', leftVerification);
   requireCondition(rightVerification.valid, 'SPATIAL_REPLAY_RIGHT_INVALID', rightVerification);
-  const leftBodies = new Map(left.final_snapshot.bodies.map(body => [body.id, canonicalRoot(body)]));
-  const rightBodies = new Map(right.final_snapshot.bodies.map(body => [body.id, canonicalRoot(body)]));
+  const leftSample = leftVerification.sample;
+  const rightSample = rightVerification.sample;
+  requireCondition(atTick === undefined || (leftSample && rightSample), 'SPATIAL_REPLAY_COMPARISON_TICK_UNAVAILABLE',
+    {atTick, left: leftVerification.sample_error, right: rightVerification.sample_error});
+  const leftSnapshot = leftSample?.snapshot ?? left.final_snapshot;
+  const rightSnapshot = rightSample?.snapshot ?? right.final_snapshot;
+  const leftFrameRoot = leftSample?.frame_root ?? left.final_projection.frame_root;
+  const rightFrameRoot = rightSample?.frame_root ?? right.final_projection.frame_root;
+  const leftBodies = new Map(leftSnapshot.bodies.map(body => [body.id, canonicalRoot(body)]));
+  const rightBodies = new Map(rightSnapshot.bodies.map(body => [body.id, canonicalRoot(body)]));
   const bodyIds = [...new Set([...leftBodies.keys(), ...rightBodies.keys()])].sort();
   const changedBodyIds = bodyIds.filter(id => leftBodies.get(id) !== rightBodies.get(id));
   const snapshotSections = ['bodies', 'characters', 'joints', 'contacts', 'events', 'diagnostics', 'reality'];
   const changedSnapshotSections = snapshotSections.filter(section => (
-    canonicalRoot(left.final_snapshot[section] ?? null) !== canonicalRoot(right.final_snapshot[section] ?? null)
+    canonicalRoot(leftSnapshot[section] ?? null) !== canonicalRoot(rightSnapshot[section] ?? null)
   ));
   const comparison = {
     format: 'rncs.spatial-replay-comparison.v0.1',
@@ -591,12 +614,13 @@ export function compareSpatialReplayBranches(left, right) {
     right_bundle_root: right.bundle_root,
     left_branch_id: left.branch_id,
     right_branch_id: right.branch_id,
-    left_state_root: left.final_snapshot.stateRoot,
-    right_state_root: right.final_snapshot.stateRoot,
-    left_frame_root: left.final_projection.frame_root,
-    right_frame_root: right.final_projection.frame_root,
-    same_state: left.final_snapshot.stateRoot === right.final_snapshot.stateRoot,
-    same_frame: left.final_projection.frame_root === right.final_projection.frame_root,
+    left_state_root: leftSnapshot.stateRoot,
+    right_state_root: rightSnapshot.stateRoot,
+    left_frame_root: leftFrameRoot,
+    right_frame_root: rightFrameRoot,
+    ...(leftSample ? {tick: atTick, left_sample_root: leftSample.sample_root, right_sample_root: rightSample.sample_root} : {}),
+    same_state: leftSnapshot.stateRoot === rightSnapshot.stateRoot,
+    same_frame: leftFrameRoot === rightFrameRoot,
     changed_body_ids: changedBodyIds,
     changed_snapshot_sections: changedSnapshotSections,
   };

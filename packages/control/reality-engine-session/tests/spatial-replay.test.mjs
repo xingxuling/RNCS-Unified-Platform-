@@ -197,6 +197,43 @@ test('branches fork from a verified checkpoint and compare as counterfactual wor
   assert.ok(comparison.changed_body_ids.includes('avatar'));
 });
 
+test('branches can fork and compare at exact ticks between archived checkpoints', () => {
+  const parent = bundle({ticks:5,checkpointEvery:3});
+  const baseline = structuredClone(parent);
+  const atTwo = verifySpatialReplayBundle(parent, {sampleTick: 2}).sample;
+  const branch = createSpatialReplayBranch(parent, {
+    fromTick: 2,
+    ticks: 3,
+    commands: [{id:'command:branch-turn',tick:3,type:'set-velocity',bodyId:'avatar',velocity:{x:0,y:0,z:-450}}],
+  });
+  assert.equal(verifySpatialReplayBundle(branch).valid, true);
+  assert.equal(branch.initial_snapshot.stateRoot, atTwo.state_root);
+  assert.equal(branch.parent_bundle_root, parent.bundle_root);
+  assert.equal(branch.base_checkpoint_root, null);
+  assert.equal(branch.metadata.parent_sample_tick, 2);
+  assert.equal(branch.metadata.parent_sample_root, atTwo.sample_root);
+  assert.deepEqual(parent, baseline);
+
+  const common = compareSpatialReplayBranches(parent, branch, {atTick: 2});
+  assert.equal(common.same_state, true);
+  assert.equal(common.same_frame, true);
+  assert.equal(common.left_sample_root, atTwo.sample_root);
+  const divergent = compareSpatialReplayBranches(parent, branch, {atTick: 4});
+  assert.equal(divergent.tick, 4);
+  assert.equal(divergent.same_state, false);
+  assert.ok(divergent.changed_body_ids.includes('avatar'));
+  assert.throws(() => compareSpatialReplayBranches(parent, branch, {atTick: 1}),
+    {code:'SPATIAL_REPLAY_COMPARISON_TICK_UNAVAILABLE'});
+  assert.throws(() => createSpatialReplayBranch(parent, {fromTick: 6}),
+    {code:'SPATIAL_REPLAY_BRANCH_TICK_UNAVAILABLE'});
+  assert.throws(() => createSpatialReplayBranch(parent, {fromTick: 2,fromCheckpoint: 0}),
+    {code:'SPATIAL_REPLAY_BRANCH_SOURCE_CONFLICT'});
+
+  const exact = createSpatialReplayBranch(parent, {fromTick: 3});
+  const checkpoint = createSpatialReplayBranch(parent, {fromCheckpoint: 0});
+  assert.deepEqual(exact, checkpoint);
+});
+
 test('committed RNCS spatial sessions can export a verified replay branch without mutating authority', async () => {
   const session = createSpatialRealityEngineSession({
     sessionId: 'engine-session:spatial-replay-test',

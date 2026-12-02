@@ -75,8 +75,12 @@ const branch = createSpatialReplayBranch(bundle, {
   ticks: 20,
   commands: alternateCommands,
 });
-const comparison = compareSpatialReplayBranches(bundle, branch);
+const comparison = compareSpatialReplayBranches(bundle, branch, {atTick: 16});
 ```
+
+Pass `fromTick` to branch at an exact tick, including ticks between
+checkpoints. The branch carries the verified parent sample root when its
+starting tick has no archived checkpoint.
 
 The replay bundle is a simulation artifact, not authority. Committing a
 selected branch still goes through the RNCS proposal, simulation, authority

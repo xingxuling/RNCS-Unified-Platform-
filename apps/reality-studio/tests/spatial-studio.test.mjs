@@ -86,3 +86,19 @@ test('rejected spatial world edits preserve the Studio draft and running world',
   assert.ok(retry.spatial.frame.verified);
   assert.notEqual(session.project.project_root,previous.project.project_root);
 });
+
+
+test('Studio can compare replay branches at a sampled tick without moving the live world', () => {
+  const studio = new SpatialStudioSession(createDefaultSpatialWorkspace());
+  const live = studio.lastSnapshot.stateRoot;
+  const parent = studio.createReplayBundle({ticks:4,checkpointEvery:3});
+  const branch = studio.createReplayBranch(parent, {fromTick:2,ticks:2,commands:[{
+    id:'studio:turn-replay',tick:3,type:'move-character',characterId:'subject:player',
+    direction:{x:0,y:0,z:1_000_000},speedQ:1_000_000,
+  }]});
+  assert.equal(studio.compareReplayBranches(parent, branch, {atTick:2}).same_state, true);
+  const difference = studio.compareReplayBranches(parent, branch, {atTick:4});
+  assert.equal(difference.same_state, false);
+  assert.equal(difference.tick, 4);
+  assert.equal(studio.lastSnapshot.stateRoot, live);
+});
