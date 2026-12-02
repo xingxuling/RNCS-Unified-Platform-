@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -23,7 +24,8 @@ test('Studio HTTP samples and branches a replay while the live world stays at it
   const current = await request('new', {});
   const sessionId = current.session_id;
   const command = (name, fields, status) => request('command', {session_id:sessionId, command:name, ...fields}, status);
-  const parent = await command('spatial-replay-create', {options:{ticks:4,checkpointEvery:3}});
+  const authorNote = '沿台阶行走 🌌';
+  const parent = await command('spatial-replay-create', {options:{ticks:4,checkpointEvery:3,metadata:{author_note:authorNote}}});
   assert.deepEqual(parent.checkpoints.map(item=>item.tick), [3,4]);
   const sampled = await command('spatial-replay-sample', {bundle:parent,tick:2});
   assert.equal(sampled.valid, true);
@@ -45,7 +47,33 @@ test('Studio HTTP samples and branches a replay while the live world stays at it
   assert.equal(outside.sample_error, 'SPATIAL_REPLAY_SAMPLE_TICK_OUT_OF_RANGE');
   const unspecified = await command('spatial-replay-sample', {bundle:parent});
   assert.equal(unspecified.sample_error, 'SPATIAL_REPLAY_SAMPLE_TICK_INVALID');
-  const opened = await command('spatial-replay-open', {bundle:parent});
+  const archiveRequest = Buffer.from(JSON.stringify({
+    session_id:sessionId, command:'spatial-replay-open', bundle:parent,
+  }));
+  const splitAt = archiveRequest.indexOf(authorNote) + 1;
+  assert.ok(splitAt > 1);
+  const opened = await new Promise((resolve, reject) => {
+    const upload = http.request(url + '/api/unified/session/command', {
+      method:'POST', headers:{'content-type':'application/json','content-length':archiveRequest.length},
+    }, response => {
+      response.setEncoding('utf8');
+      let body = '';
+      response.on('data', chunk => {body += chunk;});
+      response.on('end', () => {
+        try {
+          assert.equal(response.statusCode, 200, body);
+          resolve(JSON.parse(body));
+        } catch (error) {
+          reject(error);
+        }
+      });
+    });
+    upload.setNoDelay(true);
+    upload.on('error', reject);
+    upload.write(archiveRequest.subarray(0, splitAt), () => {
+      setTimeout(() => upload.end(archiveRequest.subarray(splitAt)), 25);
+    });
+  });
   assert.deepEqual(opened, {bundle_root:parent.bundle_root, first_tick:0, last_tick:4});
   const seek = (tick, status) => command('spatial-replay-seek', {bundle_root:parent.bundle_root,tick}, status);
   assert.deepEqual(await seek(2), sampled.sample);

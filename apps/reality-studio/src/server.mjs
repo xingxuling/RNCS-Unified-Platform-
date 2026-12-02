@@ -24,6 +24,7 @@ const send=(res,code,value,type='application/json; charset=utf-8')=>{
 };
 const body=req=>new Promise((resolve,reject)=>{
   let s='';
+  req.setEncoding('utf8');
   req.on('data',d=>{s+=d;if(s.length>20_000_000){reject(new Error('body too large'));req.destroy();}});
   req.on('end',()=>{try{resolve(s?JSON.parse(s):{})}catch(e){reject(e);}});
 });
