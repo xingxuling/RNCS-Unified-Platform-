@@ -2,7 +2,7 @@
 import { canonicalJson, semanticHash } from '@taowind/world-body-ir';
 import { authoritativeFrameToTemporalState } from '@taowind/visual-state-runtime/temporal-presentation';
 
-export const sourceWorldBodyRoot = "72e39c0d4be74c2caafa386f61966900446687a4e7c9ab09c0cca5ab0cdae709";
+export const sourceWorldBodyRoot = "5207c91ac022f14ad3191281c88f8fd1b4032d85b3da88a9216d0a0f488502d9";
 export const temporalBindings = [
   {
     "authorityMode": "authoritative",

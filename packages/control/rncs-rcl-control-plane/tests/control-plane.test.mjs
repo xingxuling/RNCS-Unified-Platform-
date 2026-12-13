@@ -24,6 +24,7 @@ import {
   compileRuntimeBundle,
   replayRuntimeBundle,
   createEmbeddedRuntimeBundle,
+  RCL_PHYSICAL_COMMAND_PROFILE,
   RCL_PHYSICAL_COMMAND_PROFILE_ROOT,
   rclSpatialCommandPlanRoot,
   verifyRclPhysicalCommandProfile,
@@ -526,6 +527,15 @@ test('RCL physical command profile covers correction and replay velocity command
   }]);
   assert.deepEqual(result.physicalCommandProfile.command_families.find(family => family.id === 'correction-replay')?.command_types, ['set-velocity']);
   assert.equal(result.plan.simulation_requirements.find(item => item.runtime === 'rncs.rsr').physical_command_profile_root, result.physicalCommandProfile.root);
+});
+
+test('RCL physical command profile keeps its sealed nested declarations immutable', () => {
+  const profile = RCL_PHYSICAL_COMMAND_PROFILE;
+  assert.throws(() => profile.command_families[0].command_types.push('forged'), TypeError);
+  assert.throws(() => profile.command_types[0].required_fields[0] = 'forged', TypeError);
+  assert.throws(() => profile.limits.max_commands = 0, TypeError);
+  assert.equal(profile.root, RCL_PHYSICAL_COMMAND_PROFILE_ROOT);
+  assert.equal(verifyRclPhysicalCommandProfile(JSON.parse(JSON.stringify(profile))), true);
 });
 
 test('RCL spatial command lowering fails closed on mismatched sample vectors', async () => {

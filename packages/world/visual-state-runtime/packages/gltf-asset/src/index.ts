@@ -1,4 +1,4 @@
-import { cryptographicHash } from '../../spec/src/index.js';
+import { cryptographicHash, cryptographicHashByteArray } from '../../spec/src/index.js';
 import {
   VSR_SPATIAL_SCENE_FORMAT,
   compileSpatialFrame,
@@ -30,7 +30,7 @@ export interface VSRGltfImageResolverInput {imageIndex:number;image:Json;id:stri
 export type VSRGltfImageResolver=(input:VSRGltfImageResolverInput)=>VSRSpatialTexture|undefined;
 export interface VSRGltfImageDecoderInput extends VSRGltfImageResolverInput {bytes:Uint8Array;mimeType?:string}
 export type VSRGltfImageDecoder=(input:VSRGltfImageDecoderInput)=>Promise<VSRSpatialTexture|undefined>;
-export interface VSRGltfImportOptions {sceneId?:string;title?:string;buffers?:Record<string,Uint8Array>;imageBytes?:Record<string,Uint8Array>;defaultCamera?:boolean;imageResolver?:VSRGltfImageResolver;imageDecoder?:VSRGltfImageDecoder;sourceRoot?:string}
+export interface VSRGltfImportOptions {sceneId?:string;title?:string;buffers?:Record<string,Uint8Array>;imageBytes?:Record<string,Uint8Array>;defaultCamera?:boolean;imageResolver?:VSRGltfImageResolver;imageDecoder?:VSRGltfImageDecoder;sourceRoot?:string;requireMaterialTextureBindings?:boolean}
 export interface VSRGltfImportReceipt {format:typeof VSR_GLTF_IMPORT_FORMAT;assetVersion:string;sceneId:string;meshCount:number;nodeCount:number;materialCount:number;textureCount:number;materialTextureBindingCount:number;animationCount:number;skinCount:number;morphTargetCount:number;sourceRoot:string;sceneRoot:string;warnings:string[];componentCount?:number;componentAssetIds?:string[];componentSceneRoots?:string[];compositionRoot?:string;receiptRoot:string}
 export interface VSRGltfImportResult {scene:VSRSpatialScene3D;receipt:VSRGltfImportReceipt}
 export interface VSRGlbParseResult {gltf:Json;binaryChunk?:Uint8Array}
@@ -342,6 +342,54 @@ function particleAssetBinding(assets:VSRGltfComponentAsset[],payloads:Map<string
 function particleNumber(value:unknown,field:string,min=-Infinity,max=Infinity):number{const result=Number(value);if(!Number.isFinite(result)||result<min||result>max)throw new Error(`VSR particle ${field} must be finite and within bounds.`);return result}
 function particleRange(value:unknown,field:string,min=0):[number,number]{if(!Array.isArray(value)||value.length!==2)throw new Error(`VSR particle ${field} must be a two-value range.`);const result=[particleNumber(value[0],`${field}[0]`,min),particleNumber(value[1],`${field}[1]`,min)] as [number,number];if(result[1]<result[0])throw new Error(`VSR particle ${field} must be ordered.`);return result}
 function particleCurve(value:unknown,field:string,color=false):Array<[number,number|string]>{if(!Array.isArray(value)||value.length<2)throw new Error(`VSR particle ${field} must contain at least two points.`);let previous=-Infinity;return value.map((point,index)=>{if(!Array.isArray(point)||point.length!==2)throw new Error(`VSR particle ${field}[${index}] must be a time/value pair.`);const time=particleNumber(point[0],`${field}[${index}].time`,0,1);if(time<previous)throw new Error(`VSR particle ${field} times must be ordered.`);previous=time;if(color){if(typeof point[1]!=='string'||!/^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/i.test(point[1]))throw new Error(`VSR particle ${field}[${index}] color is invalid.`);return[time,point[1]]}return[time,particleNumber(point[1],`${field}[${index}].value`,0)]})}
+
+function normalizeVfxReferenceParticle(source: Json): Json {
+  const simulation = source.simulation;
+  const emitter = source.emitter;
+  if (source.version !== '0.1.0' || typeof source.asset_id !== 'string' || !source.asset_id.trim()
+      || simulation?.mode !== 'fixed-step-cpu-reference' || simulation.deterministic !== true
+      || particleNumber(simulation.time_step_seconds, 'simulation.time_step_seconds', 0) === 0
+      || typeof simulation.seed !== 'string' || !simulation.seed.trim()
+      || emitter?.shape !== 'sphere' || source.budget?.cpu_reference !== true) {
+    throw new Error('VSR VFX particle reference contract is invalid.');
+  }
+  const modules = source.modules;
+  const gravity = emitter.gravity_meters_per_second_squared;
+  if (!Array.isArray(modules) || !Array.isArray(gravity) || gravity.length !== 3
+      || new Set(modules.map(module => module?.module)).size !== modules.length) {
+    throw new Error('VSR VFX particle modules or gravity vector are invalid.');
+  }
+  const size = particleCurve(modules.find(module => module?.module === 'size-over-life')?.curve, 'curves.size');
+  const opacity = particleCurve(modules.find(module => module?.module === 'opacity-over-life')?.curve, 'curves.opacity');
+  const palette = modules.find(module => module?.module === 'color-over-life')?.colors;
+  if (!Array.isArray(palette)) throw new Error('VSR VFX particle palette is invalid.');
+  const colors = palette.length > 1 ? palette : [palette[0] ?? '#ffffff', palette[0] ?? '#ffffff'];
+  const sourceRoot = cryptographicHash(source);
+  const normalized = {
+    format: 'rsr.particle-preset.v0.4',
+    version: '0.1.0',
+    preset_id: `vfx:${source.asset_id}:${sourceRoot.slice(0, 16)}`,
+    asset_id: source.asset_id,
+    variant: 'reference',
+    semantic_event: 'vfx-particle-emitter',
+    source_payload_root: sourceRoot,
+    emitter: {
+      shape: emitter.shape,
+      burst: emitter.burst,
+      rate: emitter.rate,
+      lifetime: emitter.lifetime_seconds,
+      speed: emitter.speed_meters_per_second,
+      angle_degrees: [0, 180],
+      gravity: [0, 0],
+      gravity_vector: gravity.map((component, index) => particleNumber(component, `emitter.gravity[${index}]`)),
+      drag: emitter.drag
+    },
+    curves: {size, opacity, color: particleCurve(colors.map((color, index) => [index / (colors.length - 1), color]), 'curves.color', true)},
+    budget: {max_particles: source.budget.max_particles, quality: 'reference'}
+  };
+  return {...normalized, effect_root: cryptographicHash(normalized)};
+}
+
 function particlePreset(payload:Json,expectedAssetId?:string):{presetRoot:string;effectRoot:string;maxParticles:number}{
   if(payload.format!=='rsr.particle-preset.v0.4'||payload.version!=='0.1.0'||typeof payload.preset_id!=='string'||!payload.preset_id.trim()||typeof payload.asset_id!=='string'||!payload.asset_id.trim()||typeof payload.variant!=='string'||!payload.variant.trim()||typeof payload.semantic_event!=='string'||!payload.semantic_event.trim())throw new Error('VSR particle preset contract is invalid.');
   if(expectedAssetId&&payload.asset_id!==expectedAssetId)throw new Error('VSR particle preset asset identity is not bound.');
@@ -377,7 +425,53 @@ export function createVsrParticleComponentImportHandler(options:VSRParticleCompo
     if(assets.some(asset=>!asset||typeof asset.id!=='string'||!asset.id.trim())||new Set(assets.map(asset=>asset.id)).size!==assets.length)throw new Error('VSR particle component asset IDs must be unique and non-empty.');
     const binding=particleAssetBinding(assets,payloads);if(!binding)throw new Error('VSR particle component import requires a particle preset resource.');
     const componentId=standaloneAssetId(entry,binding.asset.id),sceneId=String(options.sceneId?.(entry,binding.asset)??`component-vsr-particle-import-${componentId}`).trim();if(!sceneId)throw new Error('VSR particle scene id is required.');
-    const expectedAssetId=typeof entry.asset_id==='string'?entry.asset_id:typeof entry.assetId==='string'?entry.assetId:undefined,payload=componentJsonPayload(payloads,binding.asset),validated=particlePreset(payload,expectedAssetId),emitterBase={format:'vsr.particle-emitter.v0.1',version:'0.1.0',componentId,presetId:payload.preset_id,assetId:payload.asset_id,variant:payload.variant,semanticEvent:payload.semantic_event,emitter:{shape:payload.emitter.shape,burst:payload.emitter.burst,rate:payload.emitter.rate,lifetime:payload.emitter.lifetime,speed:payload.emitter.speed,angle_degrees:payload.emitter.angle_degrees,gravity:payload.emitter.gravity,drag:payload.emitter.drag},curves:{size:payload.curves.size,opacity:payload.curves.opacity,color:payload.curves.color},budget:{max_particles:validated.maxParticles,quality:payload.budget.quality},sourceEffectRoot:validated.effectRoot,candidateOnly:true,authoritative:false},emitter={...emitterBase,emitterRoot:particleEmitterRoot(emitterBase)},resourceRoot=particleResourceRoot(componentId,binding),receiptBase:Omit<VSRParticleImportReceipt,'receiptRoot'>={format:VSR_PARTICLE_IMPORT_FORMAT,componentId,sceneId,presetId:payload.preset_id,semanticEvent:payload.semantic_event,presetRoot:validated.presetRoot,effectRoot:validated.effectRoot,emitterRoot:emitter.emitterRoot,resourceRoot,maxParticles:validated.maxParticles,candidateOnly:true,authoritative:false},receipt={...receiptBase,receiptRoot:cryptographicHash(receiptBase)},consumed_asset_ids=[binding.asset.id],consumed=new Set(consumed_asset_ids),deferred_asset_ids=assets.map(asset=>asset.id).filter(id=>!consumed.has(id));
+    const expectedAssetId = typeof entry.asset_id === 'string' ? entry.asset_id : typeof entry.assetId === 'string' ? entry.assetId : undefined;
+    const source = componentJsonPayload(payloads, binding.asset);
+    const isVfxReference = source.format === 'rsr.vfx-particle-emitter.v0.1';
+    const payload = isVfxReference ? normalizeVfxReferenceParticle(source) : source;
+    const validated = particlePreset(payload, expectedAssetId);
+    const emitterBase = {
+      format: 'vsr.particle-emitter.v0.1',
+      version: '0.1.0',
+      componentId,
+      presetId: payload.preset_id,
+      assetId: payload.asset_id,
+      variant: payload.variant,
+      semanticEvent: payload.semantic_event,
+      emitter: {
+        shape: payload.emitter.shape,
+        burst: payload.emitter.burst,
+        rate: payload.emitter.rate,
+        lifetime: payload.emitter.lifetime,
+        speed: payload.emitter.speed,
+        angle_degrees: payload.emitter.angle_degrees,
+        gravity: payload.emitter.gravity,
+        ...(isVfxReference ? {gravity_vector: payload.emitter.gravity_vector} : {}),
+        drag: payload.emitter.drag
+      },
+      curves: {size: payload.curves.size, opacity: payload.curves.opacity, color: payload.curves.color},
+      budget: {max_particles: validated.maxParticles, quality: payload.budget.quality},
+      sourceEffectRoot: validated.effectRoot,
+      candidateOnly: true,
+      authoritative: false
+    };
+    const emitter = {...emitterBase, emitterRoot: particleEmitterRoot(emitterBase)};
+    const receiptBase: Omit<VSRParticleImportReceipt, 'receiptRoot'> = {
+      format: VSR_PARTICLE_IMPORT_FORMAT,
+      componentId, sceneId,
+      presetId: payload.preset_id,
+      semanticEvent: payload.semantic_event,
+      presetRoot: validated.presetRoot,
+      effectRoot: validated.effectRoot,
+      emitterRoot: emitter.emitterRoot,
+      resourceRoot: particleResourceRoot(componentId, binding),
+      maxParticles: validated.maxParticles,
+      candidateOnly: true,
+      authoritative: false
+    };
+    const receipt = {...receiptBase, receiptRoot: cryptographicHash(receiptBase)};
+    const consumed_asset_ids = [binding.asset.id];
+    const deferred_asset_ids = assets.map(asset => asset.id).filter(id => id !== binding.asset.id);
     return{status:'EXECUTED',emitter,receipt,output_root:receipt.emitterRoot,consumed_asset_ids,deferred_asset_ids,metrics:{emitter_count:1,particle_max:receipt.maxParticles,burst_count:payload.emitter.burst,curve_channel_count:3,resource_count:1,resource_byte_length:binding.bytes.byteLength,semantic_event_bound:1}};
   },verify:({result})=>Boolean(result&&result.status==='EXECUTED'&&result.output_root===result.receipt.emitterRoot&&particleCoverageValid(result)&&verifyVsrParticleImportReceipt(result.receipt,result.emitter)&&result.metrics.emitter_count===1&&result.metrics.particle_max===result.receipt.maxParticles)}
 }
@@ -403,6 +497,11 @@ export function importGltfToSpatialScene(gltf:Json,options:VSRGltfImportOptions=
   for(let index=0;index<(gltf.textures??[]).length;index++){const texture=gltf.textures[index],source=resolveGltfTextureSource(texture),id=`texture:gltf:${index}`;if(!source){warnings.push(`texture:${index}:missing-image-source`);continue}const loaded=textureFromImage(gltf,source.imageIndex,id,warnings,gltf.samplers?.[texture.sampler]??{},options.imageResolver);if(loaded){textures.push(loaded);textureIds.set(index,id)}}
   const materials:VSRSpatialMaterial[]=(gltf.materials??[]).map((material:Json,index:number)=>{
     const pbr=material.pbrMetallicRoughness??{};
+    const materialTextureId=(info:Json|undefined):string|undefined=>{
+      const id=textureIds.get(info?.index);
+      if(options.requireMaterialTextureBindings&&info!==undefined&&id===undefined)throw new Error(`GLTF_MATERIAL_TEXTURE_UNAVAILABLE:${index}:${info?.index}`);
+      return id;
+    };
     return{
       id:`material:gltf:${index}`,
       baseColor:colorHex(pbr.baseColorFactor,'#ffffff'),
@@ -415,13 +514,13 @@ export function importGltfToSpatialScene(gltf:Json,options:VSRGltfImportOptions=
       ior:material.extensions?.KHR_materials_ior?.ior??1.5,
       doubleSided:material.doubleSided??false,
       opacity:pbr.baseColorFactor?.[3]??1,
-      baseColorTextureId:textureIds.get(pbr.baseColorTexture?.index),
-      metallicRoughnessTextureId:textureIds.get(pbr.metallicRoughnessTexture?.index),
-      normalTextureId:textureIds.get(material.normalTexture?.index),
+      baseColorTextureId:materialTextureId(pbr.baseColorTexture),
+      metallicRoughnessTextureId:materialTextureId(pbr.metallicRoughnessTexture),
+      normalTextureId:materialTextureId(material.normalTexture),
       normalScale:material.normalTexture?.scale??1,
-      occlusionTextureId:textureIds.get(material.occlusionTexture?.index),
+      occlusionTextureId:materialTextureId(material.occlusionTexture),
       occlusionStrength:material.occlusionTexture?.strength??1,
-      emissiveTextureId:textureIds.get(material.emissiveTexture?.index),
+      emissiveTextureId:materialTextureId(material.emissiveTexture),
       alphaMode:material.alphaMode??'OPAQUE',
       alphaCutoff:material.alphaCutoff??.5
     }
@@ -436,9 +535,49 @@ export function importGltfToSpatialScene(gltf:Json,options:VSRGltfImportOptions=
   const sourceRoot=options.sourceRoot??cryptographicHash(gltf),sceneId=options.sceneId??`gltf:${sourceRoot.slice(0,16)}`,scene:VSRSpatialScene3D={format:VSR_SPATIAL_SCENE_FORMAT,sceneId,title:options.title??gltf.scene?.name??'glTF 2.0 Asset',activeCameraId:cameras[0]!.id,meshes,materials,textures,animations,skins,nodes,cameras,lights,reality:{worldId:`world:${sceneId}`,realityRoot:cryptographicHash({asset:gltf.asset,scene:gltf.scene,nodes:gltf.nodes,sourceRoot})}};
   const materialTextureBindingCount=materials.reduce((sum,material)=>sum+[material.baseColorTextureId,material.metallicRoughnessTextureId,material.normalTextureId,material.occlusionTextureId,material.emissiveTextureId].filter(Boolean).length,0),morphTargetCount=meshes.reduce((sum,mesh)=>sum+(mesh.morphTargets?.length??0),0),base={format:VSR_GLTF_IMPORT_FORMAT,assetVersion:VSR_GLTF_ASSET_VERSION,sceneId,meshCount:meshes.length,nodeCount:nodes.length,materialCount:materials.length,textureCount:textures.length,materialTextureBindingCount,animationCount:animations.length,skinCount:skins.length,morphTargetCount,sourceRoot,sceneRoot:cryptographicHash(scene),warnings};return{scene,receipt:{...base,receiptRoot:cryptographicHash(base)}};
 }
-export function importGlbToSpatialScene(input:ArrayBuffer|Uint8Array,options:VSRGltfImportOptions={}):VSRGltfImportResult{const parsed=parseGlb(input),buffers={...(options.buffers??{})};if(parsed.binaryChunk&&!buffers['buffer:0'])buffers['buffer:0']=parsed.binaryChunk;const binaryRoot=parsed.binaryChunk?cryptographicHash([...parsed.binaryChunk]):cryptographicHash([]),sourceRoot=options.sourceRoot??cryptographicHash({gltf:parsed.gltf,binaryRoot});return importGltfToSpatialScene(parsed.gltf,{...options,buffers,sourceRoot})}
-export async function importGltfToSpatialSceneAsync(gltf:Json,options:VSRGltfImportOptions={}):Promise<VSRGltfImportResult>{const buffers=loadBuffers(gltf,options),decoded=new Map<number,VSRSpatialTexture>(),imageRoots:[number,string][]=[];if(options.imageDecoder)for(const texture of gltf.textures??[]){const source=resolveGltfTextureSource(texture);if(!source||!Number.isInteger(source.imageIndex)||decoded.has(source.imageIndex))continue;const imageIndex=source.imageIndex,image=gltf.images?.[imageIndex],bytes=imageBytes(gltf,imageIndex,buffers,options);if(!image||!bytes)continue;const id=`texture:gltf:${imageIndex}`,sampler=gltf.samplers?.[texture.sampler]??{},resolved=await options.imageDecoder({imageIndex,image,id,sampler,bytes,mimeType:image.mimeType});if(resolved){decoded.set(imageIndex,resolved);imageRoots.push([imageIndex,cryptographicHash([...bytes])])}}const sourceRoot=options.sourceRoot??(imageRoots.length?cryptographicHash({gltf,imageRoots}):cryptographicHash(gltf));return importGltfToSpatialScene(gltf,{...options,sourceRoot,imageResolver:input=>decoded.get(input.imageIndex)??options.imageResolver?.(input)})}
-export async function importGlbToSpatialSceneAsync(input:ArrayBuffer|Uint8Array,options:VSRGltfImportOptions={}):Promise<VSRGltfImportResult>{const parsed=parseGlb(input),buffers={...(options.buffers??{})};if(parsed.binaryChunk&&!buffers['buffer:0'])buffers['buffer:0']=parsed.binaryChunk;const binaryRoot=parsed.binaryChunk?cryptographicHash([...parsed.binaryChunk]):cryptographicHash([]),sourceRoot=options.sourceRoot??cryptographicHash({gltf:parsed.gltf,binaryRoot});return importGltfToSpatialSceneAsync(parsed.gltf,{...options,buffers,sourceRoot})}
+function prepareGlbImport(input:ArrayBuffer|Uint8Array,options:VSRGltfImportOptions){
+  const {gltf,binaryChunk}=parseGlb(input);
+  const buffers={...options.buffers};
+  if(binaryChunk&&!buffers['buffer:0'])buffers['buffer:0']=binaryChunk;
+  const sourceRoot=options.sourceRoot??cryptographicHash({gltf,binaryRoot:cryptographicHashByteArray(binaryChunk??new Uint8Array())});
+  return {gltf,options:{...options,buffers,sourceRoot}};
+}
+
+export function importGlbToSpatialScene(input:ArrayBuffer|Uint8Array,options:VSRGltfImportOptions={}):VSRGltfImportResult{
+  const prepared=prepareGlbImport(input,options);
+  return importGltfToSpatialScene(prepared.gltf,prepared.options);
+}
+
+export async function importGltfToSpatialSceneAsync(gltf:Json,options:VSRGltfImportOptions={}):Promise<VSRGltfImportResult>{
+  const buffers=loadBuffers(gltf,options);
+  const decoded=new Map<number,{texture:VSRSpatialTexture;sampling:ReturnType<typeof textureSampling>}>();
+  const imageRoots:[number,string][]=[];
+  if(options.imageDecoder)for(const texture of gltf.textures??[]){
+    const source=resolveGltfTextureSource(texture);
+    if(!source||!Number.isInteger(source.imageIndex)||decoded.has(source.imageIndex))continue;
+    const imageIndex=source.imageIndex,image=gltf.images?.[imageIndex],bytes=imageBytes(gltf,imageIndex,buffers,options);
+    if(!image||!bytes)continue;
+    const id=`texture:gltf:${imageIndex}`,sampler=gltf.samplers?.[texture.sampler]??{};
+    const resolved=await options.imageDecoder({imageIndex,image,id,sampler,bytes,mimeType:image.mimeType});
+    if(!resolved)continue;
+    decoded.set(imageIndex,{texture:resolved,sampling:textureSampling(sampler)});
+    if(options.sourceRoot===undefined||options.sourceRoot===null)imageRoots.push([imageIndex,cryptographicHashByteArray(bytes)]);
+  }
+  const sourceRoot=options.sourceRoot??(imageRoots.length?cryptographicHash({gltf,imageRoots}):cryptographicHash(gltf));
+  const imageResolver:VSRGltfImageResolver=input=>{
+    const cached=decoded.get(input.imageIndex);
+    if(!cached)return options.imageResolver?.(input);
+    const sampling=textureSampling(input.sampler);
+    if(sampling.wrapU===cached.sampling.wrapU&&sampling.wrapV===cached.sampling.wrapV&&sampling.filter===cached.sampling.filter)return cached.texture;
+    return {...cached.texture,...sampling};
+  };
+  return importGltfToSpatialScene(gltf,{...options,sourceRoot,imageResolver});
+}
+
+export async function importGlbToSpatialSceneAsync(input:ArrayBuffer|Uint8Array,options:VSRGltfImportOptions={}):Promise<VSRGltfImportResult>{
+  const prepared=prepareGlbImport(input,options);
+  return importGltfToSpatialSceneAsync(prepared.gltf,prepared.options);
+}
 export function verifyGltfImportReceipt(receipt:VSRGltfImportReceipt):boolean{const {receiptRoot,...base}=receipt;return cryptographicHash(base)===receiptRoot}
 
 export type VSRSpatialAssetComposeMode='append'|'replace-mesh';
@@ -450,6 +589,7 @@ export interface VSRSpatialAssetComposeOptions {
   sourceMeshId?:string;
   targetNodeIds?:string[];
   placement?:VSRSpatialTransform;
+  parentNodeId?:string;
   cellIds?:string[];
   payloadRoot?:string;
   assetFormat?:string;
@@ -464,6 +604,7 @@ export interface VSRSpatialAssetBinding {
   assetFormat?:string;
   payloadRoot?:string;
   sourceMeshId?:string;
+  attachment?:{parentNodeId:string;nodeId:string;transformRoot:string};
   resourceAssetIds:string[];
   importReceiptRoot:string;
   meshIds:string[];
@@ -507,6 +648,12 @@ export function composeImportedSpatialScene(baseScene:VSRSpatialScene3D,imported
   if(!imported?.scene||!verifyGltfImportReceipt(imported.receipt))throw new TypeError('VSR_SPATIAL_ASSET_IMPORT_RECEIPT_INVALID');
   const assetId=String(options?.assetId??'').trim();if(!assetId)throw new TypeError('VSR_SPATIAL_ASSET_ID_REQUIRED');
   const mode=options.mode??'append',instanceId=String(options.instanceId??assetId),prefix=String(options.idPrefix??`asset:${instanceId}:`);
+  const parentNodeId=options.parentNodeId;
+  const attachmentNodeId=parentNodeId===undefined?undefined:`${prefix}placement`;
+  if (parentNodeId!==undefined) {
+    if (mode!=='append'||!baseScene.nodes.some(node=>node.id===parentNodeId)) throw new TypeError('VSR_SPATIAL_ASSET_ATTACHMENT_PARENT_INVALID');
+    if (baseScene.nodes.some(node=>node.id===attachmentNodeId)) throw new TypeError('VSR_SPATIAL_ASSET_ATTACHMENT_NODE_DUPLICATE');
+  }
   const meshIds=new Map(imported.scene.meshes.map(mesh=>[mesh.id,`${prefix}mesh:${mesh.id}`]));
   const textureIds=new Map((imported.scene.textures??[]).map(texture=>[texture.id,`${prefix}texture:${texture.id}`]));
   const nodeIds=new Map(imported.scene.nodes.map(node=>[node.id,`${prefix}node:${node.id}`]));
@@ -514,7 +661,16 @@ export function composeImportedSpatialScene(baseScene:VSRSpatialScene3D,imported
   const materialIds=new Map(imported.scene.materials.map(material=>[material.id,`${prefix}material:${material.id}`]));
   const animationIds=new Map((imported.scene.animations??[]).map(animation=>[animation.id,`${prefix}animation:${animation.id}`]));
   const importedRootNodeIds=new Set(imported.scene.nodes.filter(node=>!node.parentId||!nodeIds.has(node.parentId)).map(node=>node.id));
-  const importedNodes=imported.scene.nodes.map(node=>({...node,id:nodeIds.get(node.id)!,...(node.parentId?{parentId:nodeIds.get(node.parentId)}:{}),...(node.meshId?{meshId:meshIds.get(node.meshId)}:{}),...(node.materialId?{materialId:materialIds.get(node.materialId)}:{}),...(node.skinId?{skinId:skinIds.get(node.skinId)}:{}),tags:[...(node.tags??[]),`asset:${assetId}`,...(importedRootNodeIds.has(node.id)?['asset-root']:[])],...(importedRootNodeIds.has(node.id)&&options.placement?{transform:{...(node.transform??{}),...options.placement}}:{})}));
+  const importedNodes=imported.scene.nodes.map(node=>{
+    const isRoot=importedRootNodeIds.has(node.id);
+    const parentId=isRoot?attachmentNodeId:nodeIds.get(node.parentId!);
+    return {...node,id:nodeIds.get(node.id)!,...(parentId!==undefined||node.parentId?{parentId}:{}),
+      ...(node.meshId?{meshId:meshIds.get(node.meshId)}:{}),...(node.materialId?{materialId:materialIds.get(node.materialId)}:{}),...(node.skinId?{skinId:skinIds.get(node.skinId)}:{}),
+      tags:[...(node.tags??[]),`asset:${assetId}`,...(isRoot?['asset-root']:[])],
+      ...(isRoot&&!attachmentNodeId&&options.placement?{transform:{...(node.transform??{}),...options.placement}}:{})};
+  });
+  const attachmentTransform=attachmentNodeId?structuredClone(options.placement??{}):{};
+  if (attachmentNodeId) importedNodes.push({id:attachmentNodeId,parentId:parentNodeId,transform:attachmentTransform,tags:['asset-placement']});
   const materials=imported.scene.materials.map(material=>remapImportedMaterial(material,prefix,textureIds));
   const skins=(imported.scene.skins??[]).map(skin=>({...skin,id:skinIds.get(skin.id)!,joints:skin.joints.map(nodeId=>nodeIds.get(nodeId)??nodeId)}));
   const animations=(imported.scene.animations??[]).map(animation=>({...animation,id:animationIds.get(animation.id)!,channels:animation.channels.map(channel=>({...channel,nodeId:nodeIds.get(channel.nodeId)??channel.nodeId}))}));
@@ -551,10 +707,15 @@ export function composeImportedSpatialScene(baseScene:VSRSpatialScene3D,imported
     const replacedAnimations=(imported.scene.animations??[]).map(animation=>({...animation,id:animationIds.get(animation.id)!,channels:animation.channels.map(channel=>({...channel,nodeId:importedNodeId(channel.nodeId)}))}));
     scene={...baseScene,meshes:[...baseScene.meshes,...imported.scene.meshes.map(mesh=>({...mesh,id:meshIds.get(mesh.id)!}))],materials:[...baseScene.materials,...materials],textures:[...(baseScene.textures??[]),...(imported.scene.textures??[]).map(texture=>({...texture,id:textureIds.get(texture.id)!}))],nodes:[...replacedNodes,...supportNodes],skins:[...(baseScene.skins??[]),...skins],animations:[...(baseScene.animations??[]),...replacedAnimations],lights:[...(baseScene.lights??[]),...lights]};
   }else if(mode==='append'){
-    const streamCells=(baseScene.streaming?.cells??[]).map(cell=>options.cellIds?.includes(cell.id)?{...cell,nodeIds:uniqueSortedStrings([...(cell.nodeIds??[]),...importedNodeIds])}:cell);
-    scene={...baseScene,meshes:[...baseScene.meshes,...imported.scene.meshes.map(mesh=>({...mesh,id:meshIds.get(mesh.id)!}))],materials:[...baseScene.materials,...materials],textures:[...(baseScene.textures??[]),...(imported.scene.textures??[]).map(texture=>({...texture,id:textureIds.get(texture.id)!}))],nodes:[...baseScene.nodes,...importedNodes],skins:[...(baseScene.skins??[]),...skins],animations:[...(baseScene.animations??[]),...animations],lights:[...(baseScene.lights??[]),...lights],...(baseScene.streaming?{streaming:{...baseScene.streaming,cells:streamCells}}:{})};
+    const streamCells=(baseScene.streaming?.cells??[]).map(cell=>{
+      const containsAsset=parentNodeId?cell.nodeIds?.includes(parentNodeId):options.cellIds?.includes(cell.id);
+      return containsAsset?{...cell,nodeIds:uniqueSortedStrings([...(cell.nodeIds??[]),...importedNodeIds])}:cell;
+    });
+    const persistentNodes=parentNodeId&&baseScene.streaming?.persistentNodeIds?.includes(parentNodeId)
+      ? {persistentNodeIds:uniqueSortedStrings([...baseScene.streaming.persistentNodeIds,...importedNodeIds])}:{};
+    scene={...baseScene,meshes:[...baseScene.meshes,...imported.scene.meshes.map(mesh=>({...mesh,id:meshIds.get(mesh.id)!}))],materials:[...baseScene.materials,...materials],textures:[...(baseScene.textures??[]),...(imported.scene.textures??[]).map(texture=>({...texture,id:textureIds.get(texture.id)!}))],nodes:[...baseScene.nodes,...importedNodes],skins:[...(baseScene.skins??[]),...skins],animations:[...(baseScene.animations??[]),...animations],lights:[...(baseScene.lights??[]),...lights],...(baseScene.streaming?{streaming:{...baseScene.streaming,cells:streamCells,...persistentNodes}}:{})};
   }else throw new TypeError(`VSR_SPATIAL_ASSET_COMPOSE_MODE_UNSUPPORTED:${String(mode)}`);
-  const bindingBase={format:'vsr.spatial-asset-binding.v0.1' as const,version:'0.1.0' as const,mode,assetId,...(instanceId===assetId?{}:{instanceId}),...(options.assetFormat?{assetFormat:String(options.assetFormat)}:{}),...(options.payloadRoot?{payloadRoot:String(options.payloadRoot)}:{}),...(sourceMeshId?{sourceMeshId}:{}),resourceAssetIds:uniqueSortedStrings(options.resourceAssetIds??[]),importReceiptRoot:imported.receipt.receiptRoot,meshIds:[...meshIds.values()].sort((a,b)=>a.localeCompare(b)),materialIds:[...materialIds.values()].sort((a,b)=>a.localeCompare(b)),textureIds:[...textureIds.values()].sort((a,b)=>a.localeCompare(b)),nodeIds:mode==='append'?importedNodeIds:[],...(supportNodeIds.length?{supportNodeIds}:{}),boundNodeIds};
+  const bindingBase={format:'vsr.spatial-asset-binding.v0.1' as const,version:'0.1.0' as const,mode,assetId,...(instanceId===assetId?{}:{instanceId}),...(options.assetFormat?{assetFormat:String(options.assetFormat)}:{}),...(options.payloadRoot?{payloadRoot:String(options.payloadRoot)}:{}),...(sourceMeshId?{sourceMeshId}:{}),...(attachmentNodeId&&parentNodeId?{attachment:{parentNodeId,nodeId:attachmentNodeId,transformRoot:cryptographicHash(attachmentTransform)}}:{}),resourceAssetIds:uniqueSortedStrings(options.resourceAssetIds??[]),importReceiptRoot:imported.receipt.receiptRoot,meshIds:[...meshIds.values()].sort((a,b)=>a.localeCompare(b)),materialIds:[...materialIds.values()].sort((a,b)=>a.localeCompare(b)),textureIds:[...textureIds.values()].sort((a,b)=>a.localeCompare(b)),nodeIds:mode==='append'?importedNodeIds:[],...(supportNodeIds.length?{supportNodeIds}:{}),boundNodeIds};
   return {scene,binding:{...bindingBase,bindingRoot:cryptographicHash(bindingBase)}};
 }
 

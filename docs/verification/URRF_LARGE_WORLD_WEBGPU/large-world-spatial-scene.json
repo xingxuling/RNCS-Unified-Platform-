@@ -22136,7 +22136,7 @@
     "worldId": "world:urrf-large-world-webgpu",
     "generation": 1,
     "realityRoot": "f922ee755cd39d13871c0bf8a0b21ece3d3995f96761f4d1a14e95bebe07f795",
-    "evidenceRoot": "141cf085d0066e673f4283f33a428aadf64b8fcbea9abcd9ed0868c609e8cf9b"
+    "evidenceRoot": "50b22bb4806bfc48e3c5d9aa3f1a81dc8980df070a83df0439a68b6f72971cd9"
   },
   "assets": [
     {
@@ -22282,7 +22282,7 @@
     "generation": 1,
     "region_root": "6bd0becfa0843fd4d78a2878a51d1e136bee76f79c03cac63eca354aa3496b51",
     "world_root": "f922ee755cd39d13871c0bf8a0b21ece3d3995f96761f4d1a14e95bebe07f795",
-    "selection_root": "04950ee6b12793148465d5c6a289c8c6f601a887abc829aaeba7f313cd46ce64",
+    "selection_root": "08b7a068970f9fdec2fdd49bde1610257b6d30a7a75286e5fcbaa7939b8157c8",
     "resource_governor_plan_root": null,
     "resource_governor_power_mode": null,
     "resource_governor_load_shedding_level": null,
@@ -22393,5 +22393,5 @@
       "rncs_authority_required": true
     }
   },
-  "scene_root": "c6407729d0e99557c43103fe76ed3d2f71b64097419bff6c2a80bc86662536fe"
+  "scene_root": "f9ab3c4bd929e439cbf040a5dad4c78ae7e9ca2ead2aa699241c885442bdc05a"
 }

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import {ensureDir,sha256,writeJson,seal,BuildError} from './canonical.mjs';
+import {ensureDir,sha256,writeJson,seal,BuildError,copyFileDeterministic} from './canonical.mjs';
 import {createAssetDatabase,materializeDerivedAsset} from '@taowind/reality-studio-native/asset-database';
 
 const MIME={'.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.wav':'audio/wav','.mp3':'audio/mpeg','.ogg':'audio/ogg','.glb':'model/gltf-binary','.gltf':'model/gltf+json','.json':'application/json','.ttf':'font/ttf','.otf':'font/otf'};
@@ -11,7 +11,6 @@ const assetBytes=file=>{
   if(!TEXT_EXTENSIONS.has(path.extname(file).toLowerCase()))return bytes;
   return Buffer.from(bytes.toString('utf8').replace(/\r\n/g,'\n').replace(/\r/g,'\n'),'utf8');
 };
-const copyAssetDeterministic=(src,dst)=>{ensureDir(path.dirname(dst));fs.writeFileSync(dst,assetBytes(src));fs.utimesSync(dst,new Date(0),new Date(0));return dst;};
 const writeBytesDeterministic=(dst,bytes)=>{ensureDir(path.dirname(dst));fs.writeFileSync(dst,bytes);fs.utimesSync(dst,new Date(0),new Date(0));return dst;};
 const dataUriBytes=(bytes,mime)=>`data:${mime};base64,${Buffer.from(bytes).toString('base64')}`;
 
@@ -99,11 +98,32 @@ export function bakeAssets({project,projectFile,outDir,embed=false,missingPolicy
     if(record.preview_url&&!declared.some(f=>f.path===record.preview_url))declared.unshift({role:'preview',path:record.preview_url,mime:extMime(record.preview_url),platforms:['all']});
     for(const f of declared){
       const cached=record.files?.[0]===f?materializeCacheArtifact(record,assetDatabase):null;
-      const r=cached?{found:true,path:cached.payload_path,attempts:[]} : resolveAssetFile(projectFile,record,f);
-      if(!r.found){warnings.push({code:'ASSET_FILE_UNRESOLVED',asset_id:assetId,role:f.role,path:f.path,attempts:r.attempts});continue;}
-      const bytes=cached?fs.readFileSync(r.path):assetBytes(r.path),actual=sha256(bytes);if(f.sha256&&f.sha256!==actual){errors.push({code:'ASSET_HASH_MISMATCH',asset_id:assetId,path:f.path,expected:f.sha256,actual});continue;}
-      const sourceName=f.path??record.preview_url??r.path,ext=path.extname(sourceName).toLowerCase()||path.extname(r.path).toLowerCase()||'.bin',destName=`${actual}${ext}`,dest=path.join(store,destName);if(!fs.existsSync(dest))writeBytesDeterministic(dest,bytes);
-      const mime=f.mime??extMime(sourceName),row={role:f.role??'file',source_path:f.path??record.preview_url,source_kind:cached?'asset-database-cache':'file',cache_status:cached?.status??null,cache_key:cached?.cache_key??null,artifact_root:cached?.manifest?.artifact_root??null,store_path:`assets/${destName}`,mime,sha256:actual,size:bytes.length,platforms:f.platforms??['all'],embedded_uri:embed?dataUriBytes(bytes,mime):null};resolved.push(row);allFiles.push(row);
+      const embedded = !cached && typeof f.embedded_base64 === 'string' ? Buffer.from(f.embedded_base64, 'base64') : null;
+      const source = cached ? {found:true,path:cached.payload_path} : embedded ? {found:true,path:null} : resolveAssetFile(projectFile,record,f);
+      if (!source.found) {
+        warnings.push({code:'ASSET_FILE_UNRESOLVED',asset_id:assetId,role:f.role,path:f.path,attempts:source.attempts});
+        continue;
+      }
+      const bytes = cached ? fs.readFileSync(source.path) : embedded ?? assetBytes(source.path);
+      const actual = sha256(bytes);
+      if (f.sha256 && f.sha256 !== actual) {
+        errors.push({code:'ASSET_HASH_MISMATCH',asset_id:assetId,path:f.path,expected:f.sha256,actual});
+        continue;
+      }
+      const sourceName = f.path ?? record.preview_url ?? source.path ?? 'embedded.bin';
+      const ext = path.extname(sourceName).toLowerCase() || path.extname(source.path ?? '').toLowerCase() || '.bin';
+      const destName = `${actual}${ext}`;
+      const dest = path.join(store,destName);
+      if (!fs.existsSync(dest)) writeBytesDeterministic(dest,bytes);
+      const mime = f.mime ?? extMime(sourceName);
+      const row = {
+        role: f.role ?? 'file', source_path: f.path ?? record.preview_url, source_kind: cached ? 'asset-database-cache' : embedded ? 'embedded' : 'file',
+        cache_status: cached?.status ?? null, cache_key: cached?.cache_key ?? null, artifact_root: cached?.manifest?.artifact_root ?? null,
+        store_path: `assets/${destName}`, mime, sha256: actual, size: bytes.length, platforms: f.platforms ?? ['all'],
+        embedded_uri: embed ? dataUriBytes(bytes,mime) : null,
+      };
+      resolved.push(row);
+      allFiles.push(row);
     }
     if(!resolved.some(x=>x.mime.startsWith('image/'))){
       if(missingPolicy==='error'){errors.push({code:'ASSET_VISUAL_MISSING',asset_id:assetId});}
@@ -122,7 +142,7 @@ export function bakeAssets({project,projectFile,outDir,embed=false,missingPolicy
 }
 
 export function copyBakedAssets(assetManifest,fromDir,toDir){
-  const copied=[];for(const rec of Object.values(assetManifest.records))for(const f of rec.files){const src=path.join(fromDir,f.store_path),dst=path.join(toDir,f.store_path);if(!fs.existsSync(dst)){copyAssetDeterministic(src,dst);copied.push(f.store_path);}}
+  const copied=[];for(const rec of Object.values(assetManifest.records))for(const f of rec.files){const src=path.join(fromDir,f.store_path),dst=path.join(toDir,f.store_path);if(!fs.existsSync(dst)){copyFileDeterministic(src,dst);copied.push(f.store_path);}}
   return copied;
 }
 

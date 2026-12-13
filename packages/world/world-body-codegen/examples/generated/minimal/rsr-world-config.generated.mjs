@@ -5,7 +5,7 @@ export const rsrWorldConfig = {
       "data": {
         "physicalBodyRoot": "d8bdf3af9a529b3cf4910e4b5e49a159fd5d3d09cd8889b773d905d4a43ef037",
         "worldBodyEntityId": "entity:floor",
-        "worldBodyRoot": "72e39c0d4be74c2caafa386f61966900446687a4e7c9ab09c0cca5ab0cdae709"
+        "worldBodyRoot": "5207c91ac022f14ad3191281c88f8fd1b4032d85b3da88a9216d0a0f488502d9"
       },
       "fixtures": [
         {
@@ -49,7 +49,7 @@ export const rsrWorldConfig = {
       "data": {
         "physicalBodyRoot": "1bda48fce3bac9e90adbde088c5dee39d4f1da22307b1e35a10798f7231fc6c1",
         "worldBodyEntityId": "entity:hero",
-        "worldBodyRoot": "72e39c0d4be74c2caafa386f61966900446687a4e7c9ab09c0cca5ab0cdae709"
+        "worldBodyRoot": "5207c91ac022f14ad3191281c88f8fd1b4032d85b3da88a9216d0a0f488502d9"
       },
       "fixtures": [
         {
@@ -93,6 +93,8 @@ export const rsrWorldConfig = {
       }
     }
   ],
+  "broadPhaseCellSize": 4000,
+  "contactPersistenceDistance": 12,
   "floorY": -100000,
   "format": "rsr.spatial-embodiment-world.v0.6",
   "gravity": {
@@ -103,7 +105,7 @@ export const rsrWorldConfig = {
   "maxSubsteps": 16,
   "positionIterations": 4,
   "reality": {
-    "evidenceRoot": "72e39c0d4be74c2caafa386f61966900446687a4e7c9ab09c0cca5ab0cdae709",
+    "evidenceRoot": "5207c91ac022f14ad3191281c88f8fd1b4032d85b3da88a9216d0a0f488502d9",
     "generation": 3,
     "realityRoot": "1dcad4625497d3ef68436d799f0b6b7333d057a1a99e32c6c16499d07f556846"
   },

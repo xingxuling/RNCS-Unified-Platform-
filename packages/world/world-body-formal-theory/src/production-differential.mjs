@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import {
   SPATIAL_EMBODIMENT_FORMAT,
   SPATIAL_EMBODIMENT_VERSION,
@@ -78,6 +79,41 @@ function sealReport(report) {
   return canonicalClone({ ...canonical, evidenceRoot: semanticHash(canonical) });
 }
 
+function projectProductionScene(snapshot, applyWorldBodyVisualBindings) {
+  return applyWorldBodyVisualBindings(spatialEmbodimentSnapshotToVSRScene(snapshot));
+}
+
+export function createWorldBodyWebGpuFixture({ir, rsrWorldConfig, applyWorldBodyVisualBindings, visualBindings}, hiddenEntityId) {
+  if (!verifyWorldBodyIR(ir).ok) throw new Error('WORLD_BODY_WEBGPU_IR_INVALID');
+  const snapshot = new SpatialEmbodimentWorld(rsrWorldConfig).snapshot();
+  const scene = projectProductionScene(snapshot, applyWorldBodyVisualBindings);
+  const options = {width: 192, height: 108};
+  const frame = compileSpatialFrame(scene, options);
+  const verification = verifySpatialFrame(frame);
+  const hiddenBody = visualBindings.find(binding => binding.entityId === hiddenEntityId);
+  const hiddenBodyNodeId = hiddenBody && `body:${hiddenBody.physicalBodyId}`;
+  const hiddenNodeIds = scene.nodes.filter(node => node.parentId === hiddenBodyNodeId && node.meshId).map(node => node.id);
+  if (!verification.ok || scene.reality.realityRoot !== ir.authorityState.sourceRealityRoot
+      || !hiddenBody || !frame.drawPackets.some(packet => hiddenNodeIds.includes(packet.nodeId))) {
+    throw new Error('WORLD_BODY_WEBGPU_FIXTURE_INVALID');
+  }
+  const hiddenScene = {...scene, nodes: scene.nodes.map(node => hiddenNodeIds.includes(node.id) ? {...node, visible: false} : node)};
+  const hiddenFrame = compileSpatialFrame(hiddenScene, options);
+  return {
+    scene,
+    hiddenScene,
+    options,
+    hiddenNodeIds,
+    worldBodyRoot: ir.roots.worldBodyRoot,
+    sourceRealityRoot: scene.reality.realityRoot,
+    authorityStateRoot: snapshot.stateRoot,
+    frames: {
+      normal: {frameRoot: frame.frameRoot, draws: frame.drawPackets.length},
+      hidden: {frameRoot: hiddenFrame.frameRoot, draws: hiddenFrame.drawPackets.length}
+    }
+  };
+}
+
 export function runWorldBodyProductionDifferential({
   ir,
   rsrWorldConfig,
@@ -95,6 +131,14 @@ export function runWorldBodyProductionDifferential({
   const initialB = worldB.snapshot();
   const nextA = worldA.step().snapshot;
   const nextB = worldB.step().snapshot;
+  const {gravityMmPerSecondSquared, ...solverSettings} = ir.physicalBodyState.worldSettings ?? {};
+  const expectedWorldSettings = {
+    ...solverSettings,
+    stepHz: ir.temporalPresentationState.clock.tickHz,
+    ...(gravityMmPerSecondSquared === undefined ? {} : {gravity: gravityMmPerSecondSquared}),
+  };
+  const configuredWorldSettings = Object.fromEntries(Object.keys(expectedWorldSettings)
+    .map(key => [key, rsrWorldConfig[key] ?? null]));
 
   const authorityFrameA = createAuthoritativeStateFrame(initialA, { reason: 'world-body-production-differential' });
   const authorityFrameB = createAuthoritativeStateFrame(nextA, { previousStateRoot: initialA.stateRoot, reason: 'world-body-production-differential' });
@@ -109,13 +153,12 @@ export function runWorldBodyProductionDifferential({
     maximumExtrapolationTicks: policy.maximumExtrapolationTicks,
     teleportDistance: policy.snapDistanceMm,
   });
-  temporalBuffer.push(generatedTemporalA.packet);
-  temporalBuffer.push(generatedTemporalB.packet);
+  const acceptedInitialTemporal = temporalBuffer.push(generatedTemporalA.packet);
+  const acceptedNextTemporal = temporalBuffer.push(generatedTemporalB.packet);
   const temporalFrame = temporalBuffer.sampleFrame(nextA.tick);
 
-  const sourceScene = spatialEmbodimentSnapshotToVSRScene(initialA);
   const authorityRootBeforeProjection = initialA.stateRoot;
-  const boundScene = applyWorldBodyVisualBindings(sourceScene);
+  const boundScene = projectProductionScene(initialA, applyWorldBodyVisualBindings);
   const framePlan = compileSpatialFrame(boundScene);
   const frameVerification = verifySpatialFrame(framePlan);
 
@@ -151,13 +194,20 @@ export function runWorldBodyProductionDifferential({
     check('WB-PD-03-RSR-DETERMINISTIC-REPLAY', initialA.stateRoot === initialB.stateRoot && nextA.stateRoot === nextB.stateRoot, { initialStateRoot: initialA.stateRoot, nextStateRoot: nextA.stateRoot }),
     check('WB-PD-04-AUTHORITY-FRAMES-VERIFIED', verifyAuthoritativeStateFrame(authorityFrameA) && verifyAuthoritativeStateFrame(authorityFrameB), { frameRoots: [authorityFrameA.frameRoot, authorityFrameB.frameRoot] }),
     check('WB-PD-05-DELTA-ROUNDTRIP', verifyAuthoritativeStateDelta(delta) && restored.stateRoot === nextA.stateRoot, { deltaRoot: delta.deltaRoot, targetStateRoot: nextA.stateRoot }),
-    check('WB-PD-06-TEMPORAL-AUTHORITY-BINDING', temporalFrame.authorityStateRoot === nextA.stateRoot && generatedTemporalB.packet.sourceStateRoot === nextA.stateRoot, { temporalFrameRoot: temporalFrame.frameRoot, authorityStateRoot: temporalFrame.authorityStateRoot }),
+    check('WB-PD-06-TEMPORAL-AUTHORITY-BINDING', acceptedInitialTemporal && acceptedNextTemporal
+      && generatedTemporalA.packet.tick === initialA.tick && generatedTemporalB.packet.tick === nextA.tick
+      && temporalFrame.authorityStateRoot === nextA.stateRoot && generatedTemporalB.packet.sourceStateRoot === nextA.stateRoot,
+    { temporalFrameRoot: temporalFrame.frameRoot, authorityStateRoot: temporalFrame.authorityStateRoot, packetTicks: [generatedTemporalA.packet.tick, generatedTemporalB.packet.tick] }),
     check('WB-PD-07-VSR-FRAME-VERIFIED', frameVerification.ok, { frameRoot: framePlan.frameRoot, commandRoot: framePlan.commandRoot, diagnosticCount: frameVerification.diagnostics.length }),
     check('WB-PD-08-PRESENTATION-NONINTERFERENCE', initialA.stateRoot === authorityRootBeforeProjection && boundScene.reality.realityRoot === ir.authorityState.sourceRealityRoot, { authorityStateRoot: initialA.stateRoot, sourceRealityRoot: boundScene.reality.realityRoot }),
     check('WB-PD-09-RSR-INITIAL-REFINEMENT', rsrInitialRefinement.ok, { toleranceMm: rsrInitialRefinement.toleranceMm, errorCount: rsrInitialRefinement.errors.length }),
     check('WB-PD-10-RSR-STEP-REFINEMENT', rsrStepRefinement.ok, { toleranceMm: rsrStepRefinement.toleranceMm, errorCount: rsrStepRefinement.errors.length }),
     check('WB-PD-11-VSR-PROJECTION-REFINEMENT', vsrRefinement.ok, { toleranceMm: vsrRefinement.toleranceMm, errorCount: vsrRefinement.errors.length }),
     check('WB-PD-12-CPU-PBR-DETERMINISM', pbrA.every((value, index) => Number.isFinite(value) && value >= 0 && value === pbrB[index]), { pbrQ }),
+    check('WB-PD-13-RSR-WORLD-SETTINGS-BINDING', isDeepStrictEqual(configuredWorldSettings, expectedWorldSettings), {
+      physicalBodyRoot: ir.roots.physicalBodyRoot,
+      settings: expectedWorldSettings,
+    }),
   ].sort((left, right) => compareUtf8(left.id, right.id));
 
   return sealReport({

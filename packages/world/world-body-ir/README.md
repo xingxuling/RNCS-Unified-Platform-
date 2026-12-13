@@ -36,7 +36,24 @@ Changing a `visualOnlyOffset` may change visual/body-map/frame roots, but it mus
 
 ## Event delivery candidate
 
-`src/event-runtime.mjs` is the shared candidate seam for `worldEventState`. `createWorldBodyEventDeliveryPlan()` turns every authority-bound event route into a deterministic delivery record with a route-level exactly-once key. `WorldBodyEventRuntime` exposes explicit `blocked-provider`, `provider-rejected`, `provider-error`, `delivered`, and `duplicate-suppressed` receipts; failed or missing providers never advance the delivered set.
+`src/event-runtime.mjs` exposes the candidate delivery runtime for `worldEventState`. `createWorldBodyEventDeliveryPlan()` assigns a unique delivery key to each authority-bound route and orders routes by tick and event sequence. Use `dispatchTickAsync()` or `dispatchAllAsync()` to wait for Promise-based providers. `dispatchTick()` reports `provider-pending` when a provider has yet to finish. While an asynchronous tick is running, overlapping retries leave its deliveries in progress. A completed receipt can bind the provider's SHA-256 `outputRoot`. Missing, rejected, and failed deliveries can be retried.
+
+`verifyWorldBodyEventDeliveryPlan()` verifies serialized plans before they enter a build. It checks plan integrity, route identifiers, allowed consumers, and the consistency of each event and delivery key.
+
+The optional `physicalBodyState.joints` collection uses the RSR distance, ball, and hinge specifications. Both ends reference physical body IDs, and the collection contributes to the physical and World Body roots. The generated RSR configuration carries those specifications into the production solver. The executable RSR reference step reports joint solving outside its supported scope.
+
+Hinge limits use signed millidegrees. If both bounds are provided, the lower bound must be at or below the upper bound.
+
+Physical bodies can include native RSR `massQ` alongside the whole-gram field. Codegen uses the fixed-point value when supplied, and the reference impulse calculation preserves that precision.
+
+Physical bodies can include `inertiaQ` with three positive integer axes. The values are body-local moments of inertia in kg·m² scaled by 1,000,000. Generated RSR worlds and Studio’s Aether projection preserve the values for off-center impulses.
+World Body also carries the authored RSR gravity scale, damping, friction, restitution, activation, sleep, and bullet settings. The reference step reports explicit dynamics outside its free-motion scope.
+
+The optional `physicalBodyState.worldSettings` object binds world gravity, floor elevation and solver settings to the physical root. Gravity uses millimetres per second squared, and floor elevation, broad-phase cell size and contact persistence distance use millimetres. The clock rate remains in `temporalPresentationState.clock`. The free-motion reference accepts explicit zero gravity and reports nonzero world gravity as unsupported.
+
+The optional `physicalBodyState.materials` collection holds RSR surface definitions. A fixture retains its `materialId` in the generated RSR config, where the contact runtime resolves the authored impact cue.
+
+`physicalBodyState.characters` and `physicalBodyState.listeners` hold RSR character and spatial-listener specifications. Codegen carries both collections into the RSR world, including the character-to-body references.
 
 This runtime is a routing and evidence boundary, not an audio decoder, haptic driver, renderer, network transport, or authority commit path. Providers must be admitted by the caller, and browser/Build targets remain candidate-only until their concrete consumer providers and real-device evidence exist.
 

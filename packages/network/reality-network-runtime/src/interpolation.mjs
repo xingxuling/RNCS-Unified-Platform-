@@ -1,9 +1,81 @@
-import {clone} from './protocol.mjs';
+import {clone, FORMATS} from './protocol.mjs';
+
+const HISTORY_SIZE = 32;
+
 export class SnapshotInterpolator {
-  constructor({interpolationDelay=2, maximumPredictionWindow=4, errorThreshold=500, teleportThreshold=4000}={}) { this.interpolationDelay=interpolationDelay; this.maximumPredictionWindow=maximumPredictionWindow; this.errorThreshold=errorThreshold; this.teleportThreshold=teleportThreshold; this.buffers=new Map(); }
-  push(packet){for(const object of packet.objects??[]){const list=this.buffers.get(object.objectId)??[]; list.push({tick:packet.tick,object:clone(object)}); list.sort((a,b)=>a.tick-b.tick); while(list.length>32)list.shift(); this.buffers.set(object.objectId,list);}}
-  sample(objectId,serverTick){const list=this.buffers.get(objectId)??[]; if(!list.length)return null; const target=serverTick-this.interpolationDelay; let a=list[0],b=list[list.length-1]; for(let i=0;i<list.length-1;i++)if(list[i].tick<=target&&list[i+1].tick>=target){a=list[i];b=list[i+1];break;}
-    const dist=Math.hypot(b.object.position.x-a.object.position.x,b.object.position.y-a.object.position.y,b.object.position.z-a.object.position.z); if(dist>this.teleportThreshold)return {...clone(b.object),mode:'teleport'};
-    if(a.tick===b.tick||target<=a.tick)return {...clone(a.object),mode:'hold'}; if(target>b.tick){const dt=Math.min(target-b.tick,this.maximumPredictionWindow);return {...clone(b.object),position:{x:b.object.position.x+b.object.velocity.x*dt/60,y:b.object.position.y+b.object.velocity.y*dt/60,z:b.object.position.z+b.object.velocity.z*dt/60},mode:'extrapolate'};}
-    const t=(target-a.tick)/(b.tick-a.tick),lerp=(x,y)=>Math.round(x+(y-x)*t);return {...clone(b.object),position:{x:lerp(a.object.position.x,b.object.position.x),y:lerp(a.object.position.y,b.object.position.y),z:lerp(a.object.position.z,b.object.position.z)},mode:'interpolate'};}
+  constructor({interpolationDelay = 2, maximumPredictionWindow = 4, errorThreshold = 500, teleportThreshold = 4000} = {}) {
+    this.interpolationDelay = interpolationDelay;
+    this.maximumPredictionWindow = maximumPredictionWindow;
+    this.errorThreshold = errorThreshold;
+    this.teleportThreshold = teleportThreshold;
+    this.buffers = new Map();
+    this.latestTick = -1;
+  }
+
+  push(packet) {
+    const {tick} = packet;
+    const retention = HISTORY_SIZE + this.interpolationDelay;
+    if (!Number.isSafeInteger(tick) || tick < 0 || tick < this.latestTick - retention) return;
+    const stepHz = Number.isFinite(packet.stepHz) && packet.stepHz > 0 ? packet.stepHz : 60;
+    const objects = packet.objects ?? [];
+    const removed = new Set(packet.removedBodyIds ?? []);
+    const fullSnapshot = packet.fullSnapshot || packet.format === FORMATS.snapshot;
+    if (fullSnapshot && tick >= this.latestTick) {
+      const active = new Set(objects.map(object => object.objectId));
+      for (const [id, samples] of this.buffers) {
+        if (!active.has(id) && samples.at(-1).object) removed.add(id);
+      }
+    }
+    for (const object of objects) {
+      if (fullSnapshot && this.latestTick >= 0 && tick > this.latestTick && !this.buffers.has(object.objectId)) {
+        this.#record(object.objectId, {tick: this.latestTick, stepHz, object: null});
+      }
+      this.#record(object.objectId, {tick, stepHz, object: clone(object)});
+    }
+    for (const id of removed) {
+      if (this.buffers.has(id)) this.#record(id, {tick, stepHz, object: null});
+    }
+    this.latestTick = Math.max(tick, this.latestTick);
+    for (const [id, samples] of this.buffers) {
+      const last = samples.at(-1);
+      if (!last.object && this.latestTick - last.tick > retention) this.buffers.delete(id);
+    }
+  }
+
+  #record(id, sample) {
+    const samples = this.buffers.get(id) ?? [];
+    const existing = samples.findIndex(entry => entry.tick === sample.tick);
+    if (existing < 0) {
+      samples.push(sample);
+      samples.sort((a, b) => a.tick - b.tick);
+      if (samples.length > HISTORY_SIZE) samples.shift();
+    } else samples[existing] = sample;
+    this.buffers.set(id, samples);
+  }
+
+  sample(objectId, serverTick) {
+    const samples = this.buffers.get(objectId);
+    if (!samples?.length || !Number.isFinite(serverTick)) return null;
+    const target = serverTick - this.interpolationDelay;
+    const rightIndex = samples.findIndex(entry => entry.tick > target);
+    const before = rightIndex < 0 ? samples.at(-1) : samples[Math.max(0, rightIndex - 1)];
+    if (!before.object) return null;
+    if (target <= before.tick) return {...clone(before.object), mode: 'hold'};
+    if (rightIndex < 0) {
+      if (samples.length === 1) return {...clone(before.object), mode: 'hold'};
+      const seconds = Math.min(target - before.tick, this.maximumPredictionWindow) / before.stepHz;
+      const {position, velocity} = before.object;
+      return {...clone(before.object), position: {
+        x: position.x + velocity.x * seconds, y: position.y + velocity.y * seconds, z: position.z + velocity.z * seconds,
+      }, mode: 'extrapolate'};
+    }
+    const after = samples[rightIndex];
+    if (!after.object) return {...clone(before.object), mode: 'hold'};
+    const a = before.object.position;
+    const b = after.object.position;
+    if (Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) > this.teleportThreshold) return {...clone(after.object), mode: 'teleport'};
+    const ratio = (target - before.tick) / (after.tick - before.tick);
+    const lerp = (x, y) => Math.round(x + (y - x) * ratio);
+    return {...clone(after.object), position: {x: lerp(a.x, b.x), y: lerp(a.y, b.y), z: lerp(a.z, b.z)}, mode: 'interpolate'};
+  }
 }

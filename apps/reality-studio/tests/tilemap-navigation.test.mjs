@@ -8,7 +8,7 @@ import {
   setTile,paintTiles,paintRect,floodFill,compileTileMapProjection,compileCollisionShapes,compileNavigationGrid,worldToCell,cellToWorld,
   findPath,smoothPath,pathWorldPoints,collectDynamicObstacles,compileSceneNavigation,navigationReceipt
 } from '../src/tilemap-navigation.mjs';
-import {UnifiedManufacturingSession,validateUnifiedProject} from '../src/scene-studio.mjs';
+import {sealUnifiedProject,UnifiedManufacturingSession,validateUnifiedProject} from '../src/scene-studio.mjs';
 import {sceneProjectionToVSRDisplayState} from '../src/gpu-studio.mjs';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const project=()=>JSON.parse(fs.readFileSync(path.join(root,'examples','冰境试炼.unified-project.json'),'utf8'));
@@ -26,12 +26,70 @@ test('frost trial map validates with four layers',()=>{const t=generateFrostTria
 test('projection merges adjacent tiles into fewer rectangles',()=>{const t=generateFrostTrialTileMap(),p=compileTileMapProjection(t);const nonzero=t.layers.filter(l=>l.kind==='visual').flatMap(l=>l.cells).filter(Boolean).length;assert.ok(p.rects.length<nonzero/3);assert.match(p.projection_root,/^[a-f0-9]{64}$/)});
 test('collision compiler merges walls',()=>{const c=compileCollisionShapes(generateFrostTrialTileMap());assert.ok(c.shapes.length>0);assert.ok(c.shapes.length<100);assert.equal(c.shapes.every(s=>s.kind==='box'),true)});
 test('navigation grid marks border wall blocked',()=>{const t=generateFrostTrialTileMap(),g=compileNavigationGrid(t);assert.equal(g.walkable[0],0);assert.equal(g.walkable[1+t.width],1);assert.match(g.navigation_root,/^[a-f0-9]{64}$/)});
+test('a collision-only wall blocks routing until a gate opens',()=>{
+  const map=paintRect(createTileMap({width:4,height:3}),{layerId:'layer:collision',x0:1,y0:0,x1:1,y1:2,tileId:2});
+  const start={x:0,y:1},end={x:3,y:1};
+  assert.equal(compileCollisionShapes(map).shapes.length,1);
+  const closed=compileNavigationGrid(map,{allowDiagonal:true});
+  assert.deepEqual(closed.walkable,[1,0,1,1,1,0,1,1,1,0,1,1]);
+  assert.equal(findPath(closed,start,end).status,'unreachable');
+  const opened=compileNavigationGrid(setTile(map,{layerId:'layer:collision',x:1,y:1,tileId:0}),{allowDiagonal:true});
+  const route=findPath(opened,start,end);
+  assert.equal(route.status,'ok');
+  assert.ok(route.cells.some(cell=>cell.x===1&&cell.y===1));
+  assert.notEqual(opened.navigation_root,closed.navigation_root);
+});
 test('world cell conversion is stable',()=>{const t=generateFrostTrialTileMap(),c=worldToCell(t,72,272),w=cellToWorld(t,c.x,c.y);assert.deepEqual(w,{x:72,y:272})});
 test('A star finds route around ruins',()=>{const t=generateFrostTrialTileMap(),g=compileNavigationGrid(t),p=findPath(g,worldToCell(t,72,272),worldToCell(t,568,224));assert.equal(p.status,'ok');assert.ok(p.cells.length>25);assert.ok(p.visited>0)});
 test('path finding is deterministic',()=>{const t=generateFrostTrialTileMap(),g=compileNavigationGrid(t),s=worldToCell(t,72,272),e=worldToCell(t,568,224),a=findPath(g,s,e),b=findPath(g,s,e);assert.equal(a.path_root,b.path_root);assert.deepEqual(a.cells,b.cells)});
+test('diagonal search finds the cheapest route even on unit-cost terrain',()=>{
+  const grid={width:3,height:3,allow_diagonal:true,navigation_root:'weighted-grid',
+    walkable:[1,1,1,1,1,1,0,1,1],costs:[1,1,1,1,3,3,1,1,1]};
+  const start={x:0,y:0},end={x:2,y:2};
+  const diagonal=findPath(grid,start,end);
+  assert.equal(diagonal.cost,54);
+  assert.deepEqual(diagonal.cells,[start,{x:1,y:0},{x:1,y:1},end]);
+  assert.equal(findPath(grid,start,end,{allowDiagonal:false}).cost,60);
+});
 test('path smoothing removes unnecessary turns',()=>{const t=generateFrostTrialTileMap(),g=compileNavigationGrid(t),a=findPath(g,worldToCell(t,72,272),worldToCell(t,568,224)),b=smoothPath(g,a);assert.equal(b.status,'ok');assert.ok(b.cells.length<a.cells.length);assert.equal(b.original_cell_count,a.cells.length)});
+test('path smoothing preserves clearance at corners and through crossed cells',()=>{
+  const tilemap=setTile(createTileMap({width:3,height:3}),{layerId:'layer:navigation',x:1,y:0,tileId:2});
+  const grid=compileNavigationGrid(tilemap,{allowDiagonal:true});
+  const start={x:0,y:0};
+  for(const end of [{x:2,y:1},{x:2,y:2}]){
+    const route=findPath(grid,start,end);
+    assert.equal(route.status,'ok');
+    const smoothed=smoothPath(grid,route);
+    assert.ok(smoothed.cells.length>2,JSON.stringify(smoothed.cells));
+    assert.equal(smoothed.cost,route.cost);
+    assert.deepEqual(smoothed.cells[0],start);
+    assert.deepEqual(smoothed.cells.at(-1),end);
+  }
+});
+test('path smoothing keeps a cheaper detour around expensive terrain',()=>{
+  const tilemap=setTile(createTileMap({width:5,height:3}),{layerId:'layer:navigation',x:2,y:1,tileId:5});
+  const grid=compileNavigationGrid(tilemap,{allowDiagonal:true});
+  const route=findPath(grid,{x:0,y:1},{x:4,y:1});
+  const smoothed=smoothPath(grid,route);
+  assert.equal(route.status,'ok');
+  assert.ok(smoothed.cells.length>2);
+  assert.ok(smoothed.cells.length<route.cells.length);
+  assert.equal(smoothed.cost,route.cost);
+  assert.equal(smoothPath(grid,smoothed).path_root,smoothed.path_root);
+});
 test('unreachable map returns explicit status',()=>{let t=createTileMap({width:5,height:5});t=paintRect(t,{layerId:'layer:navigation',x0:0,y0:0,x1:4,y1:4,tileId:2});const g=compileNavigationGrid(t),p=findPath(g,{x:1,y:1},{x:3,y:3});assert.equal(p.status,'unreachable');assert.equal(p.cells.length,0)});
 test('dynamic obstacle blocks navigation cells',()=>{const t=createTileMap({width:10,height:10}),a=compileNavigationGrid(t),b=compileNavigationGrid(t,{dynamicObstacles:[{obstacle_id:'crate',x:32,y:32,width:32,height:32}]});assert.ok(a.walkable.filter(Boolean).length>b.walkable.filter(Boolean).length);assert.equal(b.dynamic_obstacles[0].obstacle_id,'crate')});
+test('dynamic obstacles outside the map do not leave phantom blocked border cells',()=>{
+  const tilemap=createTileMap({width:3,height:3,cellSize:10,origin:{x:-10,y:20}});
+  const grid=compileNavigationGrid(tilemap,{dynamicObstacles:[
+    {obstacle_id:'west',x:-30,y:20,width:20,height:10},
+    {obstacle_id:'east',x:20,y:20,width:10,height:10},
+    {obstacle_id:'corner',x:19.5,y:39.5,width:1,height:1},
+    {obstacle_id:'empty',x:10,y:20,width:0,height:10},
+  ]});
+  assert.deepEqual(grid.dynamic_obstacles.map(item=>item.cells),[0,0,2,0]);
+  assert.deepEqual(grid.walkable,[1,1,1,1,1,0,1,1,0]);
+});
 test('scene dynamic obstacles respect explicit opt out',()=>{const scene={nodes:[{node_id:'a',visible:true,transform:{x:30,y:30},components:{collider:{kind:'box',width:16,height:16}}},{node_id:'b',visible:true,transform:{x:60,y:30},components:{collider:{kind:'box',width:16,height:16},navigation_obstacle:false}}]};const o=collectDynamicObstacles(scene);assert.equal(o.length,1);assert.equal(o[0].node_id,'a')});
 test('compile scene navigation binds collision and grid',()=>{const p=project(),scene=p.scenes[0],n=compileSceneNavigation(scene,{excludeNodeIds:['node:player','node:navigation-scout']});assert.ok(n.collision.shapes.length);assert.equal(n.grid.tilemap_id,scene.tilemaps[0].tilemap_id)});
 test('world path points bind cell centers',()=>{const t=generateFrostTrialTileMap(),g=compileNavigationGrid(t),p=smoothPath(g,findPath(g,{x:2,y:2},{x:5,y:5})),w=pathWorldPoints(t,p);assert.equal(w.length,p.cells.length);assert.equal(Number.isInteger(w[0].x),true)});
@@ -43,6 +101,76 @@ test('session tile edit supports undo redo',()=>{const s=new UnifiedManufacturin
 test('session path query creates evidence receipt',()=>{const s=new UnifiedManufacturingSession(project()),q=s.queryPath({start:{x:72,y:272},end:{x:568,y:224},excludeNodeIds:['node:player','node:door']});assert.equal(q.path.status,'ok');assert.ok(q.path.world_points.length);assert.equal(q.receipt.paths[0].path_root,q.path.path_root)});
 test('navigation agent advances during runtime step',()=>{const s=new UnifiedManufacturingSession(project()),a={...s.inspect().navigation.positions['node:navigation-scout']};s.step({});const b=s.inspect().navigation.positions['node:navigation-scout'];assert.ok(a.x!==b.x||a.y!==b.y);assert.equal(['moving','arrived'].includes(b.status),true)});
 test('navigation target can be replaced and cleared',()=>{const s=new UnifiedManufacturingSession(project());s.setNavigationTarget({nodeId:'node:navigation-scout',x:200,y:200,speedMilli:4000});assert.equal(s.inspect().navigation.targets['node:navigation-scout'].x,200);s.clearNavigationTarget('node:navigation-scout');assert.equal(s.inspect().navigation.targets['node:navigation-scout'],undefined)});
+test('an agent follows the active tilemap and waits at a safe endpoint for a blocked target',()=>{
+  const authored=project(),scene=authored.scenes[0],nodeId='node:navigation-scout';
+  const primary=createTileMap({tilemapId:'tilemap:primary',width:3,height:3,cellSize:10});
+  const active=setTile(createTileMap({tilemapId:'tilemap:active',width:3,height:3,cellSize:10,origin:{x:100,y:0}}),
+    {layerId:'layer:navigation',x:2,y:1,tileId:2});
+  scene.tilemaps=[primary,active];
+  authored.editor.active_tilemap_id=active.tilemap_id;
+  for(const node of scene.nodes)node.components.navigation_obstacle=false;
+  const scout=scene.nodes.find(node=>node.node_id===nodeId);
+  Object.assign(scout.transform,{x:105,y:15});
+  const session=new UnifiedManufacturingSession(sealUnifiedProject(authored));
+  const destination={x:121,y:15};
+  session.setNavigationTarget({nodeId,...destination,speedMilli:10_000});
+  for(let i=0;i<4;i++)session.stepNavigation();
+  const blocked=session.navigation.positions[nodeId];
+  assert.deepEqual({x:blocked.x,y:blocked.y,status:blocked.status},{x:115,y:15,status:'blocked'});
+  assert.equal(session.navigation.targets[nodeId].x,destination.x);
+  assert.equal(session.navigation.queries,1);
+  const manifest=session.exportArtifacts().tilemap_navigation_manifest;
+  for(const part of [manifest.tilemap,manifest.navigation_grid,manifest.collision,manifest.receipt]){
+    assert.equal(part.tilemap_id,active.tilemap_id);
+  }
+
+  session.editTile({layerId:'layer:navigation',x:2,y:1,tileId:0});
+  for(let i=0;i<4;i++)session.stepNavigation();
+  const arrived=session.navigation.positions[nodeId];
+  assert.deepEqual({x:arrived.x,y:arrived.y,status:arrived.status},{...destination,status:'arrived'});
+  assert.equal(session.navigation.targets[nodeId],undefined);
+  assert.equal(session.navigation.queries,2);
+  session.setNavigationTarget({nodeId,x:122,y:15,speedMilli:1000});
+  session.stepNavigation();
+  assert.deepEqual(session.navigation.positions[nodeId],{x:122,y:15,status:'arrived',speed_milli:1000});
+});
+test('moving an obstacle replans an active route only when its occupied cells change',()=>{
+  const authored=project(),scene=authored.scenes[0],scoutId='node:navigation-scout',obstacleId='node:door';
+  const tilemap=createTileMap({width:6,height:3,cellSize:10,origin:{x:0,y:0}});
+  scene.tilemaps=[tilemap];
+  authored.editor.active_tilemap_id=tilemap.tilemap_id;
+  for(const node of scene.nodes)node.components.navigation_obstacle=false;
+  const scout=scene.nodes.find(node=>node.node_id===scoutId);
+  const obstacle=scene.nodes.find(node=>node.node_id===obstacleId);
+  Object.assign(scout.transform,{x:5,y:15});
+  Object.assign(obstacle.transform,{x:105,y:15});
+  Object.assign(obstacle.components,{navigation_obstacle:true,collider:{kind:'box',width:6,height:6}});
+  const session=new UnifiedManufacturingSession(sealUnifiedProject(authored));
+  session.setNavigationTarget({nodeId:scoutId,x:55,y:15,speedMilli:5_000});
+  session.stepNavigation();
+  const initial=session.navigation.targets[scoutId].path_id;
+  assert.equal(session.navigation.queries,1);
+
+  session.moveNode(obstacleId,{x:25,y:15,snap:false});
+  session.stepNavigation();
+  const changed=session.navigation.targets[scoutId].path_id;
+  assert.notEqual(changed,initial);
+  assert.equal(session.navigation.paths[initial],undefined);
+  assert.equal(session.navigation.queries,2);
+  session.moveNode(obstacleId,{x:26,y:15,snap:false});
+  for(let i=0;i<3;i++){
+    session.stepNavigation();
+    const {x,y}=session.navigation.positions[scoutId];
+    assert.ok(x<20||x>=30||y<10||y>=20);
+  }
+  assert.equal(session.navigation.queries,2);
+
+  session.moveNode(obstacleId,{x:105,y:15,snap:false});
+  for(let i=0;i<20;i++)session.stepNavigation();
+  assert.deepEqual(session.navigation.positions[scoutId],{x:55,y:15,status:'arrived',speed_milli:5000});
+  assert.equal(session.navigation.queries,3);
+  assert.equal(session.navigation.paths[changed],undefined);
+});
 test('reset restores navigation agent start',()=>{const s=new UnifiedManufacturingSession(project()),start={...s.inspect().navigation.positions['node:navigation-scout']};for(let i=0;i<10;i++)s.step({});s.reset();assert.equal(s.inspect().navigation.positions['node:navigation-scout'].x,start.x);assert.equal(s.inspect().navigation.positions['node:navigation-scout'].y,start.y)});
 test('export includes tilemap navigation manifest',()=>{const s=new UnifiedManufacturingSession(project()),e=s.exportArtifacts();assert.ok(e.tilemap_navigation_manifest.manifest_root);assert.equal(e.tilemap_navigation_manifest.tilemap.format,TILEMAP_FORMAT);assert.ok(e.build_plan.files.includes('tilemap-navigation.manifest.json'))});
 test('GPU display state contains batched tilemap items',()=>{const s=new UnifiedManufacturingSession(project()),d=sceneProjectionToVSRDisplayState(s.project,s.inspect().scene.projection);assert.ok(d.items.some(i=>i.tags?.includes('tilemap')));assert.ok(d.items.length>10)});

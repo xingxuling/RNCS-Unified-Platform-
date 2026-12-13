@@ -44,3 +44,122 @@ test('unified project includes valid spatial workspace',()=>{const p=project(),v
 test('unified session exposes spatial inspection',()=>{const s=new UnifiedManufacturingSession(project()),i=s.inspect();assert.equal(i.spatial.validation.valid,true);assert.equal(i.spatial.snapshot.bodies.length,4);assert.equal(i.spatial.frame.verified,true)});
 test('unified session spatial body edit enters project history',()=>{const s=new UnifiedManufacturingSession(project()),root=s.project.project_root;s.spatialAddBody({id:'body:history',shape:'box'});assert.notEqual(s.project.project_root,root);assert.ok(s.inspect().project_full.spatial3d.worlds[s.project.spatial3d.active_world_id].bodies.some(b=>b.id==='body:history'));s.undo();assert.equal(s.inspect().project_full.spatial3d.worlds[s.project.spatial3d.active_world_id].bodies.some(b=>b.id==='body:history'),false)});
 test('unified export contains spatial artifacts',()=>{const s=new UnifiedManufacturingSession(project()),e=s.exportArtifacts();for(const k of ['spatial_workspace','spatial_world','spatial_snapshot','spatial_scene','spatial_frame_plan','spatial_causal_delta','spatial_runtime_manifest'])assert.ok(e[k]);assert.ok(e.build_plan.files.includes('spatial-runtime.manifest.json'))});
+test('invalid hinge limits preserve the Studio joint and workspace root', () => {
+  const session = new SpatialStudioSession(createDefaultSpatialWorkspace());
+  session.addJoint({id: 'joint:limited', bodyA: 'avatar', bodyB: 'crate-a', type: 'hinge'});
+  const previous = structuredClone(session.config.joints.find(joint => joint.id === 'joint:limited'));
+  const root = session.workspace.workspace_root;
+  assert.throws(() => session.patchJoint('joint:limited', {lowerAngleDeg: previous.upperAngleDeg + 1}), {code: 'SPATIAL_HINGE_LIMITS_INVALID'});
+  assert.deepEqual(session.config.joints.find(joint => joint.id === 'joint:limited'), previous);
+  assert.equal(session.workspace.workspace_root, root);
+  session.patchJoint('joint:limited', {lowerAngleDeg: -12000, upperAngleDeg: 34000});
+  assert.equal(session.config.joints.find(joint => joint.id === 'joint:limited').lowerAngleDeg, -12000);
+});
+
+test('rejected spatial world edits preserve the Studio draft and running world', () => {
+  const session = new UnifiedManufacturingSession(project());
+  session.spatialAddJoint({id:'joint:atomic',bodyA:'avatar',bodyB:'crate-a'});
+  session.spatial.step();
+  const previous = {
+    project:structuredClone(session.project),
+    world:session.spatial.world,
+    inspection:session.spatial.inspect(),
+    history:session.history_index,
+  };
+  const rejected = [
+    [() => session.spatialPatchBody('crate-a',{inertiaQ:{x:0,y:5000000,z:5000000}}), /inertiaQ/],
+    [() => session.spatialPatchFixture('crate-a','crate-a:shape',{shape:{type:'sphere',radius:0}}), /radius/],
+    [() => session.spatialPatchJoint('joint:atomic',{bodyB:'missing'}), /references missing body/],
+    [() => session.spatialAddBody({id:'body:malformed',shape:'sphere',radius:0}), /radius/],
+  ];
+  for (const [operation, diagnostic] of rejected) {
+    assert.throws(operation, diagnostic);
+    assert.deepEqual(session.project, previous.project);
+    assert.equal(session.spatial.world, previous.world);
+    assert.deepEqual(session.spatial.inspect(), previous.inspection);
+    assert.equal(session.history_index, previous.history);
+  }
+  const inertiaQ={x:13000000,y:10000000,z:5000000};
+  const retry=session.spatialPatchBody('crate-a',{inertiaQ});
+  assert.deepEqual(retry.spatial.snapshot.bodies.find(body=>body.id==='crate-a').inertiaQ,inertiaQ);
+  assert.equal(retry.spatial.snapshot.tick,0);
+  assert.ok(retry.spatial.frame.verified);
+  assert.notEqual(session.project.project_root,previous.project.project_root);
+});
+
+
+test('Studio can compare replay branches at a sampled tick without moving the live world', () => {
+  const studio = new SpatialStudioSession(createDefaultSpatialWorkspace());
+  const live = studio.lastSnapshot.stateRoot;
+  const parent = studio.createReplayBundle({ticks:4,checkpointEvery:3});
+  const branch = studio.createReplayBranch(parent, {fromTick:2,ticks:2,commands:[{
+    id:'studio:turn-replay',tick:3,type:'move-character',characterId:'subject:player',
+    direction:{x:0,y:0,z:1_000_000},speedQ:1_000_000,
+  }]});
+  assert.equal(studio.compareReplayBranches(parent, branch, {atTick:2}).same_state, true);
+  const difference = studio.compareReplayBranches(parent, branch, {atTick:4});
+  assert.equal(difference.same_state, false);
+  assert.equal(difference.tick, 4);
+  assert.equal(studio.lastSnapshot.stateRoot, live);
+});
+
+
+test('Studio adds static and kinematic bodies through the normal authoring path', () => {
+  const studio = new SpatialStudioSession(createDefaultSpatialWorkspace());
+  for (const [index, kind] of ['static','kinematic'].entries()) {
+    const id = `studio:test-${kind}`;
+    const result = studio.addBody({id,kind,position:{x:8000+2000*index,y:1000,z:0}});
+    const authored = studio.config.bodies.find(body => body.id === id);
+    assert.equal(authored.kind, kind);
+    assert.equal(Object.hasOwn(authored, 'massQ'), false);
+    assert.equal(result.snapshot.bodies.find(body => body.id === id).inverseMassQ, 0);
+    assert.equal(result.frame.verified, true);
+  }
+});
+
+test('Studio records successful applied commands, preserving duplicate input order and a reset boundary', () => {
+  const studio = new SpatialStudioSession(createDefaultSpatialWorkspace());
+  const initial = studio.step().snapshot;
+  const started = studio.startReplayRecording({label:'场景走查',checkpointEvery:10});
+  assert.equal(started.first_tick,1);
+  assert.throws(()=>studio.startReplayRecording(),{code:'SPATIAL_REPLAY_RECORDING_ALREADY_OPEN'});
+  assert.throws(()=>studio.finishReplayRecording(started.recording_id),{code:'SPATIAL_REPLAY_RECORDING_EMPTY'});
+  const velocity = x => ({id:'reused',type:'set-velocity',bodyId:'orb',velocity:{x,y:0,z:0}});
+  const first = studio.step({commands:[velocity(100),velocity(300),{...velocity(200),id:'unapplied',tick:99}]}).snapshot;
+  assert.throws(()=>studio.step({commands:[velocity(Infinity)]}),/must be finite/);
+  assert.equal(studio.replayRecordingInfo().last_tick,2);
+  const final = studio.command(velocity(-400)).snapshot;
+  studio.setCamera({width:360,height:200});
+  const interrupted = studio.reset();
+  assert.equal(interrupted.replay_recording.interruption,'runtime-reset');
+  studio.step();
+  const archive = studio.finishReplayRecording(started.recording_id);
+  assert.equal(archive.initial_snapshot.stateRoot,initial.stateRoot);
+  assert.equal(archive.final_snapshot.stateRoot,final.stateRoot);
+  assert.equal(archive.metadata.label,'场景走查');
+  assert.equal(archive.metadata.interruption,'runtime-reset');
+  assert.deepEqual(archive.metadata.recorded_state_roots,[initial.stateRoot,first.stateRoot,final.stateRoot]);
+  assert.deepEqual(archive.metadata.source_command_ids,['reused','reused','reused']);
+  assert.deepEqual(archive.commands.map(command=>command.velocity.x),[100,300,-400]);
+  assert.equal(new Set(archive.commands.map(command=>command.id)).size,3);
+  assert.equal(archive.projection_options.width,960);
+  const sampled = verifySpatialReplayBundle(archive,{sampleTick:2});
+  assert.equal(sampled.deterministic,true,sampled.errors.join(','));
+  assert.equal(sampled.sample.state_root,first.stateRoot);
+  assert.equal(studio.replayRecordingInfo(),null);
+  const next = studio.startReplayRecording();
+  assert.deepEqual(studio.cancelReplayRecording(next.recording_id),{recording_id:next.recording_id,cancelled:true});
+});
+
+test('a unified project undo preserves the completed part of a spatial recording', () => {
+  const studio = new UnifiedManufacturingSession(project());
+  studio.spatialAddBody({id:'recording:history-probe'});
+  const started = studio.spatial.startReplayRecording();
+  const recorded = studio.spatialStep().spatial.snapshot;
+  const undone = studio.undo();
+  assert.equal(undone.spatial.replay_recording.interruption,'history-change');
+  assert.equal(undone.spatial.snapshot.tick,0);
+  const archive = studio.spatial.finishReplayRecording(started.recording_id);
+  assert.equal(archive.final_snapshot.stateRoot,recorded.stateRoot);
+  assert.equal(verifySpatialReplayBundle(archive).deterministic,true);
+});

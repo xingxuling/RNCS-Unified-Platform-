@@ -6,6 +6,7 @@ import {
   createWorldBodyIR,
   quaternionFromEulerMilliDegrees,
   quaternionToEulerMilliDegrees,
+  rsrBodySettings,
   semanticHash,
   verifyWorldBodyIR,
 } from '@taowind/world-body-ir';
@@ -18,6 +19,26 @@ export const WORLD_BODY_CODEGEN_MANIFEST_FORMAT = 'taowind.world-body-codegen-ma
 const DEFAULT_ROTATION = Object.freeze({ x: 0, y: 0, z: 0 });
 const DEFAULT_POSITION = Object.freeze({ x: 0, y: 0, z: 0 });
 const DEFAULT_SCALE = Object.freeze({ x: 1_000_000, y: 1_000_000, z: 1_000_000, scale: 1_000_000 });
+const RSR_WORLD_COLLECTIONS = ['joints', 'materials', 'characters', 'listeners'];
+const DEFAULT_GRAVITY = Object.freeze({ x: 0, y: -9810, z: 0 });
+const DEFAULT_FLOOR_Y = -100_000;
+
+function rsrWorldCollections(world) {
+  return Object.fromEntries(RSR_WORLD_COLLECTIONS.filter(field => world[field] !== undefined).map(field => [field, world[field]]));
+}
+
+function declarationWorldSettings(world, includeSpatialDefaults) {
+  const solver = world.solver ?? {};
+  return {
+    gravityMmPerSecondSquared: world.gravityMmPerSecondSquared ?? DEFAULT_GRAVITY,
+    floorY: world.floorY ?? DEFAULT_FLOOR_Y,
+    velocityIterations: solver.velocityIterations ?? 6,
+    positionIterations: solver.positionIterations ?? 4,
+    maxSubsteps: solver.maxSubsteps ?? 16,
+    ...(includeSpatialDefaults || solver.broadPhaseCellSize !== undefined ? {broadPhaseCellSize: solver.broadPhaseCellSize ?? 4000} : {}),
+    ...(includeSpatialDefaults || solver.contactPersistenceDistance !== undefined ? {contactPersistenceDistance: solver.contactPersistenceDistance ?? 12} : {}),
+  };
+}
 
 function requireDeclaration(declaration) {
   if (!declaration || declaration.format !== WORLD_DECLARATION_FORMAT) throw Object.assign(new Error('WORLD_BODY_DECLARATION_FORMAT_INVALID'), { code: 'WORLD_BODY_DECLARATION_FORMAT_INVALID' });
@@ -35,14 +56,18 @@ function fixtureFromDeclaration(fixture) {
     id: fixture.id,
     shape: fixture.shape,
     ...(fixture.localPositionMm === undefined ? {} : { localPositionMm: fixture.localPositionMm }),
+    ...(fixture.materialId === undefined ? {} : {materialId: fixture.materialId}),
     ...(fixture.sensor === undefined ? {} : { sensor: fixture.sensor }),
     ...(fixture.bodyZone === undefined ? {} : { bodyZone: fixture.bodyZone }),
     ...(fixture.collisionFilter === undefined ? {} : { collisionFilter: fixture.collisionFilter }),
+    ...(fixture.oneWay === undefined ? {} : { oneWay: fixture.oneWay }),
   });
 }
 
 function physicalBody(entity) {
   if (!entity.physical) return null;
+  const massQ = entity.physical.massQ;
+  const massGrams = Number.isSafeInteger(massQ) && massQ > 0 ? Math.max(1, Math.round(massQ / 1000)) : 0;
   return canonicalClone({
     id: entity.physical.bodyId ?? `body:${entity.id}`,
     entityId: entity.id,
@@ -53,7 +78,10 @@ function physicalBody(entity) {
     },
     ...(entity.physical.linearVelocityMmPerSecond === undefined ? {} : { linearVelocityMmPerSecond: entity.physical.linearVelocityMmPerSecond }),
     ...(entity.physical.angularVelocityMilliDegPerSecond === undefined ? {} : { angularVelocityMilliDegPerSecond: entity.physical.angularVelocityMilliDegPerSecond }),
-    massGrams: entity.physical.massGrams ?? 0,
+    massGrams: entity.physical.massGrams ?? massGrams,
+    ...(massQ === undefined ? {} : {massQ}),
+    ...rsrBodySettings(entity.physical),
+    ...(entity.physical.fixedRotation === undefined ? {} : { fixedRotation: entity.physical.fixedRotation }),
     fixtures: (entity.physical.fixtures ?? []).map(fixtureFromDeclaration),
     ...(entity.physical.tags === undefined ? {} : { tags: entity.physical.tags }),
   });
@@ -107,7 +135,7 @@ function bodyMap(entity, physical, visual, temporal) {
   });
 }
 
-export function compileWorldDeclaration(declaration) {
+function compileDeclaration(declaration, includeWorldSettings) {
   requireDeclaration(declaration);
   const physicalBodies = [];
   const visualBodies = [];
@@ -148,7 +176,11 @@ export function compileWorldDeclaration(declaration) {
       ...(world.proposalRoot === undefined ? {} : { proposalRoot: world.proposalRoot }),
       ...(world.commitRoot === undefined ? {} : { commitRoot: world.commitRoot }),
     },
-    physicalBodyState: { bodies: physicalBodies },
+    physicalBodyState: {
+      bodies: physicalBodies,
+      ...rsrWorldCollections(declaration),
+      ...(includeWorldSettings ? {worldSettings: declarationWorldSettings(world, true)} : {}),
+    },
     visualBodyState: { bodies: visualBodies },
     temporalPresentationState: { clock: { tick: world.tick, tickHz: world.tickHz }, policies },
     assetState: { assets: declaration.assets ?? [] },
@@ -165,17 +197,62 @@ export function compileWorldDeclaration(declaration) {
       declarationVersion: declaration.declarationVersion,
       world: declaration.world,
       worldBodyRoot: ir.roots.worldBodyRoot,
-      gravityMmPerSecondSquared: declaration.world.gravityMmPerSecondSquared ?? { x: 0, y: -9810, z: 0 },
-      floorY: declaration.world.floorY ?? -100_000,
+      gravityMmPerSecondSquared: world.gravityMmPerSecondSquared ?? DEFAULT_GRAVITY,
+      floorY: world.floorY ?? DEFAULT_FLOOR_Y,
     }),
     ir,
   };
 }
 
-function rsrShape(shape) {
+export function compileWorldDeclaration(declaration) {
+  return compileDeclaration(declaration, true);
+}
+
+export function verifyWorldDeclarationCompilation(declaration, compilation) {
+  try {
+    const {ir, semanticDeclarationRoot} = compilation;
+    if (!verifyWorldBodyIR(ir).ok) return false;
+    const expected = compileDeclaration(declaration, ir.physicalBodyState.worldSettings !== undefined);
+    return semanticDeclarationRoot === expected.semanticDeclarationRoot && ir.roots.worldBodyRoot === expected.ir.roots.worldBodyRoot;
+  } catch {
+    return false;
+  }
+}
+
+export function compileRsrFixtureShape(shape) {
   if (shape.type === 'sphere') return { type: 'sphere', radius: shape.radiusMm };
   if (shape.type === 'capsule') return { type: 'capsule', radius: shape.radiusMm, halfHeight: shape.halfHeightMm };
-  return { type: 'box', halfExtents: shape.halfExtentsMm };
+  if (shape.type === 'box') return { type: 'box', halfExtents: shape.halfExtentsMm };
+  if (shape.type === 'convex') return {type: 'convex', vertices: shape.verticesMm, indices: shape.indices};
+  if (shape.type === 'heightfield') return {type: 'heightfield', columns: shape.columns, rows: shape.rows, sampleSpacing: shape.sampleSpacingMm, heights: shape.heightsMm};
+  throw new Error(`WORLD_BODY_RSR_SHAPE_UNSUPPORTED:${String(shape.type)}`);
+}
+
+export function compileRsrFixture(fixture) {
+  const rule = fixture.oneWay;
+  return {
+    id: fixture.id,
+    shape: compileRsrFixtureShape(fixture.shape),
+    ...(fixture.localPositionMm === undefined ? {} : {localPosition: fixture.localPositionMm}),
+    ...(fixture.materialId === undefined ? {} : {materialId: fixture.materialId}),
+    ...(fixture.sensor === undefined ? {} : {sensor: fixture.sensor}),
+    ...(fixture.collisionFilter === undefined ? {} : {categoryBits: fixture.collisionFilter.categoryBits, maskBits: fixture.collisionFilter.maskBits}),
+    ...(fixture.bodyZone === undefined ? {} : {bodyZone: fixture.bodyZone}),
+    ...(rule === undefined ? {} : {oneWay: {
+      ...(rule.normal === undefined ? {} : {normal: rule.normal}),
+      ...(rule.minApproachSpeedMmPerSecond === undefined ? {} : {minApproachSpeed: rule.minApproachSpeedMmPerSecond}),
+      ...(rule.skinMm === undefined ? {} : {skin: rule.skinMm}),
+    }}),
+  };
+}
+
+export function resolveRsrWorldSettings(ir, legacyWorld) {
+  const authored = ir.physicalBodyState.worldSettings;
+  const {gravityMmPerSecondSquared: gravity, ...solver} = {
+    ...declarationWorldSettings(authored ? {} : legacyWorld ?? {}, false),
+    ...authored,
+  };
+  return {stepHz: ir.temporalPresentationState.clock.tickHz, gravity, ...solver};
 }
 
 export function compileRsrWorldConfig(compilation, declaration) {
@@ -183,12 +260,8 @@ export function compileRsrWorldConfig(compilation, declaration) {
   return canonicalClone({
     format: 'rsr.spatial-embodiment-world.v0.6',
     worldId: ir.worldId,
-    stepHz: ir.temporalPresentationState.clock.tickHz,
-    gravity: declaration.world.gravityMmPerSecondSquared ?? { x: 0, y: -9810, z: 0 },
-    floorY: declaration.world.floorY ?? -100_000,
-    velocityIterations: declaration.world.solver?.velocityIterations ?? 6,
-    positionIterations: declaration.world.solver?.positionIterations ?? 4,
-    maxSubsteps: declaration.world.solver?.maxSubsteps ?? 16,
+    ...resolveRsrWorldSettings(ir, declaration?.world),
+    ...rsrWorldCollections(ir.physicalBodyState),
     bodies: ir.physicalBodyState.bodies.map(body => ({
       id: body.id,
       kind: body.kind,
@@ -196,18 +269,10 @@ export function compileRsrWorldConfig(compilation, declaration) {
       rotationDeg: quaternionToEulerMilliDegrees(body.transform.rotation),
       ...(body.linearVelocityMmPerSecond === undefined ? {} : { velocity: body.linearVelocityMmPerSecond }),
       ...(body.angularVelocityMilliDegPerSecond === undefined ? {} : { angularVelocityDeg: body.angularVelocityMilliDegPerSecond }),
-      ...(body.kind !== 'dynamic' ? {} : { massQ: Math.round(body.massGrams * 1_000_000 / 1000) }),
-      fixtures: body.fixtures.map(fixture => ({
-        id: fixture.id,
-        shape: rsrShape(fixture.shape),
-        ...(fixture.localPositionMm === undefined ? {} : { localPosition: fixture.localPositionMm }),
-        ...(fixture.sensor === undefined ? {} : { sensor: fixture.sensor }),
-        ...(fixture.collisionFilter === undefined ? {} : {
-          categoryBits: fixture.collisionFilter.categoryBits,
-          maskBits: fixture.collisionFilter.maskBits,
-        }),
-        ...(fixture.bodyZone === undefined ? {} : { bodyZone: fixture.bodyZone }),
-      })),
+      ...(body.kind !== 'dynamic' && body.massQ === undefined ? {} : {massQ: body.massQ ?? body.massGrams * 1000}),
+      ...rsrBodySettings(body),
+      ...(body.fixedRotation === undefined ? {} : { fixedRotation: body.fixedRotation }),
+      fixtures: body.fixtures.map(compileRsrFixture),
       ...(body.tags === undefined ? {} : { tags: body.tags }),
       data: {
         worldBodyEntityId: body.entityId,
@@ -349,6 +414,8 @@ function generatedProofReceiptTemplate(ir, artifactPaths) {
 }
 
 function generatedExecutableTest(ir) {
+  const checkCollections = RSR_WORLD_COLLECTIONS.filter(field => ir.physicalBodyState[field]).map(field => `
+  assert.deepEqual(authority.${field}.map(({id}) => id).sort(), ${JSON.stringify(ir.physicalBodyState[field].map(item => item.id).sort())});`).join('');
   return `// Generated by @taowind/world-body-codegen ${WORLD_BODY_CODEGEN_VERSION}. Do not hand-edit.
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -373,7 +440,7 @@ test('generated specialization roots and rollback/network runtime close', () => 
   assert.equal(temporalRoot, expectedWorldBodyRoot);
   assert.equal(visualBindings.length, ${ir.bodyMaps.length});
   assert.equal(temporalBindings.length, ${ir.bodyMaps.length});
-  const authority = new SpatialEmbodimentWorld(rsrWorldConfig).snapshot();
+  const authority = new SpatialEmbodimentWorld(rsrWorldConfig).snapshot();${checkCollections}
   const frame = createAuthoritativeStateFrame(authority, { reason: 'generated-runtime-test' });
   const snapshot = createRollbackSnapshot(frame);
   const serialized = serializeNetworkSnapshot(frame);
@@ -396,7 +463,7 @@ function artifact(filePath, mediaType, content) {
 export function generateWorldBodyArtifacts(declaration) {
   const compilation = compileWorldDeclaration(declaration);
   const ir = compilation.ir;
-  const rsrConfig = compileRsrWorldConfig(compilation, declaration);
+  const rsrConfig = compileRsrWorldConfig(compilation);
   const bindings = visualBindings(ir);
   const temporal = temporalBindings(ir);
   const eventPlan = createWorldBodyEventDeliveryPlan(ir);
@@ -429,6 +496,10 @@ export function generateWorldBodyArtifacts(declaration) {
     metrics: {
       entityCount: ir.bodyMaps.length,
       physicalBodyCount: ir.physicalBodyState.bodies.length,
+      ...(ir.physicalBodyState.joints === undefined ? {} : {physicalJointCount: ir.physicalBodyState.joints.length}),
+      ...(ir.physicalBodyState.materials === undefined ? {} : {physicalMaterialCount: ir.physicalBodyState.materials.length}),
+      ...(ir.physicalBodyState.characters === undefined ? {} : {physicalCharacterCount: ir.physicalBodyState.characters.length}),
+      ...(ir.physicalBodyState.listeners === undefined ? {} : {physicalListenerCount: ir.physicalBodyState.listeners.length}),
       visualBodyCount: ir.visualBodyState.bodies.length,
       generatedBindingCount: bindings.length,
       eventRouteCount: ir.worldEventState.events.reduce((count, event) => count + event.routes.length, 0),
@@ -461,6 +532,7 @@ function stableIdentifiers(ir) {
     ir.worldId,
     ...ir.bodyMaps.flatMap(map => [map.entityId, map.physicalBodyRef, map.visualBodyRef, map.temporalPolicyRef]),
     ...ir.physicalBodyState.bodies.flatMap(body => [body.id, ...body.fixtures.map(fixture => fixture.id)]),
+    ...(ir.physicalBodyState.joints ?? []).map(joint => joint.id),
     ...ir.visualBodyState.bodies.flatMap(body => [body.id, ...body.nodes.flatMap(node => [node.id, node.assetRef, node.materialRef])]),
     ...ir.temporalPresentationState.policies.map(policy => policy.id),
     ...ir.assetState.assets.map(asset => asset.id),
@@ -474,7 +546,7 @@ export function measureCodeReduction(declarationSource, bundle) {
   if (typeof declarationSource !== 'string') throw new TypeError('WORLD_BODY_CODE_REDUCTION_SOURCE_REQUIRED');
   if (!verifyGeneratedArtifactBundle(bundle)) throw Object.assign(new Error('WORLD_BODY_CODEGEN_BUNDLE_INVALID'), { code: 'WORLD_BODY_CODEGEN_BUNDLE_INVALID' });
   const parsed = JSON.parse(declarationSource);
-  if (compileWorldDeclaration(parsed).semanticDeclarationRoot !== bundle.compilation.semanticDeclarationRoot) throw Object.assign(new Error('WORLD_BODY_CODE_REDUCTION_SOURCE_MISMATCH'), { code: 'WORLD_BODY_CODE_REDUCTION_SOURCE_MISMATCH' });
+  if (!verifyWorldDeclarationCompilation(parsed, bundle.compilation)) throw Object.assign(new Error('WORLD_BODY_CODE_REDUCTION_SOURCE_MISMATCH'), { code: 'WORLD_BODY_CODE_REDUCTION_SOURCE_MISMATCH' });
   const generatedSource = bundle.artifacts.map(item => item.content).join('\n');
   const identifiers = stableIdentifiers(bundle.ir);
   const declarationLines = nonBlankLineCount(declarationSource);
@@ -520,6 +592,9 @@ export function verifyGeneratedArtifactBundle(bundle) {
   if (!bundle || bundle.format !== 'taowind.world-body-codegen-bundle.v0.1') return false;
   if (!bundle.manifest || typeof bundle.manifest !== 'object') return false;
   if (!verifyWorldBodyIR(bundle.ir).ok || bundle.ir.roots.worldBodyRoot !== bundle.manifest.worldBodyRoot) return false;
+  if (bundle.compilation?.semanticDeclarationRoot !== bundle.manifest.semanticDeclarationRoot
+    || bundle.compilation?.ir?.roots?.worldBodyRoot !== bundle.manifest.worldBodyRoot
+    || !verifyWorldBodyIR(bundle.compilation.ir).ok) return false;
   const { manifestRoot, ...manifestBase } = bundle.manifest;
   if (semanticHash(manifestBase) !== manifestRoot) return false;
   if (!Array.isArray(bundle.artifacts) || !Array.isArray(bundle.manifest.artifacts)) return false;

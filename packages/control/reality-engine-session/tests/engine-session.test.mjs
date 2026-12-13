@@ -110,6 +110,71 @@ test('engine session rejects commit before authority and supports rollback', asy
   assert.equal(rollback.rollback_root.length, 64);
 });
 
+test('a commit starts the exact network compilation selected by simulation', async () => {
+  const fallback = { compilation_root: '7'.repeat(64) };
+  const selected = { compilation_root: '8'.repeat(64), world: { mode: 'simulated' } };
+  const expected = structuredClone(selected);
+  const starts = [];
+  const networkRuntime = {
+    createSessionFromCompilation({ sessionId, compilation }) {
+      starts.push(compilation);
+      return { sessionId, compilationRoot: compilation.compilation_root };
+    },
+  };
+  const create = () => {
+    const session = createRealityEngineSession({ realityId: 'reality:test-engine-session', networkCompilation: fallback, networkRuntime });
+    session.propose(proposalInput());
+    return session;
+  };
+
+  const session = create();
+  const simulation = session.simulate({ afterStateRoot: targetRoot, networkCompilation: selected });
+  selected.world.mode = 'edited';
+  selected.compilation_root = '9'.repeat(64);
+  session.authorize({ resolver: 'subject:test-root' });
+  const commit = await session.commit();
+  assert.deepEqual(starts, [expected]);
+  assert.equal(commit.network.compilation_root, simulation.network_compilation_root);
+  commit.snapshot.network.compilation_root = fallback.compilation_root;
+  assert.ok(verifyEngineSessionSnapshot(commit.snapshot).errors.includes('NETWORK_COMPILATION_ROOT_MISMATCH'));
+
+  const offline = create();
+  offline.simulate({ afterStateRoot: targetRoot, networkCompilation: null });
+  offline.authorize({ resolver: 'subject:test-root' });
+  assert.equal((await offline.commit()).network, null);
+  assert.equal(starts.length, 1);
+});
+
+test('a sealed commit fences concurrent commit and rollback while applying effects', async () => {
+  const session = createRealityEngineSession({ realityId: 'reality:test-engine-session', generationRoot: '6'.repeat(64) });
+  session.propose(proposalInput('6'.repeat(64)));
+  session.simulate({ afterStateRoot: targetRoot });
+  session.authorize({ resolver: 'subject:test-root' });
+
+  let releaseApply;
+  const gate = new Promise(resolve => { releaseApply = resolve; });
+  let applyCount = 0;
+  const pending = session.commit({ apply: async () => {
+    applyCount += 1;
+    await gate;
+    return { stateRoot: targetRoot };
+  } });
+  try {
+    assert.equal(session.snapshot().status, 'committing');
+    assert.equal(session.snapshot().envelope.phase, 'committed');
+    assert.throws(() => session.rollback(), { code: 'ENGINE_COMMITTED_REQUIRES_COMPENSATING_TRANSITION' });
+    await assert.rejects(() => session.commit(), { code: 'ENGINE_COMMIT_PHASE_INVALID' });
+  } finally {
+    releaseApply();
+    await pending;
+  }
+
+  assert.equal(applyCount, 1);
+  assert.equal(session.status, 'committed');
+  assert.equal(session.events.some(event => event.type === 'candidate.rolled-back'), false);
+  assert.equal(session.verify().valid, true);
+});
+
 test('session snapshot root is deterministic for fixed inputs', () => {
   const make = () => {
     const session = createRealityEngineSession({

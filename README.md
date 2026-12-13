@@ -1,6 +1,6 @@
 # RNCS + Aetherworld Unified v0.19.8-alpha.1
 
-> Candidate extension on the `main-95` baseline: World Body IR v0.1 now provides one deterministic declaration path across authority, RSR physical bodies, VSR visual bodies, temporal presentation, assets, observers, events, and render graphs. It includes executable RSR/VSR five-level theories, a joint formal kernel, RCL reference/native-VM parity evidence, deterministic code generation, and a selected real RSR/VSR production differential. The honest maturity verdict is **F4.5 Partial Production Parity**; real GPU/pixels, external physics engines, lossy networks, production asset providers, and target-hardware performance remain unverified. Run `npm run verify:world-body` and see `docs/architecture/world-body-ir/`.
+> World Body IR v0.1 provides one deterministic declaration path across authority, RSR physical bodies, VSR visual bodies, temporal presentation, assets, observers, events, and render graphs. The candidate is **F4.5 Partial Production Parity**. Its verification covers RSR/VSR executable theories, RCL reference/native VM parity, Chromium offscreen WebGPU readback, and deterministic RNCS loopback recovery. Run `npm run verify:world-body` and see `docs/architecture/world-body-ir/` for the tested scope and remaining external gates.
 
 本版本交付 **Aether Earth v0.1**：把 RCL/RNCS 的世界、100 个少数据生物、RCLpedia、时间加速、现实压缩、科学证据与集体智能结晶化组合为一个可运行产品。
 
@@ -31,6 +31,8 @@ npm run benchmark:aether-earth -- 1000
 npm run verify:aether-earth
 npm run health
 ```
+
+`npm run release` 生成 `artifacts/RELEASE_MANIFEST.json`。Git 工作区中的清单记录当前提交 ID，并以该提交中的文件内容计算 SHA-256。在解包的源码目录中运行时，清单会将来源标记为 `filesystem`。
 
 直接打开：`Aether_Earth_v0.1_直接打开.html`。
 

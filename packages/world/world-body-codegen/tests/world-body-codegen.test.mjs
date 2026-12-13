@@ -4,7 +4,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { compileReality } from '@taowind/reality-computation-language';
-import { semanticHash } from '@taowind/world-body-ir';
+import { SpatialEmbodimentWorld } from '@taowind/reality-simulation-runtime/spatial-embodiment';
+import { semanticHash, verifyWorldBodyIR } from '@taowind/world-body-ir';
 import { minimalWorldBodyIR } from '../../world-body-ir/examples/minimal-world-body.mjs';
 import {
   compileRsrWorldConfig,
@@ -71,6 +72,166 @@ test('generated RSR config preserves real protocol, units, bodies, and authority
   assert.equal(config.bodies.find(body => body.id === 'body:hero').position.y, 1500);
   assert.equal(config.reality.realityRoot, declaration.world.sourceRealityRoot);
   assert.equal(config.reality.evidenceRoot, compilation.ir.roots.worldBodyRoot);
+});
+
+test('world settings change the physical root and drive generated RSR without consulting a declaration', () => {
+  const input = structuredClone(declaration);
+  input.world.gravityMmPerSecondSquared = {x: 0, y: -10_000, z: 0};
+  input.world.floorY = -3000;
+  input.world.solver = {velocityIterations: 8, positionIterations: 5, maxSubsteps: 12, broadPhaseCellSize: 1800, contactPersistenceDistance: 24};
+  const baseline = compileWorldDeclaration(declaration);
+  const compilation = compileWorldDeclaration(input);
+  assert.notEqual(compilation.ir.roots.physicalBodyRoot, baseline.ir.roots.physicalBodyRoot);
+  assert.equal(compilation.ir.roots.authorityStateRoot, baseline.ir.roots.authorityStateRoot);
+  const config = compileRsrWorldConfig(compilation);
+  assert.deepEqual(compileRsrWorldConfig(compilation, declaration), config);
+  const world = new SpatialEmbodimentWorld(config);
+  const actual = world.step().snapshot;
+  assert.deepEqual(actual.gravity, input.world.gravityMmPerSecondSquared);
+  assert.equal(actual.floorY, input.world.floorY);
+  for (const [key, value] of Object.entries(input.world.solver)) assert.equal(actual[key], value);
+  assert.ok(world.getBody('body:hero').velocity.y < 0);
+  const tampered = structuredClone(compilation.ir);
+  tampered.physicalBodyState.worldSettings.floorY--;
+  assert.equal(verifyWorldBodyIR(tampered).ok, false);
+  input.world.solver.maxSubsteps = 0;
+  assert.throws(() => compileWorldDeclaration(input), /WBIR_WORLD_SETTINGS_INVALID/);
+});
+
+test('generated RSR world executes a declared joint and retains the other variants', async () => {
+  const bodyA = 'body:hero';
+  const bodyB = 'body:floor';
+  const input = {...declaration, joints: [
+    {id: 'joint:distance', type: 'distance', bodyA, bodyB, restLength: 500, stiffnessQ: 850_000},
+    {id: 'joint:ball', type: 'ball', bodyA, bodyB, localAnchorA: {x: 10, y: 20, z: 30}, enabled: false},
+    {id: 'joint:hinge', type: 'hinge', bodyA, bodyB, axis: {x: 1_000_000, y: 0, z: 0}, motorSpeedDeg: 500, lowerAngleDeg: -20000, upperAngleDeg: 35000, enabled: false},
+  ]};
+  const bundle = generateWorldBodyArtifacts(input);
+  assert.equal(bundle.manifest.metrics.physicalJointCount, 3);
+  assert.equal(verifyGeneratedArtifactBundle(bundle), true);
+  const configSource = bundle.artifacts.find(item => item.path === 'rsr-world-config.generated.mjs').content;
+  const {rsrWorldConfig} = await import(`data:text/javascript;base64,${Buffer.from(configSource).toString('base64')}`);
+  assert.deepEqual(rsrWorldConfig.joints, bundle.ir.physicalBodyState.joints);
+  const snapshot = new SpatialEmbodimentWorld(rsrWorldConfig).step().snapshot;
+  assert.ok(snapshot.joints.find(joint => joint.id === 'joint:distance').lastForce > 0);
+  assert.equal(snapshot.joints.find(joint => joint.id === 'joint:hinge').motorSpeedDeg, 500);
+  assert.equal(snapshot.joints.find(joint => joint.id === 'joint:hinge').upperAngleDeg, 35000);
+  const unbound = new SpatialEmbodimentWorld({...rsrWorldConfig, joints: []}).step().snapshot;
+  assert.notEqual(unbound.jointRoot, snapshot.jointRoot);
+  assert.notDeepEqual(unbound.bodies.find(body => body.id === bodyA).position, snapshot.bodies.find(body => body.id === bodyA).position);
+  assert.throws(() => compileWorldDeclaration({...input, joints: [{...input.joints[2], lowerAngleDeg: 35001}]}), /WBIR_HINGE_LIMITS_UNORDERED/);
+});
+
+test('generated RSR carries exact dynamic mass values below and between whole grams', () => {
+  for (const [massQ, grams] of [[1, 1], [1_234_567, 1235]]) {
+    const input = structuredClone(declaration);
+    const hero = input.entities.find(entity => entity.physical?.bodyId === 'body:hero');
+    delete hero.physical.massGrams;
+    hero.physical.massQ = massQ;
+    const compilation = compileWorldDeclaration(input);
+    const physical = compilation.ir.physicalBodyState.bodies.find(body => body.id === 'body:hero');
+    const config = compileRsrWorldConfig(compilation, input);
+    assert.equal(physical.massGrams, grams);
+    assert.equal(physical.massQ, massQ);
+    assert.equal(new SpatialEmbodimentWorld(config).snapshot().bodies.find(body => body.id === 'body:hero').massQ, massQ);
+  }
+});
+
+test('generated body settings reach the RSR dynamics and snapshot', () => {
+  const input = structuredClone(declaration);
+  input.world.gravityMmPerSecondSquared = {x: 0, y: -9810, z: 0};
+  const hero = input.entities.find(entity => entity.physical?.bodyId === 'body:hero');
+  Object.assign(hero.physical, {gravityScaleQ: 0, linearDampingQ: 500_000, frictionQ: 410_000, allowSleep: false, bullet: true});
+  const compilation = compileWorldDeclaration(input);
+  const config = compileRsrWorldConfig(compilation, input);
+  const bodyId = hero.physical.bodyId;
+  const body = new SpatialEmbodimentWorld(config).step().snapshot.bodies.find(item => item.id === bodyId);
+  const baselineInput = {...input, entities: declaration.entities};
+  const baseline = new SpatialEmbodimentWorld(compileRsrWorldConfig(compileWorldDeclaration(baselineInput), baselineInput))
+    .step().snapshot.bodies.find(item => item.id === bodyId);
+  assert.equal(body.gravityScaleQ, 0);
+  assert.equal(body.linearDampingQ, 500_000);
+  assert.equal(body.frictionQ, 410_000);
+  assert.equal(body.allowSleep, false);
+  assert.equal(body.bullet, true);
+  assert.equal(body.velocity.y, 0);
+  assert.ok(body.velocity.x < baseline.velocity.x);
+  assert.ok(baseline.velocity.y < 0);
+});
+
+test('authored body-local inertia survives codegen and governs an off-center impulse', () => {
+  const input = structuredClone(declaration);
+  const hero = input.entities.find(entity => entity.physical?.bodyId === 'body:hero');
+  const inertiaQ = {x: 1_040_000, y: 1_360_000, z: 400_000};
+  Object.assign(hero.physical, {
+    inertiaQ, angularContactResponse:true, massGrams: 3000, angularDampingQ: 0, linearDampingQ: 0,
+    positionMm: {x: 0, y: 10_000, z: 0}, rotationEulerMilliDegrees: {x: 0, y: 90_000, z: 0},
+    linearVelocityMmPerSecond: {x: 0, y: 0, z: 0},
+  });
+  const compilation = compileWorldDeclaration(input);
+  const physical = compilation.ir.physicalBodyState.bodies.find(body => body.id === 'body:hero');
+  assert.deepEqual(physical.inertiaQ, inertiaQ);
+  assert.equal(physical.angularContactResponse, true);
+  const config = compileRsrWorldConfig(compilation, input);
+  const {snapshot} = new SpatialEmbodimentWorld(config).step([{
+    type: 'apply-impulse', tick: 1, bodyId: physical.id, id: 'inertia-probe',
+    impulse: {x: 0, y: 2_400, z: 0}, worldPoint: {x: 100, y: 10_000, z: 0},
+  }]);
+  const body = snapshot.bodies.find(item => item.id === physical.id);
+  assert.deepEqual(body.inertiaQ, inertiaQ);
+  assert.equal(body.angularContactResponse, true);
+  assert.deepEqual(body.velocity, {x: 0, y: 800, z: 0});
+  assert.deepEqual(body.angularVelocityDeg, {x: 0, y: 0, z: 13_222});
+
+  for (const invalid of [{...inertiaQ, z: 0}, {...inertiaQ, fourth: 1}, {x: 1, y: 2}]) {
+    hero.physical.inertiaQ = invalid;
+    assert.throws(() => compileWorldDeclaration(input), /WBIR_BODY_INERTIA_INVALID/);
+  }
+  delete hero.physical.inertiaQ;
+  assert.throws(() => compileWorldDeclaration(input), /WBIR_BODY_ANGULAR_CONTACT_INERTIA_REQUIRED/);
+});
+
+test('an authored fixture material reaches the real RSR contact audio event', () => {
+  const input = structuredClone(declaration);
+  const hero = input.entities.find(entity => entity.physical?.bodyId === 'body:hero');
+  const floor = input.entities.find(entity => entity.physical?.bodyId === 'body:floor');
+  hero.physical.positionMm.y = 980;
+  hero.physical.linearVelocityMmPerSecond.y = -2500;
+  floor.physical.fixtures[0].materialId = 'material:stone';
+  input.materials = [{id: 'material:stone', frictionQ: 620_000, impactSound: 'impact.studio-surface'}];
+  const compilation = compileWorldDeclaration(input);
+  const config = compileRsrWorldConfig(compilation, input);
+  assert.deepEqual(config.materials, input.materials);
+  assert.equal(config.bodies.find(body => body.id === 'body:floor').fixtures[0].materialId, 'material:stone');
+  const snapshot = new SpatialEmbodimentWorld(config).step().snapshot;
+  assert.deepEqual(snapshot.materials, input.materials);
+  assert.ok(snapshot.events.some(event => event.kind === 'spatial-audio' && event.cue === 'impact.studio-surface'));
+  const control = new SpatialEmbodimentWorld({...config, materials: []}).step().snapshot;
+  assert.ok(control.events.some(event => event.kind === 'spatial-audio' && event.cue === 'impact.generic'));
+});
+
+test('generated character controllers and listeners can be driven by RSR commands', () => {
+  const input = structuredClone(declaration);
+  const hero = input.entities.find(entity => entity.physical?.bodyId === 'body:hero');
+  hero.physical.linearVelocityMmPerSecond.x = 0;
+  input.characters = [{id: 'character:hero', bodyId: 'body:hero', walkSpeed: 3000, acceleration: 12000, jumpSpeed: 4800, airControlQ: 1_000_000}];
+  input.listeners = [{id: 'listener:hero', position: {x: 0, y: 1600, z: 0}, up: {x: 0, y: 1_000_000, z: 0}}];
+  const compilation = compileWorldDeclaration(input);
+  const config = compileRsrWorldConfig(compilation, input);
+  assert.deepEqual(config.characters, input.characters);
+  assert.deepEqual(config.listeners, input.listeners);
+  const movement = {id: 'probe:move-hero', type: 'move-character', tick: 1, characterId: 'character:hero', direction: {x: 1_000_000, y: 0, z: 0}};
+  const position = {x: 2500, y: 1500, z: 0};
+  const forward = {x: 1_000_000, y: 0, z: 0};
+  const listener = {id: 'probe:listener', type: 'set-listener', tick: 1, listenerId: 'listener:hero', position, forward};
+  const snapshot = new SpatialEmbodimentWorld(config).step([movement, listener]).snapshot;
+  assert.ok(snapshot.bodies.find(body => body.id === 'body:hero').velocity.x > 0);
+  assert.equal(snapshot.characters[0].bodyId, 'body:hero');
+  assert.deepEqual(snapshot.listeners[0].position, position);
+  assert.deepEqual(snapshot.listeners[0].forward, forward);
+  const control = new SpatialEmbodimentWorld(config).step([movement]).snapshot;
+  assert.equal(snapshot.characterRoot, control.characterRoot);
+  assert.notEqual(snapshot.stateRoot, control.stateRoot);
 });
 
 test('generated RCL artifact compiles with the repository real RCL compiler', () => {

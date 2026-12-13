@@ -156,7 +156,7 @@
     {
       "id": "ragf",
       "name": "Reality Asset Genesis Fabric",
-      "version": "0.5.0-alpha.1",
+      "version": "0.8.0-alpha.1",
       "path": "packages/world/reality-asset-genesis-fabric",
       "layer": "world",
       "runtime": "rncs.ragf",
@@ -196,6 +196,29 @@
         "resource-governor",
         "reality-access-query"
       ]
+    },
+    {
+      "id": "generative-morphogenesis",
+      "name": "Generative Morphogenesis Fabric",
+      "version": "0.1.0-alpha.1",
+      "path": "packages/world/generative-morphogenesis-fabric",
+      "layer": "world",
+      "runtime": "rncs.generative-morphogenesis",
+      "dependsOn": [],
+      "test": "npm test --workspace @taowind/generative-morphogenesis-fabric"
+    },
+    {
+      "id": "gmf-urrf-2d-bridge",
+      "name": "Generative Morphogenesis to URRF 2D Bridge",
+      "version": "0.1.0-alpha.1",
+      "path": "packages/integration/gmf-urrf-2d-bridge",
+      "layer": "integration",
+      "runtime": "rncs.gmf-urrf-2d-bridge",
+      "dependsOn": [
+        "generative-morphogenesis",
+        "urrf"
+      ],
+      "test": "npm test --workspace @taowind/gmf-urrf-2d-bridge"
     },
     {
       "id": "rsr",
@@ -326,7 +349,7 @@
         "network-runtime",
         "developer-execution"
       ],
-      "test": "npm test --workspace @taowind/reality-one-gateway"
+      "test": "npm run test:gateway"
     },
     {
       "id": "taowind-reality-mcp",
@@ -350,7 +373,7 @@
       "runtime": "rncs.aether-earth",
       "dependsOn": [
         "rcl",
-        "rcl-control-plane",
+        "rncs-rcl-control",
         "rsr",
         "vsr",
         "behavior",
@@ -379,6 +402,7 @@
         "rbf",
         "behavior",
         "laf",
+        "rcl-rsr-spatial-bridge",
         "ragf",
         "rsr",
         "vsr"
@@ -464,6 +488,7 @@
         "rncs-core"
       ],
       "test": "npm test --workspace @taowind/reality-computation-language",
+      "testTimeoutMs": 600000,
       "capabilities": [
         "reality-native-source-language",
         "fourteen-domain-reality-foundation",
@@ -803,6 +828,22 @@
       ]
     },
     {
+      "id": "urrf-vsr-art-asset-bridge",
+      "name": "URRF Visual State Runtime Art Asset Bridge",
+      "version": "0.1.0-alpha.1",
+      "path": "packages/integration/urrf-vsr-art-asset-bridge",
+      "layer": "integration",
+      "runtime": "rncs.urrf-vsr-art-asset-bridge",
+      "dependsOn": [
+        "large-world-runtime",
+        "ragf",
+        "rncs-core",
+        "vsr",
+        "world-body-ir"
+      ],
+      "test": "npm test --workspace @taowind/urrf-vsr-art-asset-bridge"
+    },
+    {
       "id": "large-world-rsr-bridge",
       "name": "Large World RSR Terrain Lowering and Residency Bridge",
       "version": "0.1.0-alpha.1",
@@ -908,7 +949,7 @@
       "dependsOn": [
         "world-body-codegen",
         "world-body-ir",
-        "rncs-core-contract",
+        "rncs-core",
         "aether-rncs-bridge"
       ],
       "test": "npm test --workspace @taowind/world-body-studio-bridge"

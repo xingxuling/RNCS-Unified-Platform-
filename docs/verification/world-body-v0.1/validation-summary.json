@@ -9,17 +9,17 @@
   },
   "codeReduction": {
     "declarationLines": 177,
-    "netAuthoredLineReductionBasisPoints": 7913,
-    "repeatedOccurrencesMovedBehindGenerator": 59,
-    "specializationLines": 848
+    "netAuthoredLineReductionBasisPoints": 7954,
+    "repeatedOccurrencesMovedBehindGenerator": 62,
+    "specializationLines": 865
   },
   "codegenArtifactCount": 9,
-  "evidenceRoot": "5303872c8e0ce7d5bf98bf2b5b82125bc1bf9fba9a75b46e2825d166166aa2b0",
+  "evidenceRoot": "18dc5279ecc9de33b522e25338f103823c5264d8c61e08f5f8697aee2aa92be9",
   "format": "taowind.world-body-validation-summary.v0.1",
-  "ledgerRoot": "d1626135689f1ae93c5d0a7cd32b9c0f5114918b78eb716ef63fb4f11984d839",
+  "ledgerRoot": "b713607b22dc9faab3beee0e9515b120d79f038e982e74c461da90b26f1cf7d6",
   "productionDifferentialChecks": {
     "failed": 0,
-    "passed": 12
+    "passed": 13
   },
   "rclCheckCount": 15,
   "status": "PASS_WITH_EXTERNAL_BOUNDARIES",

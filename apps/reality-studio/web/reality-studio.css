@@ -39,6 +39,7 @@ button:disabled, button.is-disabled { cursor: not-allowed; opacity: .42; }
 .toolbar { min-width: 0; flex: 1 1 auto; display: flex; align-items: center; gap: 4px; overflow: hidden; }
 .tool-button { height: 34px; padding: 0 9px; display: inline-flex; align-items: center; gap: 5px; background: transparent; color: #b7d2dc; border-radius: 4px; white-space: nowrap; transition: background .15s, color .15s; }
 .tool-button:hover { background: rgba(69, 200, 245, .12); color: #e3f9ff; }
+a.tool-button { text-decoration: none; }
 .tool-button-primary { color: var(--teal); }
 .tool-button-primary:hover { background: rgba(77, 228, 197, .12); }
 .tool-button.is-muted { color: var(--muted-2); }

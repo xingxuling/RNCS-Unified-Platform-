@@ -4,10 +4,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {createHash} from 'node:crypto';
 import {createAudioTargetProfile} from '@taowind/audio-target-runtime';
+import {createWorldBodyEventDeliveryPlan} from '@taowind/world-body-ir/event-runtime';
+import {minimalWorldBodyIR} from '../../../packages/world/world-body-ir/examples/minimal-world-body.mjs';
 import {sealUnifiedProject} from '../../reality-studio/src/scene-studio.mjs';
+import {createDefaultSpatialWorkspace} from '../../reality-studio/src/spatial-studio.mjs';
 import {buildProject,verifyBuild} from '../src/builder.mjs';
 import {readJson} from '../src/canonical.mjs';
+import {createBrowserWorldBodyAudioProvider} from '../src/browser-world-body-events.mjs';
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const fixture=path.join(root,'examples','冰境试炼.unified-project.json');
@@ -18,6 +23,8 @@ test('Reality Build lowers an explicit cue binding to the packaged audio target 
   fs.cpSync(path.join(root,'examples'),copiedExamples,{recursive:true});
   const projectFile=path.join(copiedExamples,'冰境试炼.unified-project.json'),project=readJson(projectFile),audioAsset=Object.values(project.assets.registry).find(record=>(record.files??[]).some(file=>String(file.mime??'').startsWith('audio/'))),audioFile=audioAsset.files.find(file=>String(file.mime??'').startsWith('audio/'));
   project.audio_target=createAudioTargetProfile({bindings:[{binding_id:'audio-binding:footstep-ice',cue_id:'footstep-ice',asset_id:audioAsset.asset_id,file_role:audioFile.role,asset_sha256:audioFile.sha256}]});
+  project.spatial3d??=createDefaultSpatialWorkspace();
+  project.spatial3d.event_delivery_plan=createWorldBodyEventDeliveryPlan(minimalWorldBodyIR);
   fs.writeFileSync(projectFile,JSON.stringify(sealUnifiedProject(project,{touch:false}))+'\n');
   const outputDir=path.join(directory,'output');
   const build=buildProject({project_file:projectFile,output_dir:outputDir,targets:['web-release','android-project'],app:{app_id:'com.taowind.audiotarget',title:'Audio Target Candidate',version_name:'0.1.0',version_code:1},build_time:'2026-09-10T00:00:00.000Z',runtime_trace:[{}],spatial_trace:[]});
@@ -39,9 +46,45 @@ test('Reality Build lowers an explicit cue binding to the packaged audio target 
   assert.match(game,/asset_streaming/);
   assert.match(game,/createVSRBrowserAssetCache/);
   assert.match(game,/reality-build-audio-assets/);
+  assert.match(game,/setWorldBodyAudioCueBindings/);
   assert.match(androidHtml,/audio_target_plan/);
   assert.match(androidHtml,/data:audio\/wav;base64/);
   assert.match(androidHtml,/decodeAudioData/);
+});
+
+test('World Body audio delivery requires explicit cue bindings and waits for scheduling', async () => {
+  const eventPlan = createWorldBodyEventDeliveryPlan(minimalWorldBodyIR);
+  const delivery = eventPlan.deliveries.find(item => item.consumer === 'audio');
+  const cue = 'footstep-ice';
+  const audioPlan = {format: 'rncs.audio-target-plan.v0.1', plan_root: 'a'.repeat(64), bindings: [{cue_id: cue, status: 'bound'}]};
+  const receipt = {status: 'scheduled', cue_id: cue, plan_root: audioPlan.plan_root, source_event_id: delivery.eventId, tick: delivery.tick, provider_id: 'test:web-audio'};
+  let complete;
+  const pending = new Promise(resolve => {complete = resolve;});
+  const signal = new AbortController().signal;
+  const play = (cueId, context) => {
+    assert.equal(cueId, cue);
+    assert.deepEqual(context, {tick: delivery.tick, source_event_id: delivery.eventId, signal});
+    return {status: 'decode-pending', completion: pending};
+  };
+  assert.throws(() => createBrowserWorldBodyAudioProvider(eventPlan, audioPlan, [{target: delivery.target, cueId: 'missing'}], play), /WORLD_BODY_AUDIO_BINDING_INVALID/);
+  const bind = handler => createBrowserWorldBodyAudioProvider(eventPlan, audioPlan, [{target: delivery.target, cueId: cue}], handler);
+  const deliver = bind(play);
+  const completion = deliver({delivery, signal});
+  assert.equal(await deliver({delivery: {...delivery, target: 'audio:unbound'}, signal}), false);
+  complete({status: 'scheduled', receipt});
+  const expected = createHash('sha256').update(JSON.stringify(receipt)).digest('hex');
+  assert.deepEqual(await completion, {status: 'delivered', providerId: 'test:web-audio', outputRoot: expected});
+  const blocked = bind(() => ({status: 'decode-error'}));
+  assert.equal(await blocked({delivery, signal}), false);
+  const mismatched = bind(() => ({status: 'scheduled', receipt: {...receipt, tick: delivery.tick + 1}}));
+  assert.equal(await mismatched({delivery, signal}), false);
+  const controller = new AbortController();
+  let resolveStale;
+  const stale = bind(() => ({status: 'decode-pending', completion: new Promise(resolve => {resolveStale = resolve;})}));
+  const pendingDelivery = stale({delivery, signal: controller.signal});
+  controller.abort();
+  resolveStale({status: 'scheduled', receipt});
+  assert.equal(await pendingDelivery, false);
 });
 
 test('Reality Build carries an explicit RSR spatial policy into Web and Android targets',()=>{

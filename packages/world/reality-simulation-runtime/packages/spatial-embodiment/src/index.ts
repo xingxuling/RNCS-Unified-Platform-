@@ -4,6 +4,7 @@ import { collideConvex, type ConvexProxy } from './convex-narrow-phase.js';
 export const SPATIAL_EMBODIMENT_VERSION = '0.9.0-alpha.1';
 export const SPATIAL_EMBODIMENT_FORMAT = 'rsr.spatial-embodiment-world.v0.6' as const;
 export const LEGACY_SPATIAL_EMBODIMENT_FORMAT = 'rsr.spatial-embodiment-world.v0.5' as const;
+const SPATIAL_EMBODIMENT_SNAPSHOT_FORMAT = 'rsr.spatial-embodiment-snapshot.v0.6';
 export const SPATIAL_BODY_RESIDENCY_TRANSITION_FORMAT = 'rsr.spatial-body-residency-transition.v0.1' as const;
 export const SPATIAL_BODY_RESIDENCY_TRANSITION_VERSION = '0.1.0' as const;
 export const SPATIAL_HEIGHTFIELD_MUTATION_FORMAT = 'rsr.spatial-heightfield-mutation.v0.1' as const;
@@ -56,6 +57,10 @@ export interface SpatialBodySpec {
   fixtures: SpatialFixtureSpec[];
   massQ?: number;
   inverseMassQ?: number;
+  /** Body-local inertia diagonal about position, in kg·m² × Q. */
+  inertiaQ?: IntVector3;
+  /** Include the authored inertia in contact impulses for this dynamic body. */
+  angularContactResponse?: boolean;
   gravityScaleQ?: number;
   linearDampingQ?: number;
   angularDampingQ?: number;
@@ -124,7 +129,9 @@ export interface SpatialEmbodimentWorldConfig {
 
 export type SpatialCommand =
   | { id: string; tick: number; type: 'apply-impulse'; bodyId: string; impulse: IntVector3; worldPoint?: IntVector3 }
+  | { id: string; tick: number; type: 'apply-angular-impulse'; bodyId: string; angularImpulse: IntVector3 }
   | { id: string; tick: number; type: 'set-velocity'; bodyId: string; velocity: IntVector3 }
+  | { id: string; tick: number; type: 'set-angular-velocity'; bodyId: string; angularVelocityDeg: IntVector3 }
   | { id: string; tick: number; type: 'teleport'; bodyId: string; position: IntVector3; rotationDeg?: IntVector3 }
   | { id: string; tick: number; type: 'patch-heightfield'; bodyId: string; fixtureId: string; samples: Array<{ index: number; height: number }>; expectedHeightfieldRoot?: string }
   | { id: string; tick: number; type: 'move-character'; characterId: string; direction: IntVector3; speedQ?: number }
@@ -150,6 +157,11 @@ export interface SpatialContactPoint {
   tangentImpulse: number;
   tangent: IntVector3;
   warmStarted: boolean;
+}
+
+interface ContactLeverArms {
+  a: IntVector3;
+  b: IntVector3;
 }
 
 export interface SpatialContactEvent {
@@ -270,7 +282,7 @@ export interface RuntimeSpatialCharacter extends SpatialCharacterSpec {
   jumpBufferRemaining: number;
 }
 
-export type RuntimeSpatialJoint = SpatialJointSpec & { enabled: boolean; broken: boolean; lastForce: number }
+export type RuntimeSpatialJoint = SpatialJointSpec & { enabled: boolean; broken: boolean; lastForce: number; hingeAngleDeg?: number }
 export interface RuntimeSpatialListener extends SpatialListenerSpec { forward: IntVector3; up: IntVector3 }
 
 export interface SpatialEmbodimentDiagnostics {
@@ -307,7 +319,7 @@ export interface SpatialEmbodimentDiagnostics {
 }
 
 export interface SpatialEmbodimentSnapshot {
-  format: 'rsr.spatial-embodiment-snapshot.v0.6';
+  format: typeof SPATIAL_EMBODIMENT_SNAPSHOT_FORMAT;
   runtimeVersion: typeof SPATIAL_EMBODIMENT_VERSION;
   worldId: string;
   tick: number;
@@ -391,6 +403,11 @@ export const fromDegrees = (value: number): number => value / ROTATION_SCALE;
 
 function cloneVec(value: IntVector3 | undefined, fallback = v3()): IntVector3 { return value ? v3(value.x, value.y, value.z) : v3(fallback.x, fallback.y, fallback.z); }
 function validateFiniteVec(name: string, value: IntVector3): void { for (const key of ['x', 'y', 'z'] as const) if (!Number.isFinite(value[key])) throw new Error(`${name}.${key} must be finite`); }
+function copyCommandVector(name: string, value: IntVector3): IntVector3 {
+  const copy = cloneVec(value);
+  validateFiniteVec(name, copy);
+  return copy;
+}
 function validateShape(name: string, shape: SpatialShape): void {
   if (shape.type === 'sphere' || shape.type === 'capsule') {
     if (!Number.isFinite(shape.radius) || shape.radius <= 0) throw new Error(`${name}.radius must be positive`);
@@ -445,9 +462,166 @@ function rotationAxes(rotationDeg: IntVector3): [FloatVector3, FloatVector3, Flo
     { x: cz * sy * cx + sz * sx, y: sz * sy * cx - cz * sx, z: cy * cx }
   ];
 }
+
+function validInertiaQ(inertia: IntVector3): boolean {
+  return Boolean(inertia) && typeof inertia === 'object' && !Array.isArray(inertia) && Object.keys(inertia).length === 3
+    && [inertia.x, inertia.y, inertia.z].every(value => Number.isSafeInteger(value) && value > 0);
+}
+
+function validAngularContactResponse(body: SpatialBodySpec): boolean {
+  return body.angularContactResponse === undefined || body.angularContactResponse === false
+    || (body.angularContactResponse === true && body.kind === 'dynamic' && body.inertiaQ !== undefined && validInertiaQ(body.inertiaQ));
+}
+
+function contactInertia(body: RuntimeSpatialBody | undefined): IntVector3 | undefined {
+  return body?.angularContactResponse === true && !body.fixedRotation ? body.inertiaQ : undefined;
+}
+
+function contactInverseMassQ(body: RuntimeSpatialBody | undefined, lever: IntVector3 | undefined, direction: IntVector3): number {
+  const inertia = contactInertia(body);
+  if (!body || !inertia || !lever) return 0;
+  const axis = fcross(lever, fscale(direction, 1 / Q));
+  const [x, y, z] = rotationAxes(body.rotationDeg);
+  const response = fdot(x, axis) ** 2 / inertia.x + fdot(y, axis) ** 2 / inertia.y + fdot(z, axis) ** 2 / inertia.z;
+  // The lever is in millimetres. Convert to the solver's Q-scaled inverse kilograms.
+  return Math.round(response * Q * Q / (POSITION_SCALE * POSITION_SCALE));
+}
+
+function angularVelocityForWorldImpulse(rotationDeg: IntVector3, inertia: IntVector3, torque: FloatVector3): IntVector3 {
+  const [x, y, z] = rotationAxes(rotationDeg);
+  // Convert µN·m·s and Q-scaled kg·m² into millidegrees per second.
+  const scale = Q * 180 * ROTATION_SCALE / (POSITION_SCALE * POSITION_SCALE * Math.PI);
+  const world = fadd(fadd(fscale(x, fdot(torque, x) / inertia.x), fscale(y, fdot(torque, y) / inertia.y)),
+    fscale(z, fdot(torque, z) / inertia.z));
+  return fromFloat3(fscale(world, scale));
+}
+
+function angularVelocityForImpulse(body: Pick<RuntimeSpatialBody, 'inertiaQ' | 'rotationDeg'>, offset: IntVector3, impulse: IntVector3): IntVector3 {
+  const torque = fcross(toFloat3(offset), toFloat3(impulse));
+  return body.inertiaQ
+    ? angularVelocityForWorldImpulse(body.rotationDeg, body.inertiaQ, torque)
+    : v3(Math.round(torque.x / 10_000), Math.round(torque.y / 10_000), Math.round(torque.z / 10_000));
+}
+
+type CommandMotion = Pick<RuntimeSpatialBody, 'position' | 'rotationDeg' | 'angularVelocityDeg' | 'inertiaQ'>;
+const safeIntegerVector = (value: IntVector3 | undefined): value is IntVector3 =>
+  Boolean(value && [value.x, value.y, value.z].every(Number.isSafeInteger));
+type RotationQuaternion = FloatVector3 & {w: number};
+const TURN = 360 * ROTATION_SCALE;
+
+export function hasValidHingeLimits({lowerAngleDeg, upperAngleDeg}: {lowerAngleDeg?: number; upperAngleDeg?: number}): boolean {
+  return (lowerAngleDeg === undefined || Number.isSafeInteger(lowerAngleDeg))
+    && (upperAngleDeg === undefined || Number.isSafeInteger(upperAngleDeg))
+    && (lowerAngleDeg === undefined || upperAngleDeg === undefined || lowerAngleDeg <= upperAngleDeg);
+}
+
+function closestTurn(angle: number, reference: number): number {
+  return angle + TURN * Math.round((reference - angle) / TURN);
+}
+
+function orientationQuaternion(rotation: IntVector3): RotationQuaternion {
+  const x = fromDegrees(rotation.x) * Math.PI / 360;
+  const y = fromDegrees(rotation.y) * Math.PI / 360;
+  const z = fromDegrees(rotation.z) * Math.PI / 360;
+  const cx = Math.cos(x), sx = Math.sin(x), cy = Math.cos(y), sy = Math.sin(y), cz = Math.cos(z), sz = Math.sin(z);
+  return {
+    x: sx * cy * cz - cx * sy * sz,
+    y: cx * sy * cz + sx * cy * sz,
+    z: cx * cy * sz - sx * sy * cz,
+    w: cx * cy * cz + sx * sy * sz,
+  };
+}
+
+function composeOrientations(a: RotationQuaternion, b: RotationQuaternion): RotationQuaternion {
+  const vector = fadd(fadd(fscale(b, a.w), fscale(a, b.w)), fcross(a, b));
+  return {...vector, w: a.w * b.w - fdot(a, b)};
+}
+
+function orientationAngles(q: RotationQuaternion, current: IntVector3): IntVector3 {
+  const {x, y, z, w} = q;
+  const pitch = clamp(2 * (w * y - z * x), -1, 1);
+  const singular = Math.abs(pitch) > 1 - 1e-10;
+  const inMilliDegrees = (value: number) => degrees(value * 180 / Math.PI);
+  const roll = singular ? 0 : inMilliDegrees(Math.atan2(2 * (w * x + y * z), 1 - 2 * (x * x + y * y)));
+  const yaw = singular ? inMilliDegrees(Math.atan2(2 * (w * z - x * y), 1 - 2 * (x * x + z * z)))
+    : inMilliDegrees(Math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)));
+  const inclination = inMilliDegrees(Math.asin(pitch));
+  const halfTurn = TURN / 2;
+  const nearest = (a: number, b: number, c: number) => v3(closestTurn(a, current.x), closestTurn(b, current.y), closestTurn(c, current.z));
+  const primary = nearest(roll, inclination, yaw);
+  const alternate = nearest(roll + halfTurn, halfTurn - inclination, yaw + halfTurn);
+  return distance(current, primary) <= distance(current, alternate) ? primary : alternate;
+}
+
+function rotateAroundAxis(body: RuntimeSpatialBody, axis: FloatVector3, angle: number): void {
+  if (!angle) return;
+  const radians = fromDegrees(angle) * Math.PI / 360;
+  const twist = {...fscale(axis, Math.sin(radians)), w: Math.cos(radians)};
+  body.rotationDeg = orientationAngles(composeOrientations(twist, orientationQuaternion(body.rotationDeg)), body.rotationDeg);
+}
+
+function signedHingeAngle(a: RuntimeSpatialBody, b: RuntimeSpatialBody, axis: FloatVector3): number | null {
+  const orientationA = orientationQuaternion(a.rotationDeg);
+  const relative = composeOrientations(orientationQuaternion(b.rotationDeg),
+    {x: -orientationA.x, y: -orientationA.y, z: -orientationA.z, w: orientationA.w});
+  const axial = fdot(relative, axis);
+  // A half-turn perpendicular to the hinge axis has no defined twist.
+  if (Math.hypot(axial, relative.w) < 1e-12) return null;
+  return closestTurn(degrees(Math.atan2(axial, relative.w) * 360 / Math.PI), 0);
+}
+
+function solveHingeRotation(joint: Extract<RuntimeSpatialJoint, {type: 'hinge'}>, a: RuntimeSpatialBody, b: RuntimeSpatialBody): boolean {
+  const bounded = joint.lowerAngleDeg !== undefined || joint.upperAngleDeg !== undefined;
+  const motorSpeed = joint.motorSpeedDeg ?? 0;
+  if (!bounded && motorSpeed === 0) return false;
+  const axis = normalizeQ(joint.axis ?? v3(0, Q, 0));
+  const invA = bounded && a.fixedRotation ? 0 : a.inverseMassQ;
+  const invB = bounded && b.fixedRotation ? 0 : b.inverseMassQ;
+  const invTotal = invA + invB;
+  if (invTotal <= 0) return false;
+
+  let atLower = false, atUpper = false, rotated = false;
+  if (bounded) {
+    const direction = fnormalize(axis);
+    const measured = signedHingeAngle(a, b, direction);
+    if (measured !== null) {
+      const previous = joint.hingeAngleDeg ?? dot(sub(b.rotationDeg, a.rotationDeg), axis) / Q;
+      const angle = closestTurn(measured, previous);
+      const limited = clamp(angle, joint.lowerAngleDeg ?? -Infinity, joint.upperAngleDeg ?? Infinity);
+      const correction = limited - angle;
+      rotated = correction !== 0;
+      rotateAroundAxis(a, direction, -correction * invA / invTotal);
+      rotateAroundAxis(b, direction, correction * invB / invTotal);
+      joint.hingeAngleDeg = limited;
+      atLower = limited === joint.lowerAngleDeg;
+      atUpper = limited === joint.upperAngleDeg;
+    }
+  }
+
+  const current = dot(sub(b.angularVelocityDeg, a.angularVelocityDeg), axis) / Q;
+  const outward = (speed: number) => (atLower && speed < 0) || (atUpper && speed > 0);
+  const target = outward(motorSpeed) ? 0 : motorSpeed;
+  const torque = joint.maxMotorTorque ?? Math.abs(motorSpeed);
+  let change = motorSpeed === 0 ? 0 : clamp(target - current, -torque, torque);
+  if (outward(current + change)) change = -current;
+  if (invA) a.angularVelocityDeg = sub(a.angularVelocityDeg, mul(axis, change * invA / invTotal / Q));
+  if (invB) b.angularVelocityDeg = add(b.angularVelocityDeg, mul(axis, change * invB / invTotal / Q));
+  return rotated;
+}
 function rotateLocal(body: RuntimeSpatialBody, local: IntVector3): IntVector3 {
   const axes = rotationAxes(body.rotationDeg), point = toFloat3(local);
   return fromFloat3(fadd(fadd(fscale(axes[0], point.x), fscale(axes[1], point.y)), fscale(axes[2], point.z)));
+}
+
+function jointWorldAnchor(body: RuntimeSpatialBody, local: IntVector3 | undefined): IntVector3 {
+  return local && (local.x || local.y || local.z) ? add(body.position, rotateLocal(body, local)) : body.position;
+}
+
+function jointSeparation(joint: SpatialJointSpec, a: RuntimeSpatialBody, b: RuntimeSpatialBody): {normal: IntVector3; error: number} {
+  const anchorA = joint.type === 'distance' ? a.position : jointWorldAnchor(a, joint.localAnchorA);
+  const anchorB = joint.type === 'distance' ? b.position : jointWorldAnchor(b, joint.localAnchorB);
+  const delta = sub(anchorB, anchorA);
+  return {normal: normalizeQ(delta), error: length(delta) - (joint.type === 'distance' ? joint.restLength : 0)};
 }
 function fixtureWorldPosition(body: RuntimeSpatialBody, fixture: RuntimeSpatialFixture): IntVector3 { return add(body.position, rotateLocal(body, fixture.localPosition)); }
 function convexHullWorldVertices(body: RuntimeSpatialBody, fixture: RuntimeSpatialFixture & { shape: Extract<SpatialShape, { type: 'convex' }> }): FloatVector3[] { const center = toFloat3(fixtureWorldPosition(body, fixture)), axes = rotationAxes(body.rotationDeg); return fixture.shape.vertices.map(vertex => fadd(center, fadd(fadd(fscale(axes[0], vertex.x), fscale(axes[1], vertex.y)), fscale(axes[2], vertex.z)))); }
@@ -902,25 +1076,47 @@ function legacyCollideFixtures(bodyA: RuntimeSpatialBody, fixtureA: RuntimeSpati
   return axisCollision(fixtureAabb(bodyA, fixtureA), fixtureAabb(bodyB, fixtureB));
 }
 function bottomOf(body: RuntimeSpatialBody, fixture: RuntimeSpatialFixture): number { const aabb = fixtureAabb(body, fixture); return aabb.min.y; }
-function pointVelocity(body: RuntimeSpatialBody): IntVector3 { return body.velocity; }
+function pointVelocity(body: RuntimeSpatialBody | undefined, lever?: IntVector3): IntVector3 {
+  if (!body) return v3();
+  const rotatingSurface = body.kind === 'kinematic' && !body.fixedRotation;
+  if (!lever || (!contactInertia(body) && !rotatingSurface)) return body.velocity;
+  const angular = fscale(body.angularVelocityDeg, Math.PI / (180 * ROTATION_SCALE));
+  return add(body.velocity, fromFloat3(fcross(angular, lever)));
+}
+
+function applyBodyContactImpulse(body: RuntimeSpatialBody | undefined, lever: IntVector3 | undefined, impulse: IntVector3, sign: 1 | -1): void {
+  if (body?.kind !== 'dynamic') return;
+  const linear = mul(impulse, body.inverseMassQ / Q);
+  body.velocity = sign > 0 ? add(body.velocity, linear) : sub(body.velocity, linear);
+  if (lever && contactInertia(body)) {
+    const angular = angularVelocityForImpulse(body, lever, impulse);
+    body.angularVelocityDeg = sign > 0 ? add(body.angularVelocityDeg, angular) : sub(body.angularVelocityDeg, angular);
+  }
+}
 
 function canonicalBody(body: RuntimeSpatialBody): RuntimeSpatialBody {
-  return { ...body, position: cloneVec(body.position), rotationDeg: cloneVec(body.rotationDeg), velocity: cloneVec(body.velocity), angularVelocityDeg: cloneVec(body.angularVelocityDeg), fixtures: body.fixtures.map(f => ({ ...f, localPosition: cloneVec(f.localPosition), shape: deepClone(f.shape) })), groundNormal: cloneVec(body.groundNormal), accumulatedImpulse: cloneVec(body.accumulatedImpulse), accumulatedTorque: cloneVec(body.accumulatedTorque), tags: [...(body.tags ?? [])], data: deepClone(body.data ?? {}) };
+  return { ...body, ...(body.inertiaQ ? {inertiaQ: cloneVec(body.inertiaQ)} : {}), position: cloneVec(body.position), rotationDeg: cloneVec(body.rotationDeg), velocity: cloneVec(body.velocity), angularVelocityDeg: cloneVec(body.angularVelocityDeg), fixtures: body.fixtures.map(f => ({ ...f, localPosition: cloneVec(f.localPosition), shape: deepClone(f.shape) })), groundNormal: cloneVec(body.groundNormal), accumulatedImpulse: cloneVec(body.accumulatedImpulse), accumulatedTorque: cloneVec(body.accumulatedTorque), tags: [...(body.tags ?? [])], data: deepClone(body.data ?? {}) };
 }
 function makeRuntimeBody(spec: SpatialBodySpec): RuntimeSpatialBody {
   validateFiniteVec(`body:${spec.id}.position`, spec.position);
+  if (spec.inertiaQ !== undefined && !validInertiaQ(spec.inertiaQ)) throw new Error(`body ${spec.id} inertiaQ must contain positive safe integers`);
+  if (!validAngularContactResponse(spec)) throw new Error(`body ${spec.id} angularContactResponse requires a dynamic body with inertiaQ`);
   if (!spec.fixtures.length) throw new Error(`body ${spec.id} must have at least one fixture`);
   spec.fixtures.forEach((fixture,index)=>validateShape(`body:${spec.id}.fixtures[${index}].shape`,fixture.shape));
   const hasHeightfield = spec.fixtures.some(fixture => fixture.shape.type === 'heightfield'), rotation = cloneVec(spec.rotationDeg);
   if (hasHeightfield && (rotation.x !== 0 || rotation.y !== 0 || rotation.z !== 0)) throw new Error(`body ${spec.id} heightfield rotation is unsupported`);
   if (hasHeightfield && spec.kind === 'dynamic') throw new Error(`body ${spec.id} heightfield must be static or kinematic`);
   if (hasHeightfield && spec.kind === 'kinematic' && spec.fixedRotation !== true) throw new Error(`body ${spec.id} kinematic heightfield requires fixedRotation=true`);
+  const velocity = cloneVec(spec.velocity);
+  const angularVelocityDeg = cloneVec(spec.angularVelocityDeg);
+  const movingKinematic = spec.kind === 'kinematic'
+    && (length(velocity) > 0 || (!spec.fixedRotation && length(angularVelocityDeg) > 0));
   return {
-    ...deepClone(spec), rotationDeg: rotation, velocity: cloneVec(spec.velocity), angularVelocityDeg: cloneVec(spec.angularVelocityDeg),
+    ...deepClone(spec), rotationDeg: rotation, velocity, angularVelocityDeg,
     fixtures: spec.fixtures.map(f => ({ ...deepClone(f), localPosition: cloneVec(f.localPosition), categoryBits: f.categoryBits ?? 1, maskBits: f.maskBits ?? 0xffff_ffff })),
     inverseMassQ: bodyMassInverseQ(spec), gravityScaleQ: spec.gravityScaleQ ?? Q, linearDampingQ: spec.linearDampingQ ?? 12_000, angularDampingQ: spec.angularDampingQ ?? 20_000,
     frictionQ: spec.frictionQ ?? 500_000, restitutionQ: spec.restitutionQ ?? 0, enabled: spec.enabled ?? true, allowSleep: spec.allowSleep ?? true,
-    sleepSpeedThreshold: spec.sleepSpeedThreshold ?? 8, sleepTicks: spec.sleepTicks ?? 60, awake: spec.kind === 'dynamic', sleepCounter: 0, grounded: false, groundNormal: v3(0, Q, 0), accumulatedImpulse: v3(), accumulatedTorque: v3()
+    sleepSpeedThreshold: spec.sleepSpeedThreshold ?? 8, sleepTicks: spec.sleepTicks ?? 60, awake: spec.kind === 'dynamic' || movingKinematic, sleepCounter: 0, grounded: false, groundNormal: v3(0, Q, 0), accumulatedImpulse: v3(), accumulatedTorque: v3()
   };
 }
 function makeCharacter(spec: SpatialCharacterSpec): RuntimeSpatialCharacter { const coyoteTicks=Math.max(0,Math.round(spec.coyoteTicks??6)),jumpBufferTicks=Math.max(0,Math.round(spec.jumpBufferTicks??6));return { ...deepClone(spec), airControlQ: spec.airControlQ ?? 250_000, groundProbe: spec.groundProbe ?? 80, maxSlopeDeg: spec.maxSlopeDeg ?? 50, footstepDistance: spec.footstepDistance ?? 900, stepHeight: spec.stepHeight ?? 450, groundSnapDistance: spec.groundSnapDistance ?? 180, skinWidth: spec.skinWidth ?? 8, platformInheritanceQ: spec.platformInheritanceQ ?? Q, coyoteTicks, jumpBufferTicks, ticksSinceGrounded:coyoteTicks+1, jumpBufferRemaining:0, desiredDirection: v3(), desiredSpeedQ: Q, jumpQueued: false, grounded: false, distanceSinceFootstep: 0, nextFoot: 'left', supportVelocity: v3() }; }
@@ -954,7 +1150,11 @@ export class SpatialEmbodimentWorld {
     for (const material of config.materials ?? []) { if (this.materialMap.has(material.id)) throw new Error(`duplicate material ${material.id}`); this.materialMap.set(material.id, deepClone(material)); }
     for (const body of config.bodies) { if (this.bodyMap.has(body.id)) throw new Error(`duplicate body ${body.id}`); this.bodyMap.set(body.id, makeRuntimeBody(body)); }
     for (const character of config.characters ?? []) { if (!this.bodyMap.has(character.bodyId)) throw new Error(`character ${character.id} missing body ${character.bodyId}`); this.characterMap.set(character.id, makeCharacter(character)); }
-    for (const joint of config.joints ?? []) { if (!this.bodyMap.has(joint.bodyA) || !this.bodyMap.has(joint.bodyB)) throw new Error(`joint ${joint.id} references missing body`); this.jointMap.set(joint.id, { ...deepClone(joint), enabled: joint.enabled ?? true, broken: false, lastForce: 0 }); }
+    for (const joint of config.joints ?? []) {
+      if (!this.bodyMap.has(joint.bodyA) || !this.bodyMap.has(joint.bodyB)) throw new Error(`joint ${joint.id} references missing body`);
+      if (joint.type === 'hinge' && !hasValidHingeLimits(joint)) throw new Error(`hinge joint ${joint.id} requires ordered millidegree limits`);
+      this.jointMap.set(joint.id, { ...deepClone(joint), enabled: joint.enabled ?? true, broken: false, lastForce: 0 });
+    }
     for (const listener of config.listeners ?? []) this.listenerMap.set(listener.id, makeListener(listener));
   }
 
@@ -1038,14 +1238,17 @@ export class SpatialEmbodimentWorld {
     this.currentContacts = this.currentContacts.filter(contact => !affected.has(contact.id));
   }
 
-  private applyHeightfieldPatch(command: Extract<SpatialCommand, { type: 'patch-heightfield' }>): void {
+  private prepareHeightfieldPatch(
+    command: Extract<SpatialCommand, { type: 'patch-heightfield' }>,
+    stagedHeightfields: Map<RuntimeSpatialFixture, HeightfieldShape>,
+  ): () => void {
     const body = this.bodyMap.get(command.bodyId);
     if (!body) throw new Error(`SPATIAL_HEIGHTFIELD_PATCH_BODY_MISSING:${command.bodyId}`);
     if (body.kind === 'dynamic') throw new Error(`SPATIAL_HEIGHTFIELD_PATCH_DYNAMIC_BODY_UNSUPPORTED:${body.id}`);
     const fixture = body.fixtures.find(candidate => candidate.id === command.fixtureId);
     if (!fixture) throw new Error(`SPATIAL_HEIGHTFIELD_PATCH_FIXTURE_MISSING:${command.bodyId}:${command.fixtureId}`);
     if (fixture.shape.type !== 'heightfield') throw new Error(`SPATIAL_HEIGHTFIELD_PATCH_SHAPE_UNSUPPORTED:${command.bodyId}:${command.fixtureId}`);
-    const shape: HeightfieldShape = fixture.shape as HeightfieldShape;
+    const shape = stagedHeightfields.get(fixture) ?? fixture.shape;
     if (!Array.isArray(command.samples) || command.samples.length === 0 || command.samples.length > MAX_HEIGHTFIELD_PATCH_SAMPLES) throw new Error('SPATIAL_HEIGHTFIELD_PATCH_SAMPLE_COUNT_INVALID');
     const samples = [...command.samples].map((sample, index) => {
       if (!sample || !Number.isSafeInteger(sample.index) || sample.index < 0 || sample.index >= shape.heights.length) throw new Error(`SPATIAL_HEIGHTFIELD_PATCH_INDEX_INVALID:${index}`);
@@ -1059,30 +1262,130 @@ export class SpatialEmbodimentWorld {
     if (changedSamples.length === 0) throw new Error('SPATIAL_HEIGHTFIELD_PATCH_NOOP');
     const nextHeights = [...shape.heights];
     for (const sample of changedSamples) nextHeights[sample.index] = sample.height;
-    fixture.shape = { ...shape, heights: nextHeights };
-    const nextHeightfieldRoot = spatialHeightfieldRoot(body.id, fixture.id, fixture.shape);
-    this.invalidateHeightfieldContacts(body.id, fixture.id);
-    const base = { kind: 'terrain-mutation' as const, phase: 'patch' as const, format: SPATIAL_HEIGHTFIELD_MUTATION_FORMAT, version: SPATIAL_HEIGHTFIELD_MUTATION_VERSION, tick: this.tickValue, bodyId: body.id, fixtureId: fixture.id, samples: changedSamples, previousHeightfieldRoot, nextHeightfieldRoot };
-    this.currentEvents.push({ ...base, mutationRoot: semanticHash(base) });
+    const nextShape = { ...shape, heights: nextHeights };
+    const nextHeightfieldRoot = spatialHeightfieldRoot(body.id, fixture.id, nextShape);
+    const base = { kind: 'terrain-mutation' as const, phase: 'patch' as const, format: SPATIAL_HEIGHTFIELD_MUTATION_FORMAT, version: SPATIAL_HEIGHTFIELD_MUTATION_VERSION, tick: command.tick, bodyId: body.id, fixtureId: fixture.id, samples: changedSamples, previousHeightfieldRoot, nextHeightfieldRoot };
+    const event = { ...base, mutationRoot: semanticHash(base) };
+    stagedHeightfields.set(fixture, nextShape);
+    return () => {
+      fixture.shape = nextShape;
+      this.invalidateHeightfieldContacts(body.id, fixture.id);
+      this.currentEvents.push(event);
+    };
   }
 
-  private applyCommand(command: SpatialCommand): void {
-    if (command.type === 'set-listener') { const listener = this.listenerMap.get(command.listenerId); if (!listener) throw new Error(`listener ${command.listenerId} missing`); listener.position = cloneVec(command.position); if (command.forward) listener.forward = cloneVec(command.forward); return; }
-    if (command.type === 'move-character') { const character = this.characterMap.get(command.characterId); if (!character) throw new Error(`character ${command.characterId} missing`); character.desiredDirection = cloneVec(command.direction); character.desiredSpeedQ = command.speedQ ?? Q; return; }
-    if (command.type === 'jump-character') { const character = this.characterMap.get(command.characterId); if (!character) throw new Error(`character ${command.characterId} missing`); character.jumpQueued = true; character.jumpBufferRemaining=Math.max(character.jumpBufferRemaining,character.jumpBufferTicks); return; }
-    if (command.type === 'set-joint-motor') { const joint = this.jointMap.get(command.jointId); if (!joint || joint.type !== 'hinge') throw new Error(`hinge joint ${command.jointId} missing`); joint.motorSpeedDeg = command.motorSpeedDeg; if (command.maxMotorTorque !== undefined) joint.maxMotorTorque = command.maxMotorTorque; return; }
-    if (command.type === 'patch-heightfield') { this.applyHeightfieldPatch(command); return; }
-    const body = this.bodyMap.get(command.bodyId); if (!body) throw new Error(`body ${command.bodyId} missing`);
-    body.awake = true; body.sleepCounter = 0;
-     if (command.type === 'set-velocity') body.velocity = cloneVec(command.velocity);
-     else if (command.type === 'teleport') {
-       if (command.rotationDeg && body.fixtures.some(fixture => fixture.shape.type === 'heightfield') && (command.rotationDeg.x !== 0 || command.rotationDeg.y !== 0 || command.rotationDeg.z !== 0)) throw new Error(`body ${body.id} heightfield rotation is unsupported`);
-       body.position = cloneVec(command.position); if (command.rotationDeg) body.rotationDeg = cloneVec(command.rotationDeg);
-     }
-    else if (command.type === 'apply-impulse' && body.kind === 'dynamic') {
-      body.velocity = add(body.velocity, mul(command.impulse, body.inverseMassQ / Q));
-      if (command.worldPoint && !body.fixedRotation) { const r = sub(command.worldPoint, body.position); body.angularVelocityDeg = add(body.angularVelocityDeg, v3(Math.round((r.y * command.impulse.z - r.z * command.impulse.y) / 10_000), Math.round((r.z * command.impulse.x - r.x * command.impulse.z) / 10_000), Math.round((r.x * command.impulse.y - r.y * command.impulse.x) / 10_000))); }
+  private prepareCommand(command: SpatialCommand, stagedHeightfields: Map<RuntimeSpatialFixture, HeightfieldShape>,
+    stagedMotion: Map<string, CommandMotion>): () => void {
+    if (command.type === 'patch-heightfield') return this.prepareHeightfieldPatch(command, stagedHeightfields);
+    if (command.type === 'set-listener') {
+      const listener = this.listenerMap.get(command.listenerId);
+      if (!listener) throw new Error(`listener ${command.listenerId} missing`);
+      const position = copyCommandVector('set-listener.position', command.position);
+      const forward = command.forward ? copyCommandVector('set-listener.forward', command.forward) : null;
+      return () => {
+        listener.position = position;
+        if (forward) listener.forward = forward;
+      };
     }
+    if (command.type === 'move-character' || command.type === 'jump-character') {
+      const character = this.characterMap.get(command.characterId);
+      if (!character) throw new Error(`character ${command.characterId} missing`);
+      if (command.type === 'move-character') {
+        const direction = copyCommandVector('move-character.direction', command.direction);
+        const speedQ = command.speedQ ?? Q;
+        if (!Number.isFinite(speedQ) || !Number.isFinite(qmul(character.walkSpeed, speedQ))) {
+          throw new Error('move-character.speedQ must produce a finite target speed');
+        }
+        return () => {
+          character.desiredDirection = direction;
+          character.desiredSpeedQ = speedQ;
+        };
+      }
+      return () => {
+        character.jumpQueued = true;
+        character.jumpBufferRemaining = Math.max(character.jumpBufferRemaining, character.jumpBufferTicks);
+      };
+    }
+    if (command.type === 'set-joint-motor') {
+      const joint = this.jointMap.get(command.jointId);
+      if (!joint || joint.type !== 'hinge') throw new Error(`hinge joint ${command.jointId} missing`);
+      const { motorSpeedDeg, maxMotorTorque } = command;
+      if (!Number.isFinite(motorSpeedDeg)) throw new Error('set-joint-motor.motorSpeedDeg must be finite');
+      if (maxMotorTorque !== undefined && !Number.isFinite(maxMotorTorque)) throw new Error('set-joint-motor.maxMotorTorque must be finite');
+      return () => {
+        joint.motorSpeedDeg = motorSpeedDeg;
+        if (maxMotorTorque !== undefined) joint.maxMotorTorque = maxMotorTorque;
+      };
+    }
+    const body = this.bodyMap.get(command.bodyId);
+    if (!body) throw new Error(`body ${command.bodyId} missing`);
+    const motion = stagedMotion.get(body.id);
+    const wake = () => {
+      body.awake = true;
+      body.sleepCounter = 0;
+    };
+    if (command.type === 'set-velocity') {
+      const velocity = copyCommandVector('set-velocity.velocity', command.velocity);
+      return () => { wake(); body.velocity = velocity; };
+    }
+    if (command.type === 'set-angular-velocity') {
+      if (body.kind === 'static' || body.fixedRotation) throw new Error(`body ${body.id} cannot be rotated`);
+      const vector = command.angularVelocityDeg;
+      if (!safeIntegerVector(vector)) {
+        throw new Error('set-angular-velocity.angularVelocityDeg must use safe integers');
+      }
+      const velocity = cloneVec(vector);
+      if (motion) motion.angularVelocityDeg = velocity;
+      return () => { wake(); body.angularVelocityDeg = velocity; };
+    }
+    if (command.type === 'apply-angular-impulse') {
+      if (body.kind !== 'dynamic' || body.fixedRotation) throw new Error(`body ${body.id} cannot receive an angular impulse`);
+      if (!body.inertiaQ) throw new Error(`body ${body.id} requires inertiaQ for an angular impulse`);
+      const impulse = command.angularImpulse;
+      if (!safeIntegerVector(impulse)) throw new Error('apply-angular-impulse.angularImpulse must use safe integers');
+      const impulseMotion = motion!;
+      const current = impulseMotion.angularVelocityDeg;
+      const delta = angularVelocityForWorldImpulse(impulseMotion.rotationDeg, body.inertiaQ, impulse);
+      const velocity = add(current, delta);
+      if (!safeIntegerVector(current) || !safeIntegerVector(delta) || !safeIntegerVector(velocity)) {
+        throw new Error('apply-angular-impulse.angularVelocityDeg exceeds the safe integer range');
+      }
+      impulseMotion.angularVelocityDeg = velocity;
+      return () => { wake(); body.angularVelocityDeg = velocity; };
+    }
+    if (command.type === 'teleport') {
+      if (command.rotationDeg && body.fixtures.some(fixture => fixture.shape.type === 'heightfield') && (command.rotationDeg.x !== 0 || command.rotationDeg.y !== 0 || command.rotationDeg.z !== 0)) throw new Error(`body ${body.id} heightfield rotation is unsupported`);
+      const position = copyCommandVector('teleport.position', command.position);
+      const rotation = command.rotationDeg ? copyCommandVector('teleport.rotationDeg', command.rotationDeg) : null;
+      if (motion) {
+        motion.position = position;
+        if (rotation) motion.rotationDeg = rotation;
+      }
+      return () => {
+        wake();
+        body.position = position;
+        if (rotation) body.rotationDeg = rotation;
+      };
+    }
+    if (command.type !== 'apply-impulse' || body.kind !== 'dynamic') return wake;
+    const impulse = command.impulse;
+    validateFiniteVec('apply-impulse.impulse', impulse);
+    const velocityChange = mul(impulse, body.inverseMassQ / Q);
+    validateFiniteVec('apply-impulse.velocityChange', velocityChange);
+    const point = !body.fixedRotation ? command.worldPoint : null;
+    if (point && ![point.x, point.y, point.z].every(Number.isFinite)) throw new Error('SPATIAL_COMMAND_IMPULSE_POINT_INVALID');
+    if (point && motion) {
+      const angularChange = angularVelocityForImpulse(motion, sub(point, motion.position), impulse);
+      motion.angularVelocityDeg = add(motion.angularVelocityDeg, angularChange);
+    }
+    return () => {
+      wake();
+      body.velocity = add(body.velocity, velocityChange);
+      if (point) {
+        const angularChange = angularVelocityForImpulse(body, sub(point, body.position), impulse);
+        body.angularVelocityDeg = add(body.angularVelocityDeg, angularChange);
+      }
+    };
   }
 
   private applyCharacterControllers(): void {
@@ -1132,12 +1435,17 @@ export class SpatialEmbodimentWorld {
     for (const character of this.characterMap.values()) { character.grounded = false; character.supportBodyId = undefined; character.supportVelocity = v3(); }
   }
 
-  private applyMovingPlatformInheritance(): void {
+  private applyMovingPlatformInheritance(stagedMotion?: Map<string, CommandMotion>): void {
     for (const character of this.characterMap.values()) {
       if (!character.supportBodyId) continue;
       const body = this.bodyMap.get(character.bodyId), support = this.bodyMap.get(character.supportBodyId);
       if (!body || !support || support.kind !== 'kinematic') continue;
       const transfer = mul(support.velocity, character.platformInheritanceQ / Q / this.config.stepHz);
+      if (stagedMotion) {
+        const motion = stagedMotion.get(body.id);
+        if (motion) motion.position = add(motion.position, transfer);
+        continue;
+      }
       body.position = add(body.position, transfer); character.supportVelocity = cloneVec(support.velocity); this.diagnosticsValue.movingPlatformTransfers++;
     }
   }
@@ -1192,11 +1500,49 @@ export class SpatialEmbodimentWorld {
     return contacts.sort((a,b)=>a.id.localeCompare(b.id));
   }
 
-  private applyCachedImpulse(contact: SpatialContactPoint): void {
-    if (contact.sensor || (contact.normalImpulse <= 0&&contact.tangentImpulse<=0)) return;
-    const a=this.bodyForContact(contact.bodyA), b=this.bodyForContact(contact.bodyB), invA=a?.inverseMassQ??0, invB=b?.inverseMassQ??0;
-    if(contact.normalImpulse>0){const impulseVec=mul(contact.normal,contact.normalImpulse/Q);if(a?.kind==='dynamic')a.velocity=sub(a.velocity,mul(impulseVec,invA/Q));if(b?.kind==='dynamic')b.velocity=add(b.velocity,mul(impulseVec,invB/Q));this.diagnosticsValue.warmStartedContacts++;}
-    if(contact.tangentImpulse>0&&length(contact.tangent)>0){const frictionVec=mul(contact.tangent,contact.tangentImpulse/Q);if(a?.kind==='dynamic')a.velocity=add(a.velocity,mul(frictionVec,invA/Q));if(b?.kind==='dynamic')b.velocity=sub(b.velocity,mul(frictionVec,invB/Q));this.diagnosticsValue.warmStartedFrictionContacts++;}
+  private contactLeverArms(contacts: SpatialContactPoint[]): Map<SpatialContactPoint, ContactLeverArms> {
+    const result = new Map<SpatialContactPoint, ContactLeverArms>();
+    for (const contact of contacts) {
+      if (contact.sensor) continue;
+      const a = this.bodyForContact(contact.bodyA), b = this.bodyForContact(contact.bodyB);
+      if (!contactInertia(a) && !contactInertia(b)) continue;
+      result.set(contact, {a:a ? sub(contact.point, a.position) : v3(), b:b ? sub(contact.point, b.position) : v3()});
+    }
+    return result;
+  }
+
+  private applyCachedImpulse(contact: SpatialContactPoint, levers?: ContactLeverArms): void {
+    if (contact.sensor || (contact.normalImpulse <= 0 && contact.tangentImpulse <= 0)) return;
+    const a = this.bodyForContact(contact.bodyA), b = this.bodyForContact(contact.bodyB);
+    const invTotal = (a?.inverseMassQ ?? 0) + (b?.inverseMassQ ?? 0);
+    if (invTotal <= 0) return;
+    const {normal, tangent} = contact;
+    const angular = levers !== undefined;
+    const relative = sub(pointVelocity(b, levers?.b), pointVelocity(a, levers?.a));
+    const inverseMassNormal = invTotal + contactInverseMassQ(a, levers?.a, normal) + contactInverseMassQ(b, levers?.b, normal);
+    // A cached impulse can oppose current motion only up to the point where it stops that motion.
+    const stoppingImpulse = Math.max(0, Math.floor(-dot(relative, normal) / inverseMassNormal));
+    contact.normalImpulse = Math.min(contact.normalImpulse, stoppingImpulse);
+    contact.impulse = contact.normalImpulse;
+    if (contact.normalImpulse > 0) {
+      const impulse = mul(normal, contact.normalImpulse / Q);
+      applyBodyContactImpulse(a, levers?.a, impulse, -1);
+      applyBodyContactImpulse(b, levers?.b, impulse, 1);
+      this.diagnosticsValue.warmStartedContacts++;
+    }
+    if (contact.tangentImpulse > 0) {
+      const frictionQ = Math.round(((a?.frictionQ ?? 500_000) + (b?.frictionQ ?? 500_000)) / 2);
+      const tangentRelative = angular ? sub(pointVelocity(b, levers?.b), pointVelocity(a, levers?.a)) : relative;
+      const inverseMassTangent = invTotal + contactInverseMassQ(a, levers?.a, tangent) + contactInverseMassQ(b, levers?.b, tangent);
+      const stoppingFriction = Math.max(0, Math.floor(dot(tangentRelative, tangent) / inverseMassTangent));
+      contact.tangentImpulse = Math.min(contact.tangentImpulse, stoppingFriction, qmul(contact.normalImpulse, frictionQ));
+    }
+    if (contact.tangentImpulse > 0) {
+      const impulse = mul(tangent, contact.tangentImpulse / Q);
+      applyBodyContactImpulse(a, levers?.a, impulse, 1);
+      applyBodyContactImpulse(b, levers?.b, impulse, -1);
+      this.diagnosticsValue.warmStartedFrictionContacts++;
+    }
   }
 
   private markGroundSupport(contact: SpatialContactPoint): void {
@@ -1205,7 +1551,7 @@ export class SpatialEmbodimentWorld {
       {body:this.bodyForContact(contact.bodyA),support:this.bodyForContact(contact.bodyB),normal:mul(contact.normal,-1)},
       {body:this.bodyForContact(contact.bodyB),support:this.bodyForContact(contact.bodyA),normal:contact.normal}
     ];
-    for(const candidate of candidates){const body=candidate.body;if(!body||body.kind!=='dynamic')continue;const character=this.bodyCharacter(body.id),maxSlope=character?.maxSlopeDeg??50,minimum=Math.cos(maxSlope*Math.PI/180)*Q;if(candidate.normal.y<minimum)continue;body.grounded=true;body.groundNormal=cloneVec(candidate.normal);if(body.velocity.y<0)body.velocity.y=0;if(character){character.grounded=true;character.supportBodyId=candidate.support?.id;character.supportVelocity=cloneVec(candidate.support?.velocity);}}
+    for(const candidate of candidates){const body=candidate.body;if(!body||body.kind!=='dynamic')continue;const character=this.bodyCharacter(body.id),maxSlope=character?.maxSlopeDeg??50,minimum=Math.cos(maxSlope*Math.PI/180)*Q;if(candidate.normal.y<minimum)continue;body.grounded=true;body.groundNormal=cloneVec(candidate.normal);if(body.velocity.y<0&&(character||!contactInertia(body)))body.velocity.y=0;if(character){character.grounded=true;character.supportBodyId=candidate.support?.id;character.supportVelocity=cloneVec(candidate.support?.velocity);}}
   }
 
   private tryCharacterSteps(contacts: SpatialContactPoint[]): SpatialContactPoint[] {
@@ -1242,8 +1588,9 @@ export class SpatialEmbodimentWorld {
       if(contact.sensor)continue;
       const a=this.bodyForContact(contact.bodyA),b=this.bodyForContact(contact.bodyB);const dynamic=[a,b].filter((body): body is RuntimeSpatialBody=>Boolean(body&&body.kind==='dynamic'));
       const minInverse=dynamic.length?Math.min(...dynamic.map(body=>Math.max(1,body.inverseMassQ))):Q;const supportImpulse=Math.round(length(this.gravity)/this.config.stepHz*Q/minInverse);
-      const persistent=Math.abs(contact.normal.y)>=Q*.5?Math.min(contact.normalImpulse,supportImpulse):Math.min(contact.normalImpulse,100),frictionQ=Math.round(((a?.frictionQ??500_000)+(b?.frictionQ??500_000))/2),maximumTangent=qmul(persistent,frictionQ);
-      if(persistent>0)this.contactImpulseCache.set(contact.id,{normalImpulse:persistent,tangentImpulse:Math.min(contact.tangentImpulse,maximumTangent),tangent:cloneVec(contact.tangent)});
+      const normalImpulse = contact.normalImpulse ?? contact.impulse;
+      const persistent=Math.abs(contact.normal.y)>=Q*.5?Math.min(normalImpulse,supportImpulse):Math.min(normalImpulse,100),frictionQ=Math.round(((a?.frictionQ??500_000)+(b?.frictionQ??500_000))/2),maximumTangent=qmul(persistent,frictionQ);
+      if(persistent>0)this.contactImpulseCache.set(contact.id,{normalImpulse:persistent,tangentImpulse:Math.min(contact.tangentImpulse ?? 0,maximumTangent),tangent:cloneVec(contact.tangent)});
     }
     this.diagnosticsValue.persistentManifolds=this.contactImpulseCache.size;
   }
@@ -1257,17 +1604,52 @@ export class SpatialEmbodimentWorld {
     if(b?.kind==='dynamic')b.position=add(b.position,mul(contact.normal,correction*invB/Math.max(1,invTotal)/Q));
   }
 
-  private resolveContact(contact: SpatialContactPoint): void {
+  private resolveContact(contact: SpatialContactPoint, levers?: ContactLeverArms): void {
     if (contact.sensor) return;
-    const a = this.bodyForContact(contact.bodyA), b = this.bodyForContact(contact.bodyB); const invA = a?.inverseMassQ ?? 0, invB = b?.inverseMassQ ?? 0, invTotal = invA + invB; if (invTotal <= 0) return;
-    const normal = contact.normal; const va = a ? pointVelocity(a) : v3(), vb = b ? pointVelocity(b) : v3(); const relative = sub(vb, va); const normalVelocity = dot(relative, normal) / Q;
-    const restitutionQ = Math.max(a?.restitutionQ ?? 0, b?.restitutionQ ?? 0); const deltaImpulse = normalVelocity < 0 ? Math.round(-(normalVelocity) * (Q + restitutionQ) / Math.max(1, invTotal)) : 0; contact.normalImpulse = Math.max(0, contact.normalImpulse + deltaImpulse); contact.impulse = contact.normalImpulse;
-    const impulseVec = mul(normal, deltaImpulse / Q);
-    if (a?.kind === 'dynamic') a.velocity = sub(a.velocity, mul(impulseVec, invA / Q));
-    if (b?.kind === 'dynamic') b.velocity = add(b.velocity, mul(impulseVec, invB / Q));
-    const tangentVelocity = sub(relative, mul(normal, normalVelocity / Q)); const tangentLength = length(tangentVelocity); if (tangentLength > 0) {
-      const tangent = normalizeQ(tangentVelocity);if(contact.tangentImpulse>0&&dot(tangent,contact.tangent)<0)contact.tangentImpulse=0;contact.tangent=cloneVec(tangent);const frictionQ = Math.round(((a?.frictionQ ?? 500_000) + (b?.frictionQ ?? 500_000)) / 2); const maxFriction = qmul(Math.abs(contact.normalImpulse), frictionQ); const desiredFriction = qmul(Math.round(tangentLength), frictionQ); const frictionImpulse = Math.min(Math.max(0, maxFriction - contact.tangentImpulse), desiredFriction); contact.tangentImpulse += frictionImpulse; const f = mul(tangent, frictionImpulse / Q);
-      if (a?.kind === 'dynamic') a.velocity = add(a.velocity, mul(f, invA / Q)); if (b?.kind === 'dynamic') b.velocity = sub(b.velocity, mul(f, invB / Q));
+    const a = this.bodyForContact(contact.bodyA), b = this.bodyForContact(contact.bodyB);
+    const invTotal = (a?.inverseMassQ ?? 0) + (b?.inverseMassQ ?? 0);
+    if (invTotal <= 0) return;
+    const {normal} = contact;
+    const angular = levers !== undefined;
+    const relative = sub(pointVelocity(b, levers?.b), pointVelocity(a, levers?.a));
+    const normalVelocity = dot(relative, normal) / Q;
+    const inverseMassNormal = invTotal + contactInverseMassQ(a, levers?.a, normal) + contactInverseMassQ(b, levers?.b, normal);
+    const restitutionQ = Math.max(a?.restitutionQ ?? 0, b?.restitutionQ ?? 0);
+    const deltaImpulse = normalVelocity < 0 ? Math.round(-normalVelocity * (Q + restitutionQ) / Math.max(1, inverseMassNormal)) : 0;
+    contact.normalImpulse = Math.max(0, contact.normalImpulse + deltaImpulse);
+    contact.impulse = contact.normalImpulse;
+    const normalImpulse = mul(normal, deltaImpulse / Q);
+    applyBodyContactImpulse(a, levers?.a, normalImpulse, -1);
+    applyBodyContactImpulse(b, levers?.b, normalImpulse, 1);
+
+    const tangentRelative = angular ? sub(pointVelocity(b, levers?.b), pointVelocity(a, levers?.a)) : relative;
+    const tangentNormalVelocity = angular ? dot(tangentRelative, normal) / Q : normalVelocity;
+    const tangentVelocity = sub(tangentRelative, mul(normal, tangentNormalVelocity / Q));
+    const tangentLength = length(tangentVelocity);
+    if (tangentLength > 0) {
+      const tangent = normalizeQ(tangentVelocity);
+      const frictionQ = Math.round(((a?.frictionQ ?? 500_000) + (b?.frictionQ ?? 500_000)) / 2);
+      const maxFriction = qmul(Math.abs(contact.normalImpulse), frictionQ);
+      let impulse: IntVector3;
+      if (angular) {
+        const previous = mul(contact.tangent, contact.tangentImpulse / Q);
+        const inverseMassTangent = invTotal + contactInverseMassQ(a, levers?.a, tangent) + contactInverseMassQ(b, levers?.b, tangent);
+        const desired = add(previous, mul(tangent, tangentLength / inverseMassTangent));
+        const desiredLength = length(desired);
+        const frictionLimit = Math.max(0, maxFriction);
+        const next = desiredLength > frictionLimit ? mul(desired, frictionLimit / desiredLength) : desired;
+        contact.tangentImpulse = Math.round(length(next));
+        contact.tangent = contact.tangentImpulse > 0 ? normalizeQ(next) : v3();
+        impulse = sub(next, previous);
+      } else {
+        if (contact.tangentImpulse > 0 && dot(tangent, contact.tangent) < 0) contact.tangentImpulse = 0;
+        contact.tangent = cloneVec(tangent);
+        const frictionImpulse = Math.min(Math.max(0, maxFriction - contact.tangentImpulse), qmul(Math.round(tangentLength), frictionQ));
+        contact.tangentImpulse += frictionImpulse;
+        impulse = mul(tangent, frictionImpulse / Q);
+      }
+      applyBodyContactImpulse(a, levers?.a, impulse, 1);
+      applyBodyContactImpulse(b, levers?.b, impulse, -1);
     }
     this.markGroundSupport(contact);
   }
@@ -1275,13 +1657,11 @@ export class SpatialEmbodimentWorld {
   private solveJoints(): void {
     for (const joint of [...this.jointMap.values()].sort((a, b) => a.id.localeCompare(b.id))) {
       if (!joint.enabled || joint.broken) continue; const a = this.bodyMap.get(joint.bodyA)!, b = this.bodyMap.get(joint.bodyB)!; const invA = a.inverseMassQ, invB = b.inverseMassQ, invTotal = invA + invB; if (invTotal <= 0) continue;
-      let error = 0; let normal = normalizeQ(sub(b.position, a.position));
-      if (joint.type === 'distance') error = distance(a.position, b.position) - joint.restLength;
-      else { const pa = add(a.position, joint.localAnchorA ?? v3()), pb = add(b.position, joint.localAnchorB ?? v3()); normal = normalizeQ(sub(pb, pa)); error = distance(pa, pb); }
+      let {normal, error} = jointSeparation(joint, a, b);
       const stiffnessQ = joint.type === 'hinge' ? 900_000 : (joint.stiffnessQ ?? 850_000); const force = Math.abs(qmul(Math.round(error), stiffnessQ)); joint.lastForce = force;
       if (joint.breakForce !== undefined && force > joint.breakForce) { joint.broken = true; this.currentEvents.push({ kind: 'joint', phase: 'break', tick: this.tickValue, jointId: joint.id, force }); continue; }
+      if (joint.type === 'hinge' && solveHingeRotation(joint, a, b)) ({normal, error} = jointSeparation(joint, a, b));
       const correction = qmul(Math.round(error), stiffnessQ); if (a.kind === 'dynamic') a.position = add(a.position, mul(normal, correction * invA / Math.max(1, invTotal) / Q)); if (b.kind === 'dynamic') b.position = sub(b.position, mul(normal, correction * invB / Math.max(1, invTotal) / Q));
-      if (joint.type === 'hinge' && (joint.motorSpeedDeg ?? 0) !== 0) { const axis = normalizeQ(joint.axis ?? v3(0, Q, 0)); const target = joint.motorSpeedDeg ?? 0; const current = (dot(sub(b.angularVelocityDeg, a.angularVelocityDeg), axis) / Q); const maxTorque = joint.maxMotorTorque ?? Math.abs(target); const delta = clamp(target - current, -maxTorque, maxTorque); if (a.kind === 'dynamic') a.angularVelocityDeg = sub(a.angularVelocityDeg, mul(axis, delta * invA / Math.max(1, invTotal) / Q)); if (b.kind === 'dynamic') b.angularVelocityDeg = add(b.angularVelocityDeg, mul(axis, delta * invB / Math.max(1, invTotal) / Q)); }
       this.diagnosticsValue.jointConstraints++;
     }
   }
@@ -1328,19 +1708,42 @@ export class SpatialEmbodimentWorld {
   }
 
   step(commands: SpatialCommand[] = []): { snapshot: SpatialEmbodimentSnapshot; events: SpatialEmbodimentEvent[] } {
+    const nextTick = this.tickValue + 1;
+    const due = commands.filter(command => command.tick === nextTick).sort((left, right) => left.id.localeCompare(right.id));
+    // Prepare every command before changing the tick, contacts or live body state.
+    const prepared: Array<() => void> = [];
+    if (due.length) {
+      const stagedHeightfields = new Map<RuntimeSpatialFixture, HeightfieldShape>();
+      const stagedMotion = new Map<string, CommandMotion>();
+      // Resolve the explicit impulse against commands that precede it at the same tick.
+      for (const command of due) {
+        if (command.type !== 'apply-angular-impulse' || stagedMotion.has(command.bodyId)) continue;
+        const body = this.bodyMap.get(command.bodyId);
+        if (body) stagedMotion.set(body.id, {
+          position:body.position, rotationDeg:body.rotationDeg, angularVelocityDeg:body.angularVelocityDeg, inertiaQ:body.inertiaQ,
+        });
+      }
+      if (stagedMotion.size) this.applyMovingPlatformInheritance(stagedMotion);
+      for (const command of due) prepared.push(this.prepareCommand(command, stagedHeightfields, stagedMotion));
+    }
     this.tickValue++; this.currentEvents = []; this.diagnosticsValue = { broadPhasePairs: 0, narrowPhaseTests: 0, contacts: 0, sensorContacts: 0, groundedBodies: 0, sleepingBodies: 0, characterControllers: this.characterMap.size, jointConstraints: 0, microsteps: 1, ccdBodies: 0, audioEvents: 0, hapticEvents: 0, footstepEvents: 0, broadPhaseCells: 0, persistentManifolds: this.contactImpulseCache.size, warmStartedContacts: 0, steppedCharacters: 0, snappedCharacters: 0, movingPlatformTransfers: 0, solverIslands:0, largestSolverIsland:0, sleepingIslands:0, warmStartedFrictionContacts:0, coyoteJumps:0, bufferedJumps:0, capsuleObbContacts:0, gjkCalls: 0, epaCalls: 0, convexContacts: 0, convexFallbacks: 0 };
     this.applyMovingPlatformInheritance();
-    for (const command of commands.filter(c => c.tick === this.tickValue).sort((a, b) => a.id.localeCompare(b.id))) this.applyCommand(command);
-    this.applyCharacterControllers(); this.resetGrounding(); const previousPositions = new Map([...this.bodyMap.values()].map(body => [body.id, cloneVec(body.position)]));
-    const fastest = Math.max(0, ...[...this.bodyMap.values()].filter(b => b.kind === 'dynamic').map(b => length(b.velocity))); const bullets = [...this.bodyMap.values()].filter(b => b.bullet && b.kind === 'dynamic').length; const substeps = clamp(Math.max(1, bullets ? Math.ceil(fastest / Math.max(1, this.config.stepHz * 400)) : 1), 1, this.maxSubsteps); this.diagnosticsValue.microsteps = substeps; this.diagnosticsValue.ccdBodies = bullets;
+    for (const apply of prepared) apply();
+    this.applyCharacterControllers(); this.resetGrounding();
+    const bodies = [...this.bodyMap.values()];
+    const previousPositions = new Map(bodies.map(body => [body.id, cloneVec(body.position)]));
+    const angularContacts = bodies.some(body => contactInertia(body) !== undefined);
+    const fastest = Math.max(0, ...bodies.filter(b => b.kind === 'dynamic').map(b => length(b.velocity))); const bullets = bodies.filter(b => b.bullet && b.kind === 'dynamic').length; const substeps = clamp(Math.max(1, bullets ? Math.ceil(fastest / Math.max(1, this.config.stepHz * 400)) : 1), 1, this.maxSubsteps); this.diagnosticsValue.microsteps = substeps; this.diagnosticsValue.ccdBodies = bullets;
     const subHz = this.config.stepHz * substeps;
     for (let substep = 0; substep < substeps; substep++) {
       for (const body of this.bodyMap.values()) this.integrateVelocity(body, subHz);
       for (const body of this.bodyMap.values()) this.integratePosition(body, subHz);
       for (let i = 0; i < this.positionIterations; i++) this.solveJoints();
       let contacts = [...this.floorContacts(), ...this.pairContacts()]; contacts = this.tryCharacterSteps(contacts);
-      for (const contact of contacts) { this.applyCachedImpulse(contact); this.correctContactPosition(contact); }
-      for (let i = 0; i < this.velocityIterations; i++) for (const contact of contacts) this.resolveContact(contact);
+      // Preserve the contact geometry before positional correction moves either body.
+      const levers = angularContacts ? this.contactLeverArms(contacts) : undefined;
+      for (const contact of contacts) { this.applyCachedImpulse(contact, levers?.get(contact)); this.correctContactPosition(contact); }
+      for (let i = 0; i < this.velocityIterations; i++) for (const contact of contacts) this.resolveContact(contact, levers?.get(contact));
       this.currentContacts = contacts;
     }
     this.snapCharactersToGround(); this.updateContactCache(this.currentContacts); this.contactLifecycleAndSensory(this.currentContacts); this.emitFootsteps(previousPositions); const solverIslands=this.constraintIslands(this.currentContacts);this.updateSleep(solverIslands);
@@ -1380,20 +1783,35 @@ export class SpatialEmbodimentWorld {
 
   snapshot(): SpatialEmbodimentSnapshot {
     const bodies = [...this.bodyMap.values()].sort((a, b) => a.id.localeCompare(b.id)).map(canonicalBody), characters = [...this.characterMap.values()].sort((a, b) => a.id.localeCompare(b.id)).map(x => deepClone(x)), joints = [...this.jointMap.values()].sort((a, b) => a.id.localeCompare(b.id)).map(x => deepClone(x)), listeners = [...this.listenerMap.values()].sort((a, b) => a.id.localeCompare(b.id)).map(x => deepClone(x)), contacts = deepClone(this.currentContacts), events = deepClone(this.currentEvents), reality = deepClone(this.config.reality ?? {});
-    const bodyRoot = semanticHash(bodies), contactRoot = semanticHash(contacts), characterRoot = semanticHash(characters), sensoryRoot = semanticHash(events.filter(e => e.kind === 'spatial-audio' || e.kind === 'haptic' || e.kind === 'footstep')), jointRoot = semanticHash(joints);
-    const base = { format: 'rsr.spatial-embodiment-snapshot.v0.6' as const, runtimeVersion: SPATIAL_EMBODIMENT_VERSION as typeof SPATIAL_EMBODIMENT_VERSION, worldId: this.config.worldId, tick: this.tickValue, stepHz: this.config.stepHz, positionScale: POSITION_SCALE, floorY: this.floorY, gravity: cloneVec(this.gravity), velocityIterations: this.velocityIterations, positionIterations: this.positionIterations, maxSubsteps: this.maxSubsteps, broadPhaseCellSize: this.broadPhaseCellSize, contactPersistenceDistance: this.contactPersistenceDistance, materials: [...this.materialMap.values()].sort((a,b)=>a.id.localeCompare(b.id)).map(x=>deepClone(x)), reality, bodies, characters, joints, listeners, contacts, events, diagnostics: deepClone(this.diagnosticsValue), bodyRoot, contactRoot, characterRoot, sensoryRoot, jointRoot };
+    const roots = spatialSnapshotSectionRoots({ bodies, contacts, characters, events, joints });
+    const base = { format: SPATIAL_EMBODIMENT_SNAPSHOT_FORMAT, runtimeVersion: SPATIAL_EMBODIMENT_VERSION, worldId: this.config.worldId, tick: this.tickValue, stepHz: this.config.stepHz, positionScale: POSITION_SCALE, floorY: this.floorY, gravity: cloneVec(this.gravity), velocityIterations: this.velocityIterations, positionIterations: this.positionIterations, maxSubsteps: this.maxSubsteps, broadPhaseCellSize: this.broadPhaseCellSize, contactPersistenceDistance: this.contactPersistenceDistance, materials: [...this.materialMap.values()].sort((a,b)=>a.id.localeCompare(b.id)).map(x=>deepClone(x)), reality, bodies, characters, joints, listeners, contacts, events, diagnostics: deepClone(this.diagnosticsValue), ...roots } as const;
     return { ...base, stateRoot: semanticHash(base) };
   }
 
   static fromSnapshot(snapshot: SpatialEmbodimentSnapshot): SpatialEmbodimentWorld {
     if (!verifySpatialEmbodimentSnapshot(snapshot)) throw new Error('SPATIAL_SNAPSHOT_INTEGRITY_MISMATCH');
     const config: SpatialEmbodimentWorldConfig = { format: SPATIAL_EMBODIMENT_FORMAT, worldId: snapshot.worldId, stepHz: snapshot.stepHz, floorY: snapshot.floorY, gravity: cloneVec(snapshot.gravity), velocityIterations: snapshot.velocityIterations, positionIterations: snapshot.positionIterations, maxSubsteps: snapshot.maxSubsteps, broadPhaseCellSize: snapshot.broadPhaseCellSize, contactPersistenceDistance: snapshot.contactPersistenceDistance, materials: snapshot.materials.map(x => deepClone(x)), bodies: snapshot.bodies.map(body => ({ ...deepClone(body), fixtures: body.fixtures.map(f => deepClone(f)) })), characters: snapshot.characters.map(x => deepClone(x)), joints: snapshot.joints.map(x => deepClone(x)), listeners: snapshot.listeners.map(x => deepClone(x)), reality: deepClone(snapshot.reality) };
-    const world = new SpatialEmbodimentWorld(config); world.tickValue = snapshot.tick; world.bodyMap.clear(); for (const body of snapshot.bodies) world.bodyMap.set(body.id, canonicalBody(body)); world.characterMap.clear(); for (const character of snapshot.characters) world.characterMap.set(character.id, deepClone(character)); world.jointMap.clear(); for (const joint of snapshot.joints) world.jointMap.set(joint.id, deepClone(joint)); world.listenerMap.clear(); for (const listener of snapshot.listeners) world.listenerMap.set(listener.id, deepClone(listener)); world.currentContacts = deepClone(snapshot.contacts); world.currentEvents = deepClone(snapshot.events); world.previousContactIds = new Set(snapshot.contacts.map(c => c.id)); for (const contact of snapshot.contacts) if (!contact.sensor) world.contactImpulseCache.set(contact.id, { normalImpulse: contact.normalImpulse ?? contact.impulse, tangentImpulse: contact.tangentImpulse ?? 0, tangent: cloneVec(contact.tangent) }); world.diagnosticsValue = deepClone(snapshot.diagnostics); return world;
+    const world = new SpatialEmbodimentWorld(config);
+    world.tickValue = snapshot.tick;
+    world.bodyMap.clear();
+    for (const body of snapshot.bodies) world.bodyMap.set(body.id, canonicalBody(body));
+    world.characterMap.clear();
+    for (const character of snapshot.characters) world.characterMap.set(character.id, deepClone(character));
+    world.jointMap.clear();
+    for (const joint of snapshot.joints) world.jointMap.set(joint.id, deepClone(joint));
+    world.listenerMap.clear();
+    for (const listener of snapshot.listeners) world.listenerMap.set(listener.id, deepClone(listener));
+    world.currentContacts = deepClone(snapshot.contacts);
+    world.currentEvents = deepClone(snapshot.events);
+    world.previousContactIds = new Set(snapshot.contacts.map(contact => contact.id));
+    world.updateContactCache(world.currentContacts);
+    world.diagnosticsValue = deepClone(snapshot.diagnostics);
+    return world;
   }
 }
 
 
-export function spatialEmbodimentSnapshotBase(snapshot: SpatialEmbodimentSnapshot): Omit<SpatialEmbodimentSnapshot, 'stateRoot'> {
+function spatialEmbodimentSnapshotPayload(snapshot: SpatialEmbodimentSnapshot): Omit<SpatialEmbodimentSnapshot, 'stateRoot'> {
   return {
     format: snapshot.format,
     runtimeVersion: snapshot.runtimeVersion,
@@ -1402,21 +1820,21 @@ export function spatialEmbodimentSnapshotBase(snapshot: SpatialEmbodimentSnapsho
     stepHz: snapshot.stepHz,
     positionScale: snapshot.positionScale,
     floorY: snapshot.floorY,
-    gravity: deepClone(snapshot.gravity),
+    gravity: snapshot.gravity,
     velocityIterations: snapshot.velocityIterations,
     positionIterations: snapshot.positionIterations,
     maxSubsteps: snapshot.maxSubsteps,
     broadPhaseCellSize: snapshot.broadPhaseCellSize,
     contactPersistenceDistance: snapshot.contactPersistenceDistance,
-    materials: deepClone(snapshot.materials),
-    reality: deepClone(snapshot.reality),
-    bodies: deepClone(snapshot.bodies),
-    characters: deepClone(snapshot.characters),
-    joints: deepClone(snapshot.joints),
-    listeners: deepClone(snapshot.listeners),
-    contacts: deepClone(snapshot.contacts),
-    events: deepClone(snapshot.events),
-    diagnostics: deepClone(snapshot.diagnostics),
+    materials: snapshot.materials,
+    reality: snapshot.reality,
+    bodies: snapshot.bodies,
+    characters: snapshot.characters,
+    joints: snapshot.joints,
+    listeners: snapshot.listeners,
+    contacts: snapshot.contacts,
+    events: snapshot.events,
+    diagnostics: snapshot.diagnostics,
     bodyRoot: snapshot.bodyRoot,
     contactRoot: snapshot.contactRoot,
     characterRoot: snapshot.characterRoot,
@@ -1425,12 +1843,35 @@ export function spatialEmbodimentSnapshotBase(snapshot: SpatialEmbodimentSnapsho
   };
 }
 
+export function spatialEmbodimentSnapshotBase(snapshot: SpatialEmbodimentSnapshot): Omit<SpatialEmbodimentSnapshot, 'stateRoot'> {
+  return deepClone(spatialEmbodimentSnapshotPayload(snapshot));
+}
+
 export function computeSpatialEmbodimentStateRoot(snapshot: SpatialEmbodimentSnapshot): string {
-  return semanticHash(spatialEmbodimentSnapshotBase(snapshot));
+  return semanticHash(spatialEmbodimentSnapshotPayload(snapshot));
+}
+
+function spatialSnapshotSectionRoots({ bodies, contacts, characters, events, joints }: Pick<SpatialEmbodimentSnapshot, 'bodies' | 'contacts' | 'characters' | 'events' | 'joints'>) {
+  return {
+    bodyRoot: semanticHash(bodies),
+    contactRoot: semanticHash(contacts),
+    characterRoot: semanticHash(characters),
+    sensoryRoot: semanticHash(events.filter(event => event.kind === 'spatial-audio' || event.kind === 'haptic' || event.kind === 'footstep')),
+    jointRoot: semanticHash(joints),
+  };
 }
 
 export function verifySpatialEmbodimentSnapshot(snapshot: SpatialEmbodimentSnapshot): boolean {
-  return computeSpatialEmbodimentStateRoot(snapshot) === snapshot.stateRoot;
+  try {
+    if (snapshot?.format !== SPATIAL_EMBODIMENT_SNAPSHOT_FORMAT || computeSpatialEmbodimentStateRoot(snapshot) !== snapshot.stateRoot) return false;
+    if (snapshot.bodies.some(body => (body.inertiaQ !== undefined && !validInertiaQ(body.inertiaQ))
+      || !validAngularContactResponse(body))) return false;
+    const { bodyRoot, contactRoot, characterRoot, sensoryRoot, jointRoot } = spatialSnapshotSectionRoots(snapshot);
+    return snapshot.bodyRoot === bodyRoot && snapshot.contactRoot === contactRoot && snapshot.characterRoot === characterRoot
+      && snapshot.sensoryRoot === sensoryRoot && snapshot.jointRoot === jointRoot;
+  } catch {
+    return false;
+  }
 }
 
 export function spatialHeightfieldMutationEventBase(event: SpatialHeightfieldMutationEvent): Omit<SpatialHeightfieldMutationEvent, 'mutationRoot'> {
@@ -1527,6 +1968,16 @@ export function spatialEmbodimentSnapshotToCausalDelta(snapshot: SpatialEmbodime
   for (const event of snapshot.events) if (event.kind === 'terrain-mutation') facts.push({ subject: `body:${event.bodyId}`, predicate: 'spatial.heightfield.patch', object: event.mutationRoot });
   const evidence = { stateRoot: snapshot.stateRoot, bodyRoot: snapshot.bodyRoot, contactRoot: snapshot.contactRoot, characterRoot: snapshot.characterRoot, sensoryRoot: snapshot.sensoryRoot, jointRoot: snapshot.jointRoot };
   const base = { format: 'rfe.spatial-embodiment-causal-delta.v0.6' as const, worldId: snapshot.worldId, baseRealityRoot, tick: snapshot.tick, facts, evidence }; return { ...base, deltaRoot: semanticHash(base) };
+}
+
+export function verifySpatialEmbodimentCausalDelta(delta: SpatialEmbodimentCausalDelta): boolean {
+  if (delta?.format !== 'rfe.spatial-embodiment-causal-delta.v0.6' || !Array.isArray(delta.facts)) return false;
+  try {
+    const {deltaRoot, ...payload} = delta;
+    return typeof deltaRoot === 'string' && semanticHash(payload) === deltaRoot;
+  } catch {
+    return false;
+  }
 }
 
 export * from './kernel-binding.js';

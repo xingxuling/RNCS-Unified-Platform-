@@ -223,7 +223,7 @@ function isVSRShadowTask(task, branchPath) {
 
 function generateWithBuiltinVSRShadow({ task, branchPath }) {
   if (!isVSRShadowTask(task, branchPath)) return null;
-  const operations = validatePatchOperations(buildVSRShadowOperations('stable'));
+  const operations = validatePatchOperations(buildVSRShadowOperations('stable', branchPath));
   return {
     provider: 'dml.builtin-vsr-shadow-v0.4.2',
     model: null,

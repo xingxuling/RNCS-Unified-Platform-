@@ -129,6 +129,7 @@
     "@taowind/reality-network-runtime": "*",
     "@taowind/world-body-studio-bridge": "*",
     "@taowind/rcl-character-genome-bridge": "*",
+    "@taowind/rcl-rsr-spatial-bridge": "*",
     "@taowind/audio-target-runtime": "*"
   }
 }

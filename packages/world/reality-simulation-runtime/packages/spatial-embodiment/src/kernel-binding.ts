@@ -5,6 +5,10 @@ import {
   type SpatialBodyKind,
   type SpatialCharacterSpec,
   type SpatialEmbodimentWorldConfig,
+  type SpatialFixtureSpec,
+  type SpatialJointSpec,
+  type SpatialListenerSpec,
+  type SpatialMaterialSpec,
   type SpatialShape
 } from './index.js';
 
@@ -34,11 +38,24 @@ export interface KernelSpatialBodyFields {
   kind: string;
   position: string;
   mass_q?: string;
+  inertia_q?: string;
+  angular_contact_response?: string;
   rotation?: string;
   velocity?: string;
   angular_velocity?: string;
   tags?: string;
   enabled?: string;
+  inverse_mass_q?: string;
+  gravity_scale_q?: string;
+  linear_damping_q?: string;
+  angular_damping_q?: string;
+  friction_q?: string;
+  restitution_q?: string;
+  fixed_rotation?: string;
+  allow_sleep?: string;
+  sleep_speed_threshold?: string;
+  sleep_ticks?: string;
+  bullet?: string;
 }
 
 export interface KernelSpatialFixtureFields {
@@ -50,6 +67,7 @@ export interface KernelSpatialFixtureFields {
   body_zone?: string;
   category_bits?: string;
   mask_bits?: string;
+  one_way?: string;
   tags?: string;
 }
 
@@ -83,12 +101,17 @@ export interface KernelSpatialBindingOptions {
   fixture_fields?: Partial<KernelSpatialFixtureFields>;
   character_fragment_id?: string;
   character_fields?: Partial<KernelSpatialCharacterFields>;
+  joints_fragment_id?: string;
+  materials_fragment_id?: string;
+  listeners_fragment_id?: string;
   step_hz?: number;
   floor_y?: number;
   gravity?: IntVector3;
   velocity_iterations?: number;
   position_iterations?: number;
   max_substeps?: number;
+  broad_phase_cell_size?: number;
+  contact_persistence_distance?: number;
 }
 
 export interface KernelSpatialEntityBinding {
@@ -120,6 +143,12 @@ export interface KernelSpatialMaterialization {
 const HEX64 = /^[0-9a-f]{64}$/;
 const BODY_KINDS = new Set<SpatialBodyKind>(['static', 'dynamic', 'kinematic']);
 const SHAPE_TYPES = new Set<SpatialShape['type']>(['sphere', 'box', 'capsule', 'convex', 'heightfield']);
+const BODY_NUMERIC_SETTINGS = {
+  inverseMassQ: 'inverse_mass_q', gravityScaleQ: 'gravity_scale_q', linearDampingQ: 'linear_damping_q',
+  angularDampingQ: 'angular_damping_q', frictionQ: 'friction_q', restitutionQ: 'restitution_q',
+  sleepSpeedThreshold: 'sleep_speed_threshold', sleepTicks: 'sleep_ticks',
+} as const;
+const BODY_BOOLEAN_SETTINGS = {fixedRotation: 'fixed_rotation', allowSleep: 'allow_sleep', bullet: 'bullet', angularContactResponse: 'angular_contact_response'} as const;
 
 function fail(condition: unknown, code: string, detail = ''): asserts condition {
   if (!condition) throw new Error(`${code}${detail ? `:${detail}` : ''}`);
@@ -186,7 +215,7 @@ function shape(value: unknown, path: string): SpatialShape {
   }
   if (type === 'capsule') {
     const radius = integer(item.radius, `${path}.radius`), halfHeight = integer(item.halfHeight ?? item.half_height, `${path}.halfHeight`);
-    fail(radius > 0 && halfHeight > 0, 'KERNEL_BINDING_SHAPE_DIMENSION_INVALID', path);
+    fail(radius > 0 && halfHeight >= 0, 'KERNEL_BINDING_SHAPE_DIMENSION_INVALID', path);
     return { type, radius, halfHeight };
   }
   if (type === 'heightfield') {
@@ -252,6 +281,14 @@ function materializeBody(
     ? integer(bodyFragment[bodyFields.mass_q], `entity:${bodyId}.${bodyFields.mass_q}`)
     : undefined;
   if (massQ !== undefined) fail(massQ > 0, 'KERNEL_BINDING_MASS_INVALID', `${bodyId}.${bodyFields.mass_q}`);
+  let inertiaQ: IntVector3 | undefined;
+  const inertiaField = bodyFields.inertia_q;
+  if (inertiaField && bodyFragment[inertiaField] !== undefined) {
+    const path = `entity:${bodyId}.${inertiaField}`;
+    const diagonal = record(bodyFragment[inertiaField], path);
+    inertiaQ = vector(diagonal, path);
+    fail(Object.keys(diagonal).length === 3 && Object.values(inertiaQ).every(axis => axis > 0), 'KERNEL_BINDING_INERTIA_INVALID', path);
+  }
   const bodyTags = optionalStringList(bodyFragment, bodyFields.tags, `entity:${bodyId}`);
   const rowTags = Array.isArray(row.tags) ? stringList(row.tags, `entity:${bodyId}.tags`) : [];
   const kernelTags = [`kernel-entity:${bodyId}`];
@@ -265,6 +302,7 @@ function materializeBody(
     const fixtureTags = optionalStringList(fixtureFragment, fixtureFields.tags, `entity:${bodyId}`);
     const categoryBits = optionalUnsignedInteger(fixtureFragment, fixtureFields.category_bits, `entity:${bodyId}`);
     const maskBits = optionalUnsignedInteger(fixtureFragment, fixtureFields.mask_bits, `entity:${bodyId}`);
+    const oneWayValue = fixtureFields.one_way ? fixtureFragment[fixtureFields.one_way] : undefined;
     return {
       id: fixtureId,
       shape: shape(fixtureFragment[fixtureFields.shape], `entity:${bodyId}.${fixtureFields.shape}`),
@@ -274,15 +312,30 @@ function materializeBody(
       ...(fixtureFields.body_zone && fixtureFragment[fixtureFields.body_zone] !== undefined ? { bodyZone: text(fixtureFragment[fixtureFields.body_zone], `entity:${bodyId}.${fixtureFields.body_zone}`) } : {}),
       ...(categoryBits === undefined ? {} : { categoryBits }),
       ...(maskBits === undefined ? {} : { maskBits }),
+      ...(oneWayValue === undefined ? {} : {oneWay: materializeOneWayRule(oneWayValue, `entity:${bodyId}.${fixtureFields.one_way}`)}),
       tags: uniqueSorted([...kernelTags, ...rowTags, ...fixtureTags]),
       data: { kernel_entity_id: bodyId, kernel_entity_root: row.entity_root, kernel_state_root: source.state_root }
     };
   });
+  const settings: Record<string, number | boolean> = {};
+  for (const [name, key] of Object.entries(BODY_NUMERIC_SETTINGS)) {
+    const field = bodyFields[key];
+    if (field && bodyFragment[field] !== undefined) settings[name] = integer(bodyFragment[field], `entity:${bodyId}.${field}`);
+  }
+  for (const [name, key] of Object.entries(BODY_BOOLEAN_SETTINGS)) {
+    const field = bodyFields[key];
+    if (field && bodyFragment[field] !== undefined) settings[name] = booleanValue(bodyFragment[field], `entity:${bodyId}.${field}`);
+  }
+  if (settings.angularContactResponse) {
+    fail(kind === 'dynamic' && inertiaQ !== undefined, 'KERNEL_BINDING_ANGULAR_CONTACT_INERTIA_REQUIRED', `entity:${bodyId}`);
+  }
   return {
     id: bodyId,
     kind,
     position,
     ...(massQ === undefined ? {} : { massQ }),
+    ...(inertiaQ === undefined ? {} : { inertiaQ }),
+    ...settings,
     rotationDeg: optionalVector(bodyFragment, bodyFields.rotation, { x: 0, y: 0, z: 0 }, `entity:${bodyId}`),
     velocity: optionalVector(bodyFragment, bodyFields.velocity, { x: 0, y: 0, z: 0 }, `entity:${bodyId}`),
     angularVelocityDeg: optionalVector(bodyFragment, bodyFields.angular_velocity, { x: 0, y: 0, z: 0 }, `entity:${bodyId}`),
@@ -347,6 +400,76 @@ function materializeCharacter(
   };
 }
 
+function optionalIntegers<Field extends string>(item: Record<string, unknown>, fields: readonly Field[], path: string): Partial<Record<Field, number>> {
+  const values: Partial<Record<Field, number>> = {};
+  for (const field of fields) if (item[field] !== undefined) values[field] = integer(item[field], `${path}.${field}`);
+  return values;
+}
+
+function materializeOneWayRule(value: unknown, path: string): NonNullable<SpatialFixtureSpec['oneWay']> {
+  const rule = record(value, path);
+  return {
+    ...(rule.normal === undefined ? {} : {normal: vector(rule.normal, `${path}.normal`)}),
+    ...optionalIntegers(rule, ['minApproachSpeed', 'skin'] as const, path),
+  };
+}
+
+function materializeJoint(value: unknown, path: string, owner: string, bodyIds: Set<string>): SpatialJointSpec {
+  const joint = record(value, path);
+  const id = text(joint.id, `${path}.id`);
+  const bodyA = text(joint.bodyA, `${path}.bodyA`);
+  const bodyB = text(joint.bodyB, `${path}.bodyB`);
+  fail(bodyA === owner && bodyA !== bodyB && bodyIds.has(bodyB), 'KERNEL_BINDING_JOINT_BODY_INVALID', id);
+  const base = {id, bodyA, bodyB, ...optionalIntegers(joint, ['breakForce'] as const, path), ...(joint.enabled === undefined ? {} : {enabled: booleanValue(joint.enabled, `${path}.enabled`)})};
+  const stiffness = ['stiffnessQ', 'dampingQ'] as const;
+  const anchors = ['localAnchorA', 'localAnchorB'] as const;
+  const hinge = ['motorSpeedDeg', 'maxMotorTorque', 'lowerAngleDeg', 'upperAngleDeg'] as const;
+  const variantFields = joint.type === 'distance' ? ['restLength', ...stiffness] : joint.type === 'ball' ? [...anchors, ...stiffness]
+    : joint.type === 'hinge' ? [...anchors, 'axis', ...hinge] : null;
+  fail(variantFields, 'KERNEL_BINDING_JOINT_TYPE_INVALID', id);
+  const columns = new Set(['id', 'type', 'bodyA', 'bodyB', 'breakForce', 'enabled', ...variantFields]);
+  fail(Object.keys(joint).every(field => columns.has(field)), 'KERNEL_BINDING_JOINT_FIELD_INVALID', id);
+  if (joint.type === 'distance') return {...base, type: 'distance', restLength: integer(joint.restLength, `${path}.restLength`), ...optionalIntegers(joint, stiffness, path)};
+  const anchored = {...base, ...(joint.localAnchorA === undefined ? {} : {localAnchorA: vector(joint.localAnchorA, `${path}.localAnchorA`)}), ...(joint.localAnchorB === undefined ? {} : {localAnchorB: vector(joint.localAnchorB, `${path}.localAnchorB`)})};
+  if (joint.type === 'ball') return {...anchored, type: 'ball', ...optionalIntegers(joint, stiffness, path)};
+  return {...anchored, type: 'hinge', ...(joint.axis === undefined ? {} : {axis: vector(joint.axis, `${path}.axis`)}), ...optionalIntegers(joint, hinge, path)};
+}
+
+function materializeMaterial(value: unknown, path: string): SpatialMaterialSpec {
+  const material = record(value, path);
+  const id = text(material.id, `${path}.id`);
+  const signals: Pick<SpatialMaterialSpec, 'impactSound' | 'impactHaptic'> = {};
+  for (const field of ['impactSound', 'impactHaptic'] as const) {
+    const signal = material[field];
+    if (signal === undefined) continue;
+    fail(typeof signal === 'string', 'KERNEL_BINDING_MATERIAL_SIGNAL_INVALID', `${path}.${field}`);
+    signals[field] = signal;
+  }
+  return {id, ...optionalIntegers(material, ['densityQ', 'frictionQ', 'restitutionQ'] as const, path), ...signals};
+}
+
+function materializeListener(value: unknown, path: string): SpatialListenerSpec {
+  const listener = record(value, path);
+  return {
+    id: text(listener.id, `${path}.id`),
+    position: vector(listener.position, `${path}.position`),
+    ...(listener.forward === undefined ? {} : {forward: vector(listener.forward, `${path}.forward`)}),
+    ...(listener.up === undefined ? {} : {up: vector(listener.up, `${path}.up`)}),
+  };
+}
+
+function materializeCollection<T extends {id: string}>(rows: KernelStateRow[], fragmentId: string, parse: (item: unknown, path: string, owner: string) => T): T[] {
+  const values = rows.flatMap(row => {
+    const path = `entity:${row.entity_id}.${fragmentId}`;
+    const collection = optionalFragment(row, fragmentId, `entity:${row.entity_id}`);
+    if (!collection) return [];
+    fail(Array.isArray(collection.items) && collection.items.length > 0, 'KERNEL_BINDING_COLLECTION_REQUIRED', path);
+    return collection.items.map((value, index) => parse(value, `${path}.items[${index}]`, row.entity_id));
+  }).sort((left, right) => left.id.localeCompare(right.id));
+  fail(new Set(values.map(value => value.id)).size === values.length, 'KERNEL_BINDING_COLLECTION_ID_DUPLICATE', fragmentId);
+  return values;
+}
+
 export function materializeKernelStateBatch(batch: KernelStateBatch, options: KernelSpatialBindingOptions = {}): KernelSpatialMaterialization {
   fail(batch?.format === 'rncs.entity-state-batch.v0.1', 'KERNEL_BINDING_BATCH_FORMAT_INVALID');
   fail(typeof batch.version === 'string' && batch.version.length > 0, 'KERNEL_BINDING_BATCH_VERSION_INVALID');
@@ -363,8 +486,13 @@ export function materializeKernelStateBatch(batch: KernelStateBatch, options: Ke
   const fixturesFragmentId = options.fixtures_fragment_id ?? 'spatial.fixtures';
   const fixturesCollectionField = options.fixtures_collection_field ?? 'items';
   const characterFragmentId = options.character_fragment_id ?? 'spatial.character';
-  const bodyFields: KernelSpatialBodyFields = { kind: 'kind', position: 'position', mass_q: 'mass_q', rotation: 'rotation', velocity: 'velocity', angular_velocity: 'angular_velocity', tags: 'tags', enabled: 'enabled', ...options.body_fields };
-  const fixtureFields: KernelSpatialFixtureFields = { id: 'fixture_id', shape: 'shape', local_position: 'local_position', sensor: 'sensor', material_id: 'material_id', body_zone: 'body_zone', category_bits: 'category_bits', mask_bits: 'mask_bits', tags: 'tags', ...options.fixture_fields };
+  const jointsFragmentId = options.joints_fragment_id ?? 'spatial.joints';
+  const materialsFragmentId = options.materials_fragment_id ?? 'spatial.materials';
+  const listenersFragmentId = options.listeners_fragment_id ?? 'spatial.listeners';
+  const settingFields = [...Object.values(BODY_NUMERIC_SETTINGS), ...Object.values(BODY_BOOLEAN_SETTINGS)];
+  const defaultSettings = Object.fromEntries(settingFields.map(field => [field, field]));
+  const bodyFields: KernelSpatialBodyFields = { kind: 'kind', position: 'position', mass_q: 'mass_q', inertia_q: 'inertia_q', rotation: 'rotation', velocity: 'velocity', angular_velocity: 'angular_velocity', tags: 'tags', enabled: 'enabled', ...defaultSettings, ...options.body_fields };
+  const fixtureFields: KernelSpatialFixtureFields = { id: 'fixture_id', shape: 'shape', local_position: 'local_position', sensor: 'sensor', material_id: 'material_id', body_zone: 'body_zone', category_bits: 'category_bits', mask_bits: 'mask_bits', one_way: 'one_way', tags: 'tags', ...options.fixture_fields };
   const characterFields: KernelSpatialCharacterFields = { id: 'character_id', body_id: 'body_id', walk_speed: 'walk_speed', acceleration: 'acceleration', air_control_q: 'air_control_q', jump_speed: 'jump_speed', ground_probe: 'ground_probe', max_slope_deg: 'max_slope_deg', footstep_distance: 'footstep_distance', left_foot_zone: 'left_foot_zone', right_foot_zone: 'right_foot_zone', step_height: 'step_height', ground_snap_distance: 'ground_snap_distance', skin_width: 'skin_width', platform_inheritance_q: 'platform_inheritance_q', coyote_ticks: 'coyote_ticks', jump_buffer_ticks: 'jump_buffer_ticks', ...options.character_fields };
   const rows = [...batch.rows].sort((a, b) => a.entity_id.localeCompare(b.entity_id));
   const seen = new Set<string>();
@@ -394,6 +522,9 @@ export function materializeKernelStateBatch(batch: KernelStateBatch, options: Ke
     });
     return body;
   });
+  const joints = materializeCollection(rows, jointsFragmentId, (value, path, owner) => materializeJoint(value, path, owner, seen));
+  const materials = materializeCollection(rows, materialsFragmentId, materializeMaterial);
+  const listeners = materializeCollection(rows, listenersFragmentId, materializeListener);
   const config: SpatialEmbodimentWorldConfig = {
     format: SPATIAL_EMBODIMENT_FORMAT,
     worldId: source.world_id,
@@ -403,8 +534,13 @@ export function materializeKernelStateBatch(batch: KernelStateBatch, options: Ke
     velocityIterations: options.velocity_iterations ?? 6,
     positionIterations: options.position_iterations ?? 4,
     maxSubsteps: options.max_substeps ?? 16,
+    ...(options.broad_phase_cell_size === undefined ? {} : {broadPhaseCellSize: options.broad_phase_cell_size}),
+    ...(options.contact_persistence_distance === undefined ? {} : {contactPersistenceDistance: options.contact_persistence_distance}),
     bodies,
     ...(characters.length > 0 ? { characters: characters.sort((a, b) => a.id.localeCompare(b.id)) } : {}),
+    ...(joints.length > 0 ? { joints } : {}),
+    ...(materials.length > 0 ? { materials } : {}),
+    ...(listeners.length > 0 ? { listeners } : {}),
     reality: { generation: source.generation, realityRoot: source.state_root, evidenceRoot: source.batch_root }
   };
   const base = { format: KERNEL_RSR_BINDING_FORMAT, version: '0.1.0' as const, source, entity_bindings: entityBindings, config: deepClone(config) };

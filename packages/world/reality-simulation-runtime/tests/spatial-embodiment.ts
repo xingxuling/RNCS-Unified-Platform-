@@ -52,6 +52,188 @@ test('collision masks reject pairs', () => { const a = sphere('a', 0, 1000, 0); 
 test('impulse changes 3D velocity', () => { const w = new SpatialEmbodimentWorld(config([sphere('a', 0, 1000, 0)], { gravity: { x: 0, y: 0, z: 0 } })); w.step([{ id: 'kick', tick: 1, type: 'apply-impulse', bodyId: 'a', impulse: { x: 1000, y: 2000, z: 3000 } }]); const v = w.snapshot().bodies[0]!.velocity; assert.ok(v.x > 0 && v.y > 0 && v.z > 0); });
 // 10
 test('off-center impulse creates angular velocity', () => { const w = new SpatialEmbodimentWorld(config([box('a', 0, 1000, 0)], { gravity: { x: 0, y: 0, z: 0 } })); w.step([{ id: 'spin', tick: 1, type: 'apply-impulse', bodyId: 'a', impulse: { x: 0, y: 0, z: 5000 }, worldPoint: { x: 500, y: 1000, z: 0 } }]); assert.notEqual(w.snapshot().bodies[0]!.angularVelocityDeg.y, 0); });
+test('off-center impulse applies authored local inertia in world coordinates', () => {
+  const inertiaQ = {x:13*Q, y:10*Q, z:5*Q};
+  const bodies = ['aligned','turned','fixed','legacy'].map((id, index):SpatialBodySpec => ({
+    ...box(id, index*10000, 10000, 0, 'dynamic', 1000, 2000, 3000),
+    massQ:3*Q, fixedRotation:id==='fixed', rotationDeg:{x:0,y:id==='turned'?degrees(90):0,z:0},
+    ...(id==='legacy'?{}:{inertiaQ}), linearDampingQ:0, angularDampingQ:0, allowSleep:false,
+  }));
+  const cfg = config(bodies, {gravity:{x:0,y:0,z:0}, floorY:-100000});
+  const world = new SpatialEmbodimentWorld(cfg);
+  const commands = bodies.map(({id, position}):SpatialCommand => ({
+    id:`impulse:${id}`, type:'apply-impulse', bodyId:id, tick:1,
+    impulse:{x:0,y:3000,z:0}, worldPoint:{...position,x:position.x+1000},
+  }));
+  const first = world.step(commands).snapshot;
+  const byId = new Map(first.bodies.map(body => [body.id,body]));
+  for (const body of first.bodies) assert.deepEqual(body.velocity,{x:0,y:1000,z:0});
+  assert.deepEqual(byId.get('aligned')!.angularVelocityDeg, {x:0,y:0,z:degrees(3/5*180/Math.PI)});
+  assert.deepEqual(byId.get('turned')!.angularVelocityDeg, {x:0,y:0,z:degrees(3/13*180/Math.PI)});
+  assert.deepEqual(byId.get('fixed')!.angularVelocityDeg, {x:0,y:0,z:0});
+  assert.deepEqual(byId.get('legacy')!.angularVelocityDeg, {x:0,y:0,z:300});
+  const restored = SpatialEmbodimentWorld.fromSnapshot(JSON.parse(JSON.stringify(first)));
+  assert.equal(restored.snapshot().stateRoot, first.stateRoot);
+  byId.get('aligned')!.inertiaQ!.x = 1;
+  assert.equal(world.snapshot().bodies.find(body=>body.id==='aligned')!.inertiaQ!.x, 13*Q);
+  const again = {...commands[0]!,id:'impulse:repeat',tick:3};
+  assert.equal(restored.run(2,[again]).stateRoot, world.run(2,[again]).stateRoot);
+  const invalid = {...bodies[0]!,inertiaQ:{x:0,y:10*Q,z:5*Q}};
+  assert.throws(() => new SpatialEmbodimentWorld(config([invalid])), /inertiaQ must contain positive safe integers/);
+});
+test('angular impulses use authored world inertia without changing linear velocity', () => {
+  const body = {...box('rotor',0,10000,0), inertiaQ:{x:13*Q,y:10*Q,z:5*Q},
+    massQ:3*Q,linearDampingQ:0,angularDampingQ:0,allowSleep:false};
+  const cfg = config([body], {gravity:{x:0,y:0,z:0},floorY:-100000});
+  const angularImpulse = {x:0,y:0,z:3_000_000};
+  const drive:SpatialCommand = {id:'04-direct',tick:1,type:'apply-angular-impulse',bodyId:'rotor',angularImpulse};
+  const aligned = new SpatialEmbodimentWorld(cfg).step([drive]).snapshot;
+  assert.deepEqual(aligned.bodies[0]!.velocity,{x:0,y:0,z:0});
+  assert.deepEqual(aligned.bodies[0]!.angularVelocityDeg,{x:0,y:0,z:degrees(3/5*180/Math.PI)});
+  const prepared = new SpatialEmbodimentWorld(cfg);
+  const ordered:SpatialCommand[] = [
+    {...drive,angularImpulse:{x:0,y:0,z:-3_000_000}},
+    {id:'02-spin',tick:1,type:'set-angular-velocity',bodyId:'rotor',angularVelocityDeg:{x:0,y:0,z:1000}},
+    {id:'01-pose',tick:1,type:'teleport',bodyId:'rotor',position:{x:5000,y:10000,z:0},rotationDeg:{x:0,y:90_000,z:0}},
+    {id:'03-offset',tick:1,type:'apply-impulse',bodyId:'rotor',worldPoint:{x:6000,y:10000,z:0},impulse:{x:0,y:3000,z:0}},
+  ];
+  const changed = prepared.step(ordered).snapshot;
+  assert.deepEqual(changed.bodies[0]!.angularVelocityDeg,{x:0,y:0,z:1000});
+  assert.deepEqual(changed.bodies[0]!.velocity,{x:0,y:1000,z:0});
+  const restored=SpatialEmbodimentWorld.fromSnapshot(JSON.parse(JSON.stringify(changed)));
+  const next={...drive,tick:2};
+  assert.deepEqual(restored.step([next]).snapshot,prepared.step([next]).snapshot);
+});
+
+test('invalid or overflowing angular impulses reject a whole prepared tick', () => {
+  const common = {...box('rotor',0,10000,0),linearDampingQ:0,angularDampingQ:0};
+  const inertiaQ={x:Q,y:Q,z:Q};
+  const drive:SpatialCommand={id:'spin',tick:1,type:'apply-angular-impulse',bodyId:'rotor',angularImpulse:{x:0,y:0,z:1_000_000}};
+  const cases:Array<{body:SpatialBodySpec;command:SpatialCommand;error:RegExp}> = [
+    {body:common,command:drive,error:/requires inertiaQ/},
+    {body:{...common,inertiaQ,fixedRotation:true},command:drive,error:/cannot receive an angular impulse/},
+    {body:{...common,inertiaQ,kind:'static'},command:drive,error:/cannot receive an angular impulse/},
+    {body:{...common,inertiaQ,kind:'kinematic'},command:drive,error:/cannot receive an angular impulse/},
+    {body:{...common,inertiaQ},command:{...drive,angularImpulse:{x:0,y:0,z:0.5}},error:/must use safe integers/},
+    {body:{...common,inertiaQ:{x:1,y:1,z:1}},command:{...drive,angularImpulse:{x:0,y:0,z:Number.MAX_SAFE_INTEGER}},error:/exceeds the safe integer range/},
+  ];
+  for(const {body,command,error} of cases){
+    const world=new SpatialEmbodimentWorld(config([body]));
+    const initial=world.snapshot();
+    const teleport:SpatialCommand={id:'a-first',tick:1,type:'teleport',bodyId:'rotor',position:{x:1000,y:10000,z:0}};
+    assert.throws(()=>world.step([teleport,command]),error);
+    assert.deepEqual(world.snapshot(),initial);
+  }
+  const world=new SpatialEmbodimentWorld(config([{...common,inertiaQ}]));
+  const initial=world.snapshot();
+  const nearLimit:SpatialCommand={id:'a-limit',tick:1,type:'set-angular-velocity',bodyId:'rotor',
+    angularVelocityDeg:{x:0,y:0,z:Number.MAX_SAFE_INTEGER}};
+  assert.throws(()=>world.step([nearLimit,drive]),/exceeds the safe integer range/);
+  assert.deepEqual(world.snapshot(),initial);
+});
+test('authored inertia couples an eccentric contact to translational and angular motion', () => {
+  const inertiaQ = {x:1_100_000,y:800_000,z:1_000_000};
+  const moving = (offsetY: number, useAngular = true, fixedRotation = false): SpatialBodySpec => ({
+    ...sphere('actor', 150, 2000, 0), inertiaQ, massQ: 2 * Q,
+    ...(useAngular ? {angularContactResponse:true} : {}), fixedRotation,
+    velocity:{x:6000,y:0,z:0}, linearDampingQ:0, angularDampingQ:0, frictionQ:0, allowSleep:false,
+    fixtures:[{id:'actor:offset-sphere',localPosition:{x:0,y:offsetY,z:0},shape:{type:'sphere',radius:300}}],
+  });
+  const wall = {...box('wall', 1000, 2000, 0, 'static', 500, 2000, 1000),frictionQ:0};
+  const run = (actor: SpatialBodySpec) => {
+    const world = new SpatialEmbodimentWorld(config([actor,wall],{gravity:{x:0,y:0,z:0},floorY:-100_000}));
+    return {world,snapshot:world.step().snapshot};
+  };
+  const offset = run(moving(500));
+  const actor = offset.snapshot.bodies[0]!;
+  assert.equal(offset.snapshot.contacts.length,1);
+  assert.equal(offset.snapshot.contacts[0]!.normalImpulse,8000);
+  assert.deepEqual(actor.velocity,{x:2000,y:0,z:0});
+  assert.deepEqual(actor.angularVelocityDeg,{x:0,y:0,z:degrees(4*180/Math.PI)});
+
+  for (const legacy of [run(moving(500,false)),run(moving(0)),run(moving(500,true,true))]) {
+    assert.equal(legacy.snapshot.contacts[0]!.normalImpulse,12000);
+    assert.deepEqual(legacy.snapshot.bodies[0]!.velocity,{x:0,y:0,z:0});
+    assert.deepEqual(legacy.snapshot.bodies[0]!.angularVelocityDeg,{x:0,y:0,z:0});
+  }
+  const frictionWorld = new SpatialEmbodimentWorld(config([
+    {...moving(500),velocity:{x:6000,y:1000,z:0},frictionQ:Q / 2}, {...wall,frictionQ:Q / 2},
+  ],{gravity:{x:0,y:0,z:0},floorY:-100_000}));
+  const friction = frictionWorld.step().snapshot;
+  const contact = friction.contacts[0]!;
+  const sliding = friction.bodies[0]!;
+  const energy = Object.values(sliding.velocity).reduce((sum, value) => sum + (value / 1000) ** 2, 0)
+    + (sliding.angularVelocityDeg.z * Math.PI / 180_000) ** 2 / 2;
+  assert.ok(contact.tangentImpulse > 0 && contact.tangentImpulse <= Math.round(contact.normalImpulse / 2));
+  assert.ok(energy < 37);
+  const recovered=SpatialEmbodimentWorld.fromSnapshot(JSON.parse(JSON.stringify(offset.snapshot)));
+  assert.equal(recovered.snapshot().stateRoot,offset.snapshot.stateRoot);
+  assert.equal(recovered.run(5).stateRoot,offset.world.run(5).stateRoot);
+  assert.throws(()=>run({...moving(500),inertiaQ:undefined}),/angularContactResponse.*inertiaQ/);
+});
+
+test('rotating kinematic surfaces transfer contact motion to opted-in rigid bodies', () => {
+  const testWorld = (spin: number, angularContactResponse: boolean, fixedRotation = false) => new SpatialEmbodimentWorld(config([
+    {...sphere('actor',0,2000,0),velocity:{x:6000,y:0,z:0},
+      inertiaQ:{x:600_000,y:600_000,z:600_000},angularContactResponse,frictionQ:Q/2,
+      linearDampingQ:0,angularDampingQ:0,allowSleep:false},
+    {...sphere('rotor',1050,2000,0,'kinematic'),angularVelocityDeg:{x:0,y:0,z:spin},
+      fixedRotation,frictionQ:Q/2,allowSleep:false},
+  ],{gravity:{x:0,y:0,z:0},floorY:-100_000}));
+  const spinning = testWorld(degrees(90), true);
+  const driven = spinning.step().snapshot;
+  assert.equal(driven.contacts.length, 1);
+  const actor = driven.bodies.find(body=>body.id==='actor')!;
+  const rotor = driven.bodies.find(body=>body.id==='rotor')!;
+  assert.equal(actor.velocity.y, -542);
+  assert.equal(actor.angularVelocityDeg.z, -24_585);
+  assert.equal(driven.contacts[0]!.tangentImpulse, 542);
+  assert.equal(rotor.angularVelocityDeg.z, degrees(90));
+  assert.deepEqual(rotor.velocity,{x:0,y:0,z:0});
+
+  const actuation: SpatialCommand = {id:'spin',tick:1,type:'set-angular-velocity',bodyId:'rotor',angularVelocityDeg:{x:0,y:0,z:degrees(90)}};
+  const controlled = testWorld(0,true);
+  const actuated = controlled.step([actuation]).snapshot;
+  assert.deepEqual(actuated.bodies.find(body=>body.id==='actor'),actor);
+  assert.deepEqual(actuated.contacts,driven.contacts);
+  assert.equal(actuated.bodies.find(body=>body.id==='rotor')!.rotationDeg.z,1500);
+  assert.equal(actuated.stateRoot,driven.stateRoot);
+  const stopped = controlled.step([{...actuation,id:'stop',tick:2,angularVelocityDeg:{x:0,y:0,z:0}}]).snapshot;
+  const stoppedRotor = stopped.bodies.find(body=>body.id==='rotor')!;
+  assert.equal(stoppedRotor.rotationDeg.z,1500);
+  assert.deepEqual(stoppedRotor.angularVelocityDeg,{x:0,y:0,z:0});
+  const locked = testWorld(0,true,true);
+  assert.throws(()=>locked.step([actuation]),/body rotor cannot be rotated/);
+  assert.equal(locked.tick, 0);
+
+  for(const comparison of [testWorld(0,true),testWorld(degrees(90),false),testWorld(degrees(90),true,true)]){
+    const body = comparison.step().snapshot.bodies[0]!;
+    assert.equal(body.velocity.y,0);
+    assert.equal(body.angularVelocityDeg.z,0);
+  }
+  const resumed = SpatialEmbodimentWorld.fromSnapshot(JSON.parse(JSON.stringify(driven)));
+  assert.equal(resumed.run(5).stateRoot, spinning.run(5).stateRoot);
+});
+
+test('authored kinematic velocities advance immediately and survive snapshot restoration', () => {
+  const motion = {velocity:{x:600,y:0,z:-1200},angularVelocityDeg:{x:0,y:0,z:90_000}};
+  const world = new SpatialEmbodimentWorld(config([
+    {...sphere('moving',0,3000,0,'kinematic'),...motion},
+    {...sphere('locked',5000,3000,0,'kinematic'),angularVelocityDeg:motion.angularVelocityDeg,fixedRotation:true},
+    sphere('resting',10_000,3000,0,'kinematic'),
+  ],{gravity:{x:0,y:0,z:0},floorY:-100_000}));
+  assert.equal(world.getBody('moving')?.awake,true);
+  assert.equal(world.getBody('locked')?.awake,false);
+  assert.equal(world.getBody('resting')?.awake,false);
+  const frame = world.step().snapshot;
+  const moving = frame.bodies.find(body=>body.id==='moving')!;
+  assert.deepEqual(moving.position,{x:10,y:3000,z:-20});
+  assert.deepEqual(moving.rotationDeg,{x:0,y:0,z:1500});
+  assert.deepEqual(world.getBody('locked')?.rotationDeg,{x:0,y:0,z:0});
+  const restored = SpatialEmbodimentWorld.fromSnapshot(JSON.parse(JSON.stringify(frame)));
+  assert.equal(restored.run(5).stateRoot,world.run(5).stateRoot);
+});
+
 // 11
 test('gravity integrates on Y axis', () => { const s = new SpatialEmbodimentWorld(config([sphere('a', 0, 10_000, 0)])).run(10); assert.ok(s.bodies[0]!.velocity.y < 0); });
 // 12
@@ -76,6 +258,119 @@ test('distance joint approximately preserves length', () => { const cfg = config
 test('ball joint pulls anchors together', () => { const cfg = config([sphere('a', 0, 2000, 0, 'static'), sphere('b', 2500, 2000, 0)], { gravity: { x: 0, y: 0, z: 0 }, joints: [{ id: 'shoulder', type: 'ball', bodyA: 'a', bodyB: 'b', localAnchorA: { x: 500, y: 0, z: 0 }, localAnchorB: { x: -500, y: 0, z: 0 }, stiffnessQ: 900_000 }] }); const s = new SpatialEmbodimentWorld(cfg).step().snapshot; assert.ok(s.joints[0]!.lastForce > 0); assert.ok(s.bodies.find(x => x.id === 'b')!.position.x < 2500); });
 // 22
 test('hinge motor changes angular velocity', () => { const cfg = config([box('base', 0, 2000, 0, 'static'), box('arm', 1000, 2000, 0)], { gravity: { x: 0, y: 0, z: 0 }, joints: [{ id: 'elbow', type: 'hinge', bodyA: 'base', bodyB: 'arm', axis: { x: 0, y: Q, z: 0 }, motorSpeedDeg: degrees(90), maxMotorTorque: degrees(5) }] }); const s = new SpatialEmbodimentWorld(cfg).run(5); assert.notEqual(s.bodies.find(x => x.id === 'arm')!.angularVelocityDeg.y, 0); });
+test('non-finite command values leave the live world and the rest of the tick untouched', () => {
+  const world = new SpatialEmbodimentWorld(config([capsule('actor', 0, 1200, 0), sphere('anchor', 0, 1200, 0, 'static')], {
+    characters: [{id:'character',bodyId:'actor',walkSpeed:3000,acceleration:12_000,jumpSpeed:5000}],
+    joints: [{id:'hinge',type:'hinge',bodyA:'anchor',bodyB:'actor'}],
+    listeners: [{id:'listener',position:{x:0,y:1500,z:0}}],
+  }));
+  const initial = world.snapshot();
+  const valid: SpatialCommand = {id:'a:valid',tick:1,type:'set-velocity',bodyId:'actor',velocity:{x:375.5,y:0,z:0}};
+  const base = {id:'z:invalid',tick:1};
+  const cases: Array<[SpatialCommand, RegExp]> = [
+    [{...base,type:'set-velocity',bodyId:'actor',velocity:{x:NaN,y:0,z:0}}, /set-velocity\.velocity\.x/],
+    [{...base,type:'set-angular-velocity',bodyId:'actor',angularVelocityDeg:{x:0,y:Infinity,z:0}}, /set-angular-velocity\.angularVelocityDeg/],
+    [{...base,type:'set-angular-velocity',bodyId:'actor',angularVelocityDeg:{x:0,y:0,z:0.5}}, /set-angular-velocity\.angularVelocityDeg/],
+    [{...base,type:'set-angular-velocity',bodyId:'anchor',angularVelocityDeg:{x:0,y:0,z:1000}}, /body anchor cannot be rotated/],
+    [{...base,type:'teleport',bodyId:'actor',position:{x:0,y:Infinity,z:0}}, /teleport\.position\.y/],
+    [{...base,type:'teleport',bodyId:'actor',position:{x:0,y:1000,z:0},rotationDeg:{x:0,y:0,z:NaN}}, /teleport\.rotationDeg\.z/],
+    [{...base,type:'apply-impulse',bodyId:'actor',impulse:{x:0,y:NaN,z:0}}, /apply-impulse\.impulse\.y/],
+    [{...base,type:'set-listener',listenerId:'listener',position:{x:Infinity,y:0,z:0}}, /set-listener\.position\.x/],
+    [{...base,type:'set-listener',listenerId:'listener',position:{x:0,y:1500,z:0},forward:{x:NaN,y:0,z:0}}, /set-listener\.forward\.x/],
+    [{...base,type:'move-character',characterId:'character',direction:{x:Q,y:0,z:Infinity}}, /move-character\.direction\.z/],
+    [{...base,type:'move-character',characterId:'character',direction:{x:Q,y:0,z:0},speedQ:NaN}, /move-character\.speedQ/],
+    [{...base,type:'set-joint-motor',jointId:'hinge',motorSpeedDeg:Infinity}, /set-joint-motor\.motorSpeedDeg/],
+    [{...base,type:'set-joint-motor',jointId:'hinge',motorSpeedDeg:0,maxMotorTorque:NaN}, /set-joint-motor\.maxMotorTorque/],
+  ];
+  for (const [invalid, message] of cases) {
+    assert.throws(() => world.step([valid, invalid]), message);
+    assert.deepEqual(world.snapshot(), initial);
+  }
+  assert.equal(world.step([valid]).snapshot.tick, 1);
+});
+
+test('hinge stops outward velocity at authored relative angles and permits reversal', () => {
+  const base = {...sphere('base', 0, 2000, 0, 'static'), rotationDeg: {x: 0, y: degrees(30), z: 0}};
+  const arm = {...sphere('arm', 0, 2000, 0), rotationDeg: {x: 0, y: degrees(34), z: 0},
+    angularVelocityDeg: {x: 0, y: degrees(90), z: 0}, angularDampingQ: 0};
+  arm.fixtures[0]!.maskBits = 0;
+  const world = new SpatialEmbodimentWorld(config([base, arm], {gravity: {x: 0, y: 0, z: 0}, joints: [
+    {id: 'hinge', type: 'hinge', bodyA: 'base', bodyB: 'arm', lowerAngleDeg: degrees(-10), upperAngleDeg: degrees(5),
+      motorSpeedDeg: degrees(90), maxMotorTorque: degrees(360)},
+  ]}));
+  world.step();
+  assert.equal(world.getBody('arm')?.rotationDeg.y, degrees(35));
+  assert.equal(world.getBody('arm')?.angularVelocityDeg.y, 0);
+  assert.equal(world.snapshot().joints[0]?.hingeAngleDeg, degrees(5));
+  world.run(30, [{id: 'reverse', tick: 2, type: 'set-joint-motor', jointId: 'hinge', motorSpeedDeg: degrees(-90)}]);
+  assert.equal(world.getBody('arm')?.rotationDeg.y, degrees(20));
+  assert.equal(world.getBody('arm')?.angularVelocityDeg.y, 0);
+});
+
+test('a one-sided hinge preserves its continuous angle when restored mid-rotation', () => {
+  const base = sphere('base', 0, 2000, 0, 'static');
+  const arm = {...sphere('arm', 0, 2000, 0), angularVelocityDeg: {x: 0, y: degrees(-360), z: 0}, angularDampingQ: 0};
+  arm.fixtures[0]!.maskBits = 0;
+  const world = new SpatialEmbodimentWorld(config([base, arm], {gravity: {x: 0, y: 0, z: 0}, joints: [
+    {id: 'hinge', type: 'hinge', bodyA: 'base', bodyB: 'arm', upperAngleDeg: 0},
+  ]}));
+  const checkpoint = JSON.parse(JSON.stringify(world.run(40)));
+  assert.equal(verifySpatialEmbodimentSnapshot(checkpoint), true);
+  assert.equal(checkpoint.joints[0]?.hingeAngleDeg, degrees(-240));
+  const expected = world.run(40);
+  const replay = SpatialEmbodimentWorld.fromSnapshot(checkpoint).run(40);
+  assert.equal(replay.stateRoot, expected.stateRoot);
+  assert.equal(replay.joints[0]?.hingeAngleDeg, degrees(-480));
+  assert.equal(replay.bodies.find(body => body.id === 'arm')?.rotationDeg.y, degrees(-480));
+});
+
+test('an oblique hinge corrects the physical orientation about its authored axis', () => {
+  const arm = {...sphere('arm', 0, 2000, 0, 'dynamic', 3), rotationDeg: {x: 0, y: 0, z: degrees(90)}};
+  Object.assign(arm.fixtures[0]!, {localPosition: {x: 1000, y: 0, z: 0}, maskBits: 0});
+  const upper = degrees(25), diagonal = Math.round(Q * Math.SQRT1_2);
+  const world = new SpatialEmbodimentWorld(config([sphere('base', 0, 2000, 0, 'static'), arm], {gravity: {x: 0, y: 0, z: 0}, joints: [
+    {id: 'hinge', type: 'hinge', bodyA: 'base', bodyB: 'arm', axis: {x: 0, y: diagonal, z: diagonal}, upperAngleDeg: upper},
+  ]}));
+  const snapshot = world.step().snapshot;
+  assert.equal(snapshot.joints[0]?.hingeAngleDeg, upper);
+  const initialTwist = 2 * Math.atan(Math.SQRT1_2);
+  const correction = Math.PI * 25 / 180 - initialTwist;
+  const expectedCenter = {
+    x: Math.round(-1000 * Math.SQRT1_2 * Math.sin(correction)),
+    y: 2000 + Math.round(500 * (1 + Math.cos(correction))),
+    z: Math.round(500 * (1 - Math.cos(correction))),
+  };
+  assert.ok(world.queryPoint(expectedCenter).some(hit => hit.fixtureId === 'arm:shape'));
+});
+
+test('ball and hinge endpoints follow the bodies’ authored local frames', () => {
+  const base = {...sphere('base', 0, 2000, 0, 'static'), rotationDeg: {x: 0, y: 0, z: degrees(90)}};
+  const arm = sphere('arm', 1000, 3000, 0);
+  arm.fixtures[0]!.maskBits = 0;
+  for (const type of ['ball', 'hinge'] as const) {
+    const cfg = config([base, arm], {gravity: {x: 0, y: 0, z: 0}, joints: [
+      {id: 'joint', type, bodyA: 'base', bodyB: 'arm', localAnchorA: {x: 1000, y: 0, z: 0}, localAnchorB: {x: -1000, y: 0, z: 0}},
+    ]});
+    const snapshot = new SpatialEmbodimentWorld(cfg).run(3);
+    assert.deepEqual(snapshot.bodies.find(body => body.id === 'arm')?.position, arm.position);
+    assert.equal(snapshot.joints[0]?.lastForce, 0);
+  }
+});
+
+test('a limited hinge solves anchors using the orientation from the same iteration', () => {
+  const arm = {...sphere('arm', 0, 2000, 1000), rotationDeg: {x: 0, y: degrees(90), z: 0}};
+  arm.fixtures[0]!.maskBits = 0;
+  const world = new SpatialEmbodimentWorld(config([sphere('base', 0, 2000, 0, 'static'), arm], {
+    gravity: {x: 0, y: 0, z: 0}, positionIterations: 1, joints: [
+      {id: 'joint', type: 'hinge', bodyA: 'base', bodyB: 'arm', localAnchorB: {x: 1000, y: 0, z: 0}, upperAngleDeg: degrees(30)},
+    ],
+  }));
+  world.step();
+  const body = world.getBody('arm')!;
+  assert.equal(body.rotationDeg.y, degrees(30));
+  assert.ok(Math.hypot(body.position.x + 866, body.position.z - 500) <= 150);
+});
+
 // 23
 test('joint breaks above force limit', () => { const cfg = config([sphere('a', 0, 1000, 0, 'static'), sphere('b', 4000, 1000, 0)], { gravity: { x: 0, y: 0, z: 0 }, joints: [{ id: 'weak', type: 'distance', bodyA: 'a', bodyB: 'b', restLength: 1000, stiffnessQ: Q, breakForce: 10 }] }); const s = new SpatialEmbodimentWorld(cfg).step().snapshot; assert.equal(s.joints[0]!.broken, true); assert.ok(s.events.some(e => e.kind === 'joint')); });
 // 24
@@ -138,6 +433,32 @@ test('rotated sphere-capsule contact uses generalized convex support', () => { c
 test('rotated capsule broad phase covers the oriented segment', () => { const spear = capsule('spear', -550, 1000, 0, 'static', 150, 600); spear.rotationDeg = { x: 0, y: 0, z: degrees(90) }; const avatar = capsule('avatar', 0, 1000, 0, 'dynamic', 150, 400); const snapshot = new SpatialEmbodimentWorld(config([spear, avatar], { gravity: { x: 0, y: 0, z: 0 }, floorY: -100_000 })).step().snapshot; assert.equal(snapshot.contacts.length, 1); assert.equal(snapshot.diagnostics.broadPhasePairs, 1); assert.equal(snapshot.diagnostics.gjkCalls, 1); assert.equal(snapshot.diagnostics.convexContacts, 1); assert.equal(snapshot.diagnostics.convexFallbacks, 0); });
 
 // 47
+test('snapshot restores the capped contact cache after a hard impact', () => {
+  const body = { ...sphere('falling', 0, 520, 0), velocity: { x: 0, y: -5000, z: 0 }, linearDampingQ: 0, allowSleep: false };
+  const live = new SpatialEmbodimentWorld(config([body]));
+  const checkpoint = live.step().snapshot;
+  assert.ok(checkpoint.contacts[0]!.normalImpulse > 5000);
+  const restored = SpatialEmbodimentWorld.fromSnapshot(JSON.parse(JSON.stringify(checkpoint)));
+  assert.equal(restored.snapshot().stateRoot, checkpoint.stateRoot);
+  for (let step = 0; step < 30; step++) {
+    assert.equal(restored.step().snapshot.stateRoot, live.step().snapshot.stateRoot, `diverged on restored tick ${step + 2}`);
+  }
+});
+
+test('warm-started support leaves a resting sphere stationary on a box', () => {
+  const body = { ...sphere('resting', 0, 2000, 0), linearDampingQ: 0, allowSleep: false };
+  const ground = box('ground', 0, -500, 0, 'static', 5000, 500, 5000);
+  const world = new SpatialEmbodimentWorld(config([body, ground], { floorY: -100_000 }));
+  world.run(60);
+  for (let tick = 61; tick <= 120; tick++) {
+    const { snapshot } = world.step();
+    const resting = snapshot.bodies.find(candidate => candidate.id === body.id)!;
+    assert.equal(resting.grounded, true);
+    assert.equal(resting.velocity.y, 0, `unexpected support velocity at tick ${tick}`);
+    assert.ok(Math.abs(resting.position.y - 500) <= 1);
+  }
+});
+
 test('persistent contact cache warm-starts resting contacts', () => { const w = new SpatialEmbodimentWorld(config([sphere('warm', 0, 500, 0)])); w.step(); const second = w.step().snapshot; assert.ok(second.contacts.some(contact => contact.warmStarted)); assert.ok(second.diagnostics.warmStartedContacts > 0); assert.ok(second.diagnostics.persistentManifolds > 0); });
 // 48
 test('deterministic spatial partition avoids all-pairs broad phase', () => { const bodies: SpatialBodySpec[] = []; for (let i = 0; i < 24; i++) bodies.push(sphere(`far:${i}`, i * 20_000, 1000, 0, i === 0 ? 'dynamic' : 'static')); const snapshot = new SpatialEmbodimentWorld(config(bodies, { gravity: { x: 0, y: 0, z: 0 }, floorY: -100_000, broadPhaseCellSize: 2000 })).step().snapshot; assert.ok(snapshot.diagnostics.broadPhaseCells >= 24); assert.ok(snapshot.diagnostics.broadPhasePairs < 10); });
@@ -211,9 +532,46 @@ test('heightfield patch rejects stale roots without changing authored samples', 
   const before = world.snapshot();
   assert.throws(() => world.step([{ id: 'stale', tick: 1, type: 'patch-heightfield', bodyId: 'stale-patch-terrain', fixtureId: 'stale-patch-terrain:heightfield', samples: [{ index: 4, height: 600 }], expectedHeightfieldRoot: 'stale-root' }]), /SPATIAL_HEIGHTFIELD_PATCH_EXPECTED_ROOT_MISMATCH/);
   const after = world.snapshot();
+  assert.equal(after.tick, before.tick);
+  assert.equal(after.stateRoot, before.stateRoot);
   assert.equal(after.bodyRoot, before.bodyRoot);
   assert.equal(after.bodies[0]!.fixtures[0]!.shape.type, 'heightfield');
   assert.deepEqual(after.bodies[0]!.fixtures[0]!.shape.type === 'heightfield' ? after.bodies[0]!.fixtures[0]!.shape.heights : [], new Array(9).fill(0));
+});
+
+test('a rejected spatial command batch preserves the tick and can be retried with chained terrain roots', () => {
+  const terrain = heightfield('batch-terrain');
+  const shape = terrain.fixtures[0]!.shape;
+  if (shape.type !== 'heightfield') throw new Error('test fixture shape mismatch');
+  const avatar = sphere('batch-avatar', 500, 400, 500);
+  const cfg = config([avatar, terrain], {gravity: {x: 0, y: 0, z: 0}, floorY: -100_000});
+  const world = new SpatialEmbodimentWorld(cfg);
+  world.step();
+  const before = world.snapshot();
+  const tick = before.tick + 1;
+  const fixtureId = terrain.fixtures[0]!.id;
+  const oldRoot = spatialHeightfieldRoot(terrain.id, fixtureId, shape);
+  const updatedHeights = [...shape.heights];
+  updatedHeights[4] = 600;
+  const firstRoot = spatialHeightfieldRoot(terrain.id, fixtureId, {...shape, heights: updatedHeights});
+  const move: SpatialCommand = {id: 'a-move', tick, type: 'set-velocity', bodyId: avatar.id, velocity: {x: 1200, y: 0, z: 0}};
+  const raise: SpatialCommand = {id: 'b-raise', tick, type: 'patch-heightfield', bodyId: terrain.id, fixtureId,
+    samples: [{index: 4, height: 600}], expectedHeightfieldRoot: oldRoot};
+  const second: SpatialCommand = {id: 'c-raise', tick, type: 'patch-heightfield', bodyId: terrain.id, fixtureId,
+    samples: [{index: 5, height: 300}], expectedHeightfieldRoot: oldRoot};
+  assert.throws(() => world.step([second, move, raise]), /SPATIAL_HEIGHTFIELD_PATCH_EXPECTED_ROOT_MISMATCH/);
+  assert.deepEqual(world.snapshot(), before);
+
+  const commands: SpatialCommand[] = [{...second, expectedHeightfieldRoot: firstRoot}, move, raise];
+  const clean = new SpatialEmbodimentWorld(cfg);
+  clean.step();
+  const retried = world.step(commands);
+  assert.deepEqual(retried, clean.step(commands));
+  assert.equal(retried.snapshot.tick, tick);
+  const mutations = retried.events.filter(event => event.kind === 'terrain-mutation');
+  assert.equal(mutations.length, 2);
+  assert.equal(mutations[0]!.nextHeightfieldRoot, mutations[1]!.previousHeightfieldRoot);
+  assert.equal(mutations[1]!.previousHeightfieldRoot, firstRoot);
 });
 
 // 64

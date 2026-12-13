@@ -16,6 +16,15 @@ export const minimalWorldBodyInput = {
     capabilityScopes: ['world.body.read', 'world.body.project'],
   },
   physicalBodyState: {
+    worldSettings: {
+      gravityMmPerSecondSquared: {x: 0, y: 0, z: 0},
+      floorY: -100_000,
+      velocityIterations: 6,
+      positionIterations: 4,
+      maxSubsteps: 16,
+      broadPhaseCellSize: 4000,
+      contactPersistenceDistance: 12,
+    },
     bodies: [{
       id: 'body:hero',
       entityId: 'entity:hero',

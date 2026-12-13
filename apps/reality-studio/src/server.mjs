@@ -14,6 +14,7 @@ import {AssetForgeRegistry} from './asset-forge.mjs';
 import {AnimeForgeSessionRegistry} from './anime-forge-studio.mjs';
 import {CharacterGenomeSessionRegistry} from './character-genome-studio.mjs';
 import {NativeCharacterSurgeryWorkspace} from './native-character-surgery-studio.mjs';
+import {StudioError} from './canonical.mjs';
 
 const here=path.dirname(fileURLToPath(import.meta.url));
 const root=path.resolve(here,'..');
@@ -24,9 +25,26 @@ const send=(res,code,value,type='application/json; charset=utf-8')=>{
 };
 const body=req=>new Promise((resolve,reject)=>{
   let s='';
+  req.setEncoding('utf8');
   req.on('data',d=>{s+=d;if(s.length>20_000_000){reject(new Error('body too large'));req.destroy();}});
   req.on('end',()=>{try{resolve(s?JSON.parse(s):{})}catch(e){reject(e);}});
 });
+
+async function forkSpatialReplay(spatial,bundleRoot,tick,options) {
+  const {rcl_spatial_lowering:lowering,...branchOptions}=options;
+  if(lowering===undefined)return spatial.forkReplayBundle(bundleRoot,tick,branchOptions);
+  if(Object.hasOwn(branchOptions,'commands'))throw new StudioError('SPATIAL_REPLAY_RCL_COMMANDS_CONFLICT');
+  const {assertRclRsrSpatialLowering,matchesRclReplaySnapshotTarget}=await import('@taowind/rcl-rsr-spatial-bridge');
+  try {assertRclRsrSpatialLowering(lowering);}
+  catch(error){throw new StudioError('SPATIAL_REPLAY_RCL_LOWERING_INVALID',error.message);}
+  if(!lowering.kernel_command_batch)throw new StudioError('SPATIAL_REPLAY_RCL_TARGET_REQUIRED');
+  const {snapshot}=spatial.seekReplayBundle(bundleRoot,tick);
+  if(!matchesRclReplaySnapshotTarget(lowering.kernel_command_batch,snapshot)){
+    throw new StudioError('SPATIAL_REPLAY_RCL_TARGET_MISMATCH','',{tick,world_id:snapshot.worldId});
+  }
+  return spatial.forkReplayBundle(bundleRoot,tick,{...branchOptions,commands:lowering.commands,
+    metadata:{...branchOptions.metadata,rcl_spatial_lowering:lowering}});
+}
 
 function loadSampleBehavior(){
   return JSON.parse(fs.readFileSync(path.join(root,'examples','冰境试炼.behavior.json'),'utf8'));
@@ -174,6 +192,18 @@ export async function startStudioServer({host='127.0.0.1',port=17608,dataDir=pat
         else if(b.command==='spatial-snapshot')result=s.spatialSnapshot(b.label??'snapshot');
         else if(b.command==='spatial-restore')result=s.spatialRestore(b.snapshot_id);
         else if(b.command==='spatial-projection')result=s.spatialProjection({width:Number(b.width??480),height:Number(b.height??270),qualityTier:b.quality_tier??'balanced'});
+        else if(b.command==='spatial-replay-create')result=s.spatial.createReplayBundle(b.options??{});
+        else if(b.command==='spatial-replay-record-start')result=s.spatial.startReplayRecording(b.options??{});
+        else if(b.command==='spatial-replay-record-finish')result=s.spatial.finishReplayRecording(b.recording_id);
+        else if(b.command==='spatial-replay-record-cancel')result=s.spatial.cancelReplayRecording(b.recording_id);
+        else if(b.command==='spatial-replay-sample')result=s.spatial.verifyReplayBundle(b.bundle,{sampleTick:b.tick??null});
+        else if(b.command==='spatial-replay-open')result=s.spatial.openReplayBundle(b.bundle);
+        else if(b.command==='spatial-replay-seek')result=s.spatial.seekReplayBundle(b.bundle_root,b.tick,{preview:b.preview===true});
+        else if(b.command==='spatial-replay-fork')result=await forkSpatialReplay(s.spatial,b.bundle_root,b.tick,b.options??{});
+        else if(b.command==='spatial-replay-close')result=s.spatial.closeReplayBundle(b.bundle_root);
+        else if(b.command==='spatial-replay-branch')result=s.spatial.createReplayBranch(b.bundle,b.options??{});
+        else if(b.command==='spatial-replay-compare')result=s.spatial.compareReplayBranches(b.left,b.right,b.options??{});
+        else if(b.command==='spatial-replay-verify-branch')result=s.spatial.verifyReplayBranch(b.parent,b.branch);
         else if(b.command==='sequence-seek')result=s.sequenceSeek(Number(b.time??0));
         else if(b.command==='sequence-step')result=s.sequenceStep(Number(b.frames??1));
         else if(b.command==='sequence-play')result=s.sequencePlay(Number(b.frames??1));

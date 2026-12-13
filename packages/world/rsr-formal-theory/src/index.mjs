@@ -34,6 +34,21 @@ function assertReferenceState(state) {
 export function worldBodyToRsrReferenceState(ir) {
   const verification = verifyWorldBodyIR(ir);
   if (!verification.ok) throw Object.assign(new Error('RSR_FORMAL_WBIR_INVALID'), { code: 'RSR_FORMAL_WBIR_INVALID', details: verification.errors });
+  if (ir.physicalBodyState.joints?.length) {
+    throw Object.assign(new Error('RSR_FORMAL_JOINT_SOLVER_UNSUPPORTED'), {code: 'RSR_FORMAL_JOINT_SOLVER_UNSUPPORTED'});
+  }
+  if (ir.physicalBodyState.characters?.length) {
+    throw Object.assign(new Error('RSR_FORMAL_CHARACTER_SOLVER_UNSUPPORTED'), {code: 'RSR_FORMAL_CHARACTER_SOLVER_UNSUPPORTED'});
+  }
+  const settings = ir.physicalBodyState.worldSettings;
+  if (Object.values(settings?.gravityMmPerSecondSquared ?? {}).some(value => value !== 0)) {
+    throw Object.assign(new Error('RSR_FORMAL_WORLD_GRAVITY_UNSUPPORTED'), {code: 'RSR_FORMAL_WORLD_GRAVITY_UNSUPPORTED'});
+  }
+  const explicitDynamics = ['inverseMassQ', 'gravityScaleQ', 'linearDampingQ', 'angularDampingQ', 'sleepSpeedThreshold', 'sleepTicks'];
+  if (ir.physicalBodyState.bodies.some(body => body.enabled === false || body.allowSleep === true || body.bullet === true
+    || explicitDynamics.some(field => body[field] !== undefined))) {
+    throw Object.assign(new Error('RSR_FORMAL_BODY_SETTINGS_UNSUPPORTED'), {code: 'RSR_FORMAL_BODY_SETTINGS_UNSUPPORTED'});
+  }
   return sealState({
     format: RSR_REFERENCE_STATE_FORMAT,
     theoryVersion: RSR_FORMAL_THEORY_VERSION,
@@ -44,6 +59,9 @@ export function worldBodyToRsrReferenceState(ir) {
     tickHz: ir.temporalPresentationState.clock.tickHz,
     sourceAuthorityRoot: ir.authorityState.sourceRealityRoot,
     bodies: sortById(ir.physicalBodyState.bodies).map(body => canonicalClone(body)),
+    ...(settings === undefined ? {} : {worldSettings: settings}),
+    ...(ir.physicalBodyState.materials === undefined ? {} : {materials: sortById(ir.physicalBodyState.materials)}),
+    ...(ir.physicalBodyState.listeners === undefined ? {} : {listeners: sortById(ir.physicalBodyState.listeners)}),
     eventKeys: ir.worldEventState.events.map(event => event.exactlyOnceKey).sort(),
   });
 }
@@ -63,11 +81,23 @@ function applyCommand(body, command) {
       ...body,
       linearVelocityMmPerSecond: Object.fromEntries(['x', 'y', 'z'].map(axis => [
         axis,
-        velocity[axis] + Math.round(command.impulseGramMmPerSecond[axis] / body.massGrams),
+        velocity[axis] + (body.massQ === undefined
+          ? Math.round(command.impulseGramMmPerSecond[axis] / body.massGrams)
+          : roundFixedPointImpulse(command.impulseGramMmPerSecond[axis], body.massQ)),
       ])),
     };
   }
   throw Object.assign(new Error(`RSR_FORMAL_COMMAND_UNSUPPORTED:${command.kind}`), { code: 'RSR_FORMAL_COMMAND_UNSUPPORTED' });
+}
+
+function roundFixedPointImpulse(impulseGramMmPerSecond, massQ) {
+  const numerator = BigInt(impulseGramMmPerSecond) * 1000n;
+  const denominator = BigInt(massQ);
+  const whole = numerator / denominator;
+  const twiceRemainder = 2n * (numerator % denominator);
+  if (twiceRemainder >= denominator) return Number(whole + 1n);
+  if (twiceRemainder < -denominator) return Number(whole - 1n);
+  return Number(whole);
 }
 
 export function rsrReferenceStep(state, commands = []) {

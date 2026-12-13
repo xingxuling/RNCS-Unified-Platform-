@@ -19,10 +19,22 @@ test('generated World Body specialization refines the selected real RSR/VSR path
   });
   assert.equal(report.status, 'PASS');
   assert.equal(report.evidenceClass, 'PARTIAL_PRODUCTION_DIFFERENTIAL');
-  assert.equal(report.checks.length, 12);
+  assert.equal(report.checks.length, 13);
   assert.ok(report.checks.every(check => check.passed));
   assert.deepEqual(report.excludedScope, [
     'real browser or target GPU execution', 'pixel equivalence', 'external physics engines',
     'packet-loss network recovery', 'production asset providers', 'target-hardware performance',
   ]);
+});
+
+test('the production differential detects world settings drift even when free motion matches', () => {
+  const report = runWorldBodyProductionDifferential({
+    ir: minimalWorldBodyIR,
+    rsrWorldConfig: {...rsrWorldConfig, velocityIterations: rsrWorldConfig.velocityIterations + 1},
+    applyWorldBodyVisualBindings,
+    visualBindings,
+    bindAuthoritativeFrame,
+  });
+  assert.equal(report.status, 'FAIL');
+  assert.deepEqual(report.checks.filter(check => !check.passed).map(check => check.id), ['WB-PD-13-RSR-WORLD-SETTINGS-BINDING']);
 });

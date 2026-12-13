@@ -88,3 +88,29 @@ npm run verify:v15
 ## 诚实边界
 
 内置RAGF Provider用于验证资产生产协议和运行时闭环，不等同于电影级模型、专业重拓扑、复杂UV、面部绑定、布料或动作捕捉。外部生成模型和DCC仍需通过Provider接入。
+
+### 空间回放 HTTP 接口
+
+从 Studio 主页进入「场景编辑器」（`/index.html`），在「三维具身」视图选择「检查回放档案」。打开导出的空间回放 JSON 后，可拖动时间轴或逐刻查看已校验的参考画面、状态根、帧根与因果根。
+
+在同一视图选择「开始录制」，推进场景并执行动作，然后选择「保存回放」下载档案。
+
+通过本地 `POST /api/unified/session/command` 操作空间回放。请求携带 `session_id`、下表的 `command` 和对应字段。
+
+| Command | 请求字段 | 返回内容 |
+|---|---|---|
+| `spatial-replay-create` | `options` 中传入 `ticks`、`checkpointEvery` 和 `commands` | 当前空间状态生成的回放包 |
+| `spatial-replay-record-start` | 可选 `options.label` 和 `options.checkpointEvery` | 录制 ID 与起止 tick |
+| `spatial-replay-record-finish` | `recording_id` | 已逐刻核对状态根的回放包 |
+| `spatial-replay-record-cancel` | `recording_id` | 取消收据 |
+| `spatial-replay-sample` | `bundle` 和绝对 `tick` | 校验状态及该 tick 的状态、帧与因果数据 |
+| `spatial-replay-open` | `bundle` | 完整校验后返回 `bundle_root`、`first_tick` 和 `last_tick` |
+| `spatial-replay-seek` | `bundle_root`、区间内的绝对 `tick`，可选 `preview: true` | 默认返回完整采样。预览返回场景及同一份根哈希收据 |
+| `spatial-replay-close` | `bundle_root` | 关闭收据 |
+| `spatial-replay-branch` | 父 `bundle` 和含 `fromTick` 或 `fromCheckpoint` 的 `options` | 分叉回放包 |
+| `spatial-replay-compare` | `left`、`right` 和可选的 `options.atTick` | 状态与帧差异 |
+| `spatial-replay-verify-branch` | `parent` 和 `branch` | 分叉来源校验收据 |
+
+客户端保存与传回生成的回放包，以便在另一个会话继续检查。每个 Studio 会话可以打开一个回放包，成功打开新包会替换旧包。打开后可按任意顺序反复查看区间内的 tick，直到关闭。查看、分叉和比较均使用独立于实时场景的状态。
+
+录制从实时场景当前 tick 开始，捕获随后推进的刻及实际执行的命令。回放包记录每刻的状态根，加载时会逐刻校验。重置、恢复快照、变更物理配置或撤销项目历史会结束当前段。已录制的片段可以导出，后续操作从新的运行状态继续。

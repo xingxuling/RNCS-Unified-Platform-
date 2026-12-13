@@ -1,6 +1,7 @@
 import { cryptographicHash } from '../packages/spec/src/index.js';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
+import { decodePng } from '../packages/backend-canvas/src/index.js';
 import {
   VSR_SPATIAL_FRAGMENT_WGSL_V04,
   VSR_SPATIAL_OIT_FRAGMENT_WGSL_V04,
@@ -66,6 +67,7 @@ import {
   multiplyMat4,
   quaternionSlerp,
   renderSpatialReference,
+  renderSpatialReferencePixels,
   resolveSpatialAssetStreaming,
   resolveSpatialStreaming,
   sampleSpatialEnvironment,
@@ -117,6 +119,23 @@ test('UV sphere primitive emits indexed triangles and normalized normals',()=>{c
 test('missing normals are generated deterministically',()=>{const cube=createCubeMesh('cube');const stripped={...cube,normals:undefined};const a=calculateMeshNormals(stripped),b=calculateMeshNormals(stripped);assert.deepEqual(a,b);assert.equal(a.length,cube.positions.length)});
 test('quality budgets are explicit and ordered',()=>{const economy=resolveSpatialBudget({qualityTier:'economy'}),cinematic=resolveSpatialBudget({qualityTier:'cinematic'}),tiny=resolveSpatialBudget({gpuTextureBudgetBytes:4,gpuBufferBudgetBytes:4});assert.ok(cinematic.width>economy.width);assert.ok(cinematic.maxLights>economy.maxLights);assert.ok(cinematic.gpuTextureBudgetBytes>economy.gpuTextureBudgetBytes);assert.ok(cinematic.gpuBufferBudgetBytes>economy.gpuBufferBudgetBytes);assert.equal(tiny.gpuTextureBudgetBytes,4);assert.equal(tiny.gpuBufferBudgetBytes,4);assert.equal(economy.shadows,false);assert.equal(cinematic.shadows,true)});
 test('spatial frame compilation is deterministic',()=>{const scene=minimalScene(),a=compileSpatialFrame(scene,{width:320,height:180}),b=compileSpatialFrame(scene,{width:320,height:180});assert.equal(a.frameRoot,b.frameRoot);assert.deepEqual(a.drawPackets,b.drawPackets)});
+test('spatial frame verification checks the shader source root for every built-in variant', () => {
+  const roots = new Set<string>();
+  for (const oit of [false, true]) for (const gpuDrivenCulling of [false, true]) {
+    const scene = minimalScene();
+    if (oit) scene.materials[0]!.alphaMode = 'BLEND';
+    const plan = compileSpatialFrame(scene, { transparencyMode: 'weighted-blended-oit', gpuDrivenCulling });
+    roots.add(plan.shaders.sourceRoot);
+    assert.equal(verifySpatialFrame(plan).ok, true);
+    const { frameRoot, ...payload } = plan;
+    const stale = { ...payload, shaders: { ...payload.shaders, sourceRoot: '0'.repeat(64) } };
+    const verification = verifySpatialFrame({ ...stale, frameRoot: cryptographicHash(stale) });
+    assert.equal(verification.ok, false);
+    assert.ok(verification.diagnostics.includes('shader source root mismatch'));
+    assert.equal(compileSpatialFrame(scene, { transparencyMode: 'weighted-blended-oit', gpuDrivenCulling }).frameRoot, frameRoot);
+  }
+  assert.equal(roots.size, 4);
+});
 test('asset streaming evidence binds into the spatial frame root',()=>{const assetStreaming=resolveSpatialAssetStreaming([{id:'asset:mesh',uri:'memory://mesh',sha256:'0'.repeat(64),byteLength:4,kind:'mesh'}],{requestedAssetIds:['asset:mesh']}),plan=compileSpatialFrame(minimalScene(),{width:320,height:180,enableShadows:false,assetStreaming});assert.equal(plan.assetStreaming?.root,assetStreaming.root);assert.equal(verifySpatialFrame(plan).ok,true);const tampered=structuredClone(plan);tampered.assetStreaming!.queuedAssetIds=[];assert.equal(verifySpatialFrame(tampered).ok,false)});
 test('RAGF spatial adapter compiles current VSR scene with LOD and Cell residency',()=>{const nearMesh=createCubeMesh('mesh:asset:lod0',1),midMesh=createCubeMesh('mesh:asset:lod1',.8),farMesh=createCubeMesh('mesh:asset:lod2',.55),adapter:any={format:'ragf.vsr-spatial-asset.v0.4',version:'0.4.0',asset_id:'asset:ragf-vsr',variant:'balanced',mesh:nearMesh,lods:[{lod:0,meshId:'mesh:asset:lod0',maxDistance:12,mesh:nearMesh},{lod:1,meshId:'mesh:asset:lod1',maxDistance:36,mesh:midMesh},{lod:2,meshId:'mesh:asset:lod2',maxDistance:72,mesh:farMesh}],material:{id:'material:asset:ragf-vsr',baseColor:'#8dd8ff',metallic:.15,roughness:.48},node:{id:'node:asset:ragf-vsr',meshId:'mesh:asset:lod2',materialId:'material:asset:ragf-vsr',lods:[{maxDistance:12,meshId:'mesh:asset:lod0'},{maxDistance:36,meshId:'mesh:asset:lod1'}]},compatibility:{target_format:'vsr.spatial-scene.v0.4'},adapter_root:'a'.repeat(64)},compiled=compileRagfSpatialAsset(adapter,{worldId:'world:ragf-vsr',cell:{id:'cell:asset',center:[0,0,0],radius:3}}),near=compileSpatialFrame(compiled.scene,{width:160,height:90,enableShadows:false,streaming:{loadRadius:0,unloadRadius:0,forcedCellIds:['cell:asset']}}),farScene=clone(compiled.scene);farScene.cameras[0]!.transform={translation:[0,1.35,60]};const far=compileSpatialFrame(farScene,{width:160,height:90,enableShadows:false,streaming:{loadRadius:0,unloadRadius:0,forcedCellIds:['cell:asset']}});assert.equal(compiled.lodLevels,3);assert.equal(near.drawPackets[0]!.meshId,'mesh:asset:lod0');assert.equal(far.drawPackets[0]!.meshId,'mesh:asset:lod2');assert.equal(near.streaming?.activeCellIds[0],'cell:asset');assert.equal(verifySpatialFrame(near).ok,true);assert.equal(verifySpatialFrame(far).ok,true)});
 test('GPU-driven culling plan seals indirect resources and keeps CPU culling opt-in',()=>{const scene=minimalScene();scene.nodes.push({id:'behind',meshId:'cube',materialId:'mat',transform:{translation:[0,0,10]}});const gpu=compileSpatialFrame(scene,{width:320,height:180,enableShadows:false,gpuDrivenCulling:true}),cpu=compileSpatialFrame(scene,{width:320,height:180,enableShadows:false});assert.equal(gpu.gpuDrivenCulling,true);assert.equal(gpu.stats.gpuDrivenDraws,1);assert.equal(gpu.drawPackets[0]!.instanceCount,2);assert.equal(cpu.drawPackets.some(packet=>packet.instances?.some(instance=>instance.nodeId==='behind')),false);assert.ok(gpu.resources.some(resource=>resource.kind==='indirect-buffer'));assert.ok(gpu.resources.some(resource=>resource.kind==='culling-bounds-buffer'));assert.ok(gpu.resources.some(resource=>resource.kind==='visible-index-buffer'));assert.ok(gpu.resources.some(resource=>resource.kind==='culling-counter-buffer'));assert.equal(gpu.shaders.compute,VSR_SPATIAL_CULL_WGSL_V04);assert.deepEqual([...packSpatialIndirectDrawCommand(gpu.drawPackets[0]!)],[36,2,0,0,0]);assert.equal(packSpatialInstanceBoundsBuffer(gpu.drawPackets[0]!).byteLength,32);assert.deepEqual([...packSpatialVisibleInstanceIndices(gpu.drawPackets[0]!)],[0,1]);assert.equal(verifySpatialFrame(gpu).ok,true)});
@@ -152,7 +171,92 @@ test('WGSL modules expose real vertex fragment shadow deformation and irradiance
 test('dynamic irradiance volume bakes trilinear samples and updates from changed lights',()=>{const scene=minimalScene();scene.environment={diffuseColor:'#17233b',specularColor:'#8fb8e8',intensity:.35};const options={dimensions:[3,2,3] as [number,number,number],visibilitySamples:4,shadowBias:.001,updateAlpha:.5},first=bakeSpatialIrradianceVolume(scene,options),repeat=bakeSpatialIrradianceVolume(scene,options),persisted=structuredClone(first);assert.equal(first.root,repeat.root);assert.equal(verifySpatialIrradianceVolume(persisted).ok,true);assert.equal(first.samples.length,18);assert.equal(packSpatialIrradianceVolumeBuffer(first).byteLength,640);const sample=sampleSpatialIrradianceVolume(first,[0,0,0],[0,0,0],[0,0,0]);assert.ok(sample.diffuse.some(value=>value>0));const bakedScene=applySpatialIrradianceVolume(scene,persisted),base=renderSpatialReference(scene,{width:160,height:90,enableShadows:false}),baked=renderSpatialReference(bakedScene,{width:160,height:90,enableShadows:false});assert.equal(baked.framePlan.environment.irradianceVolumeBakeRoot,first.root);assert.equal(baked.framePlan.environment.irradianceVolume?.samples.length,18);assert.equal(baked.framePlan.resources.find(resource=>resource.id==='environment-volume')?.kind,'environment-volume-buffer');assert.notEqual(baked.pixelRoot,base.pixelRoot);const changed=structuredClone(scene);changed.lights[1]!.intensity=3;const updated=updateSpatialIrradianceVolume(changed,first,{updateAlpha:1});assert.equal(updated.topologyRoot,first.topologyRoot);assert.notEqual(updated.sourceRoot,first.sourceRoot);assert.notEqual(updated.root,first.root);assert.notDeepEqual(updated.samples,first.samples);assert.equal(verifySpatialIrradianceVolume(updated).ok,true);const updatedScene=applySpatialIrradianceVolume(changed,updated),updatedRender=renderSpatialReference(updatedScene,{width:160,height:90,enableShadows:false});assert.equal(updatedRender.framePlan.environment.irradianceVolumeBakeRoot,updated.root);assert.notEqual(updatedRender.pixelRoot,baked.pixelRoot)});
 test('multi-volume irradiance field blends cells and updates active GPU resources',()=>{const scene=minimalScene();scene.environment={diffuseColor:'#17233b',specularColor:'#8fb8e8',intensity:.35};scene.streaming={worldId:'world:minimal',cells:[{id:'cell:left',center:[-2,0,0],radius:4,nodeIds:['node']},{id:'cell:right',center:[20,0,0],radius:4,nodeIds:['node']} ]};const leftMin=[-4,-2,-2] as [number,number,number],leftMax=[0,2,2] as [number,number,number],rightMin=[16,-2,-2] as [number,number,number],rightMax=[24,2,2] as [number,number,number],options={blendDistance:1,maxSamples:128,volumes:[{id:'left',cellId:'cell:left',boundsMin:leftMin,boundsMax:leftMax,dimensions:[3,2,3] as [number,number,number],visibilitySamples:2,shadowBias:.001},{id:'right',cellId:'cell:right',boundsMin:rightMin,boundsMax:rightMax,dimensions:[3,2,3] as [number,number,number],visibilitySamples:2,shadowBias:.001}]},field=bakeSpatialIrradianceVolumeField(scene,options),repeat=bakeSpatialIrradianceVolumeField(scene,options);assert.equal(field.root,repeat.root);assert.equal(field.volumes.length,2);assert.equal(field.volumes.reduce((sum,entry)=>sum+entry.volume.samples.length,0),36);assert.equal(verifySpatialIrradianceVolumeField(structuredClone(field)).ok,true);assert.equal(packSpatialIrradianceVolumeFieldBuffer(field).byteLength,1296);const fieldSample=sampleSpatialIrradianceVolumeField(field,[0,0,0],[0,0,0],[0,0,0]);assert.ok(fieldSample.diffuse.some(value=>value>0));const fieldScene=applySpatialIrradianceVolumeField(scene,field),both=compileSpatialFrame(fieldScene,{width:160,height:90,enableShadows:false,streaming:{loadRadius:0,unloadRadius:0,forcedCellIds:['cell:left','cell:right']}}),left=compileSpatialFrame(fieldScene,{width:160,height:90,enableShadows:false,streaming:{loadRadius:0,unloadRadius:0,forcedCellIds:['cell:left']}}),none=compileSpatialFrame(fieldScene,{width:160,height:90,enableShadows:false,streaming:{loadRadius:0,unloadRadius:0,forcedCellIds:[]}});assert.equal(both.environment.irradianceVolumeField?.volumes.length,2);assert.equal(left.environment.irradianceVolumeField?.volumes.length,1);assert.equal(left.environment.irradianceVolumeField?.volumes[0]!.id,'left');assert.equal(none.environment.irradianceVolumeField,undefined);assert.equal(verifySpatialFrame(none).ok,true);assert.notEqual(left.environment.irradianceVolumeFieldRoot,field.root);assert.equal(verifySpatialFrame(left).ok,true);const tamperedLeft=structuredClone(left);tamperedLeft.environment.irradianceVolumeField!.root='0'.repeat(64);assert.equal(verifySpatialFrame(tamperedLeft).ok,false);assert.equal(both.resources.find(resource=>resource.id==='environment-volume')?.byteLength,packSpatialIrradianceVolumeFieldBuffer(both.environment).byteLength);const base=renderSpatialReference(scene,{width:160,height:90,enableShadows:false}),rendered=renderSpatialReference(fieldScene,{width:160,height:90,enableShadows:false});assert.equal(rendered.framePlan.environment.irradianceVolumeFieldRoot,field.root);assert.notEqual(rendered.pixelRoot,base.pixelRoot);const changed=clone(scene);changed.lights[1]!.intensity=3;const updated=updateSpatialIrradianceVolumeField(changed,field,{updateAlpha:1});assert.equal(updated.topologyRoot,field.topologyRoot);assert.notEqual(updated.sourceRoot,field.sourceRoot);assert.notEqual(updated.root,field.root);assert.equal(verifySpatialIrradianceVolumeField(updated).ok,true);assert.notEqual(renderSpatialReference(applySpatialIrradianceVolumeField(changed,updated),{width:160,height:90,enableShadows:false}).pixelRoot,rendered.pixelRoot)});
 test('reference renderer emits deterministic real PNG pixels',()=>{const scene=createSpatialShowcaseScene(),a=renderSpatialReference(scene,{width:320,height:180,shadowMapSize:128}),b=renderSpatialReference(scene,{width:320,height:180,shadowMapSize:128});assert.ok(a.png.byteLength>1000);assert.deepEqual([...a.png.slice(0,8)],[137,80,78,71,13,10,26,10]);assert.equal(a.pixelRoot,b.pixelRoot);assert.ok(a.depthRange.min<a.depthRange.max)});
+test('direct reference pixels match the PNG and preserve frame roots with temporal input',()=>{
+  const scene=createSpatialShowcaseScene();
+  const viewport={width:160,height:90,shadowMapSize:128};
+  const previous=renderSpatialReference(scene,viewport);
+  scene.cameras[0]!.transform.translation=[3,5,10];
+  const options={...viewport,temporalHistory:previous.temporalHistory,postProcess:{temporalBlend:.5}};
+  const archive=renderSpatialReference(scene,options);
+  const direct=renderSpatialReferencePixels(scene,options);
+  const decoded=decodePng(archive.png);
+  assert.deepEqual([direct.width,direct.height],[decoded.width,decoded.height]);
+  assert.deepEqual(direct.pixels,Uint8Array.from(decoded.data));
+  assert.equal(direct.pixelRoot,archive.pixelRoot);
+  assert.equal(direct.pixelRoot,cryptographicHash([...decoded.data]));
+  assert.equal(direct.framePlan.frameRoot,archive.framePlan.frameRoot);
+  assert.deepEqual(direct.depthRange,archive.depthRange);
+});
 test('depth buffer makes nearer object dominate overlapping geometry',()=>{const scene=minimalScene();scene.materials.push({id:'blue',baseColor:'#0000ff'});scene.nodes=[{id:'far',meshId:'cube',materialId:'blue',transform:{translation:[0,0,-1]}},{id:'near',meshId:'cube',materialId:'mat',transform:{translation:[0,0,1]}}];const a=renderSpatialReference(scene,{width:128,height:128,enableShadows:false}),reversed=clone(scene);reversed.nodes.reverse();const b=renderSpatialReference(reversed,{width:128,height:128,enableShadows:false});assert.equal(a.pixelRoot,b.pixelRoot)});
+test('an oblique floor leaves the depth and color of nearer geometry visible', () => {
+  const scene = minimalScene();
+  const options = {width: 256, height: 128, enableShadows: false};
+  scene.cameras[0]!.transform = {translation: [8, 8, 10.24], rotationEulerDeg: [-30, 38, 0]};
+  scene.nodes[0]!.transform = {translation: [0.5, 0.52, 0]};
+  const {temporalHistory: cube} = renderSpatialReference(scene, options);
+  scene.meshes.push(createPlaneMesh('mesh:floor', 13.5, 10.5));
+  scene.materials.push({id: 'material:floor', baseColor: '#333333', doubleSided: true});
+  scene.nodes.push({id: 'floor', meshId: 'mesh:floor', materialId: 'material:floor'});
+  const {temporalHistory: composite} = renderSpatialReference(scene, options);
+  let foregroundSamples = 0;
+  let occludedSamples = 0;
+  for (const [pixel, depth] of cube.depth!.entries()) {
+    if (!Number.isFinite(depth)) continue;
+    foregroundSamples++;
+    const first = pixel * 4;
+    if (composite.depth![pixel] !== depth || composite.pixels[first] !== cube.pixels[first]) occludedSamples++;
+  }
+  assert.ok(foregroundSamples > 80);
+  assert.equal(occludedSamples, 0);
+});
+test('near-plane crossings preserve visible textured fragments behind the clipping plane', () => {
+  const scene = minimalScene();
+  const options = {width: 128, height: 96, enableShadows: false};
+  scene.cameras[0]!.near = 1;
+  scene.cameras[0]!.transform.translation = [0, 0, 0];
+  scene.materials[0] = {id: 'mat', baseColor: '#ffffff', baseColorTextureId: 'checker', doubleSided: true};
+  scene.textures = [{id: 'checker', width: 2, height: 2, pixels: [255, 30, 55, 255, 90, 255, 50, 255, 70, 60, 255, 255, 255, 244, 40, 255]}];
+  type Vertex = [number, number, number, number, number];
+  const pointsAtNear = (a: Vertex, b: Vertex): Vertex => {
+    const t = (-1 - a[2]) / (b[2] - a[2]);
+    return [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), -1,
+      a[3] + t * (b[3] - a[3]), a[4] + t * (b[4] - a[4])];
+  };
+  const draw = (vertices: Vertex[], indices: number[]) => {
+    scene.meshes = [{id: 'cube', positions: vertices.flatMap(vertex => vertex.slice(0, 3)),
+      normals: vertices.flatMap(() => [0, 0, 1]), uvs: vertices.flatMap(vertex => vertex.slice(3)), indices}];
+    return renderSpatialReference(scene, options);
+  };
+  const a: Vertex = [-1.1, -0.8, -3, 0, 1];
+  const b: Vertex = [1.3, -0.65, -2.5, 1, 1];
+  const c: Vertex = [0.1, 0.35, 0.6, 0.5, 0];
+  const bNear: Vertex = [b[0], b[1], -0.25, b[3], b[4]];
+  const oneClipped = draw([a, b, c], [0, 1, 2]);
+  const quad = draw([pointsAtNear(c, a), a, b, pointsAtNear(b, c)], [0, 1, 2, 0, 2, 3]);
+  assert.ok(quad.temporalHistory.depth!.filter(Number.isFinite).length > 200);
+  assert.equal(oneClipped.pixelRoot, quad.pixelRoot);
+  const twoClipped = draw([a, bNear, c], [0, 1, 2]);
+  const triangle = draw([pointsAtNear(c, a), a, pointsAtNear(a, bNear)], [0, 1, 2]);
+  assert.ok(triangle.temporalHistory.depth!.filter(Number.isFinite).length > 200);
+  assert.equal(twoClipped.pixelRoot, triangle.pixelRoot);
+  const hidden = draw([[-1.1, -0.8, -0.5, 0, 1], bNear, c], [0, 1, 2]);
+  assert.equal(hidden.temporalHistory.depth!.some(Number.isFinite), false);
+});
+test('near clipping blends a transparent triangle once along its internal edge', () => {
+  const scene = minimalScene();
+  scene.cameras[0]!.near = 1;
+  scene.cameras[0]!.transform.translation = [0, 0, 0];
+  scene.meshes = [{id: 'cube', positions: [-1, -0.8, -3, 0, -0.4, -2, 0.75, 0.6, 0.5], indices: [0, 1, 2]}];
+  scene.materials = [{id: 'mat', baseColor: '#000000', emissive: '#ffffff', emissiveStrength: 1,
+    alphaMode: 'BLEND', opacity: 0.4, doubleSided: true}];
+  scene.lights = [];
+  for (const transparencyMode of ['sorted', 'weighted-blended-oit'] as const) {
+    const {temporalHistory} = renderSpatialReference(scene, {width: 128, height: 96, enableShadows: false, transparencyMode});
+    const covered = temporalHistory.pixels.filter((value, index) => index % 4 === 0 && value > 0);
+    assert.ok(covered.length > 100);
+    assert.ok(Math.max(...covered) - Math.min(...covered) < 0.00001, transparencyMode);
+  }
+});
 test('camera movement changes frame and pixels but preserves source reality root',()=>{const scene=minimalScene(),a=renderSpatialReference(scene,{width:160,height:90});scene.cameras[0]!.transform.translation=[2,0,5];const b=renderSpatialReference(scene,{width:160,height:90});assert.equal(a.framePlan.sourceRealityRoot,b.framePlan.sourceRealityRoot);assert.notEqual(a.framePlan.frameRoot,b.framePlan.frameRoot);assert.notEqual(a.pixelRoot,b.pixelRoot)});
 test('environment lighting changes presentation roots and pixels without changing geometry or authority',()=>{const scene=minimalScene(),base=renderSpatialReference(scene,{width:160,height:90,enableShadows:false});scene.environment={diffuseColor:'#234a72',specularColor:'#d9e7ff',intensity:1.5};const lit=renderSpatialReference(scene,{width:160,height:90,enableShadows:false});assert.equal(base.framePlan.sourceRealityRoot,lit.framePlan.sourceRealityRoot);assert.equal(base.framePlan.geometryRoot,lit.framePlan.geometryRoot);assert.notEqual(base.framePlan.environmentRoot,lit.framePlan.environmentRoot);assert.notEqual(base.framePlan.frameRoot,lit.framePlan.frameRoot);assert.notEqual(base.pixelRoot,lit.pixelRoot)});
 test('material changes preserve geometry root but change material and pixel roots',()=>{const scene=minimalScene(),a=renderSpatialReference(scene,{width:160,height:90});scene.materials[0]!.baseColor='#00ff00';const b=renderSpatialReference(scene,{width:160,height:90});assert.equal(a.framePlan.geometryRoot,b.framePlan.geometryRoot);assert.notEqual(a.framePlan.materialRoot,b.framePlan.materialRoot);assert.notEqual(a.pixelRoot,b.pixelRoot)});

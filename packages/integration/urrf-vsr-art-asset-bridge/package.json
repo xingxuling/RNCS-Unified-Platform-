@@ -13,11 +13,15 @@
     "README.md"
   ],
   "scripts": {
+    "pretest": "npm run build --workspace @taowind/visual-state-runtime",
     "test": "node --test --test-concurrency=1 tests/*.test.mjs"
   },
   "dependencies": {
     "@taowind/large-world-runtime": "*",
-    "@taowind/visual-state-runtime": "*"
+    "@taowind/reality-asset-genesis-fabric": "*",
+    "@taowind/rncs-core-contract": "*",
+    "@taowind/visual-state-runtime": "*",
+    "@taowind/world-body-ir": "*"
   },
   "engines": {
     "node": ">=20"

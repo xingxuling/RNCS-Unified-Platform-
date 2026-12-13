@@ -68,6 +68,18 @@ function commandRoot(commands) {
   return rootHash(commands.map(command => clone(command)));
 }
 
+function appendMissing(existing, additions) {
+  const roots = new Set(existing.map(item => rootHash(item)));
+  const merged = [...existing];
+  for (const item of additions) {
+    const root = rootHash(item);
+    if (roots.has(root)) continue;
+    roots.add(root);
+    merged.push(item);
+  }
+  return merged;
+}
+
 function compactResourceReceipt(resource) {
   if (!resource) return null;
   const wal = resource.wal ?? resource;
@@ -126,34 +138,35 @@ function normalizeFoundationTransition(value, expectedGenerationRoot) {
   };
 }
 
-function mergeGovernance(base, foundation, spatial) {
+function mergeGovernance(base, foundation, spatial, priorFrameRoot) {
   const left = clone(base ?? {});
   const right = foundation?.governance ?? {};
-  const list = (name) => [
-    ...(Array.isArray(left[name]) ? left[name] : []),
+  if (priorFrameRoot) {
+    if (Array.isArray(left.explicitVariables)) left.explicitVariables = left.explicitVariables.filter(variable => variable?.name !== 'vsr.frame_root' || variable.value !== priorFrameRoot);
+    if (Array.isArray(left.causalParents)) left.causalParents = left.causalParents.filter(parent => parent?.kind !== 'vsr-frame-plan' || parent.root !== priorFrameRoot || parent.relation !== 'projects');
+  }
+  const list = name => appendMissing(Array.isArray(left[name]) ? left[name] : [], [
     ...(Array.isArray(right[name]) ? right[name] : []),
     ...(Array.isArray(spatial[name]) ? spatial[name] : []),
-  ];
+  ]);
   const uncertainty = right.uncertainty ?? left.uncertainty ?? spatial.uncertainty;
   const providerCapabilities = {
     ...(left.providerCapabilities ?? {}),
     ...(right.providerCapabilities ?? {}),
     ...(spatial.providerCapabilities ?? {}),
-    required: [
-      ...((left.providerCapabilities?.required ?? [])),
-      ...((right.providerCapabilities?.required ?? [])),
-      ...((spatial.providerCapabilities?.required ?? [])),
-    ],
+    required: appendMissing(left.providerCapabilities?.required ?? [], [
+      ...(right.providerCapabilities?.required ?? []),
+      ...(spatial.providerCapabilities?.required ?? []),
+    ]),
   };
   const adaptiveInvariantField = {
     ...(left.adaptiveInvariantField ?? {}),
     ...(right.adaptiveInvariantField ?? {}),
     ...(spatial.adaptiveInvariantField ?? {}),
-    active: [
-      ...((left.adaptiveInvariantField?.active ?? [])),
-      ...((right.adaptiveInvariantField?.active ?? [])),
-      ...((spatial.adaptiveInvariantField?.active ?? [])),
-    ],
+    active: appendMissing(left.adaptiveInvariantField?.active ?? [], [
+      ...(right.adaptiveInvariantField?.active ?? []),
+      ...(spatial.adaptiveInvariantField?.active ?? []),
+    ]),
   };
   return {
     ...left,
@@ -294,26 +307,28 @@ function augmentProposalInput(input, snapshot, plan, foundation, framePlan) {
   const existingEvidence = input.evidence ?? { nodes: [], edges: [] };
   const existingCausalBasis = input.causal_basis ?? { events: [], rules: [], simulation_refs: [] };
   const spatial = spatialGovernance(snapshot, plan, framePlan, foundation);
-  const governance = mergeGovernance(input.foundation_governance, foundation, spatial);
+  const prepared = input.extensions?.spatial;
+  const priorFrameRoot = prepared?.format === SPATIAL_ENGINE_SESSION_FORMAT && prepared.frame_root_precommit !== framePlan.frameRoot
+    ? prepared.frame_root_precommit : null;
+  const governance = mergeGovernance(input.foundation_governance, foundation, spatial, priorFrameRoot);
   const evidence = spatialEvidence(snapshot, plan, foundation);
   return {
     ...clone(input),
     provisional_delta: {
       ...(clone(input.provisional_delta) ?? {}),
-      operations: [...existingOperations, spatialOperation(snapshot, plan)],
+      operations: appendMissing(existingOperations, [spatialOperation(snapshot, plan)]),
     },
     causal_basis: {
       ...clone(existingCausalBasis),
-      events: [
-        ...(existingCausalBasis.events ?? []),
+      events: appendMissing(existingCausalBasis.events ?? [], [
         { event_id: `event:rsr-step:${plan.commandRoot.slice(0, 24)}`, kind: 'rsr-spatial-step', before_root: snapshot.stateRoot, command_root: plan.commandRoot },
-      ],
-      rules: [...(existingCausalBasis.rules ?? []), 'rsr.fixed-point-step', 'vsr.frame-root-binding'],
-      simulation_refs: [...(existingCausalBasis.simulation_refs ?? []), snapshot.stateRoot],
+      ]),
+      rules: appendMissing(existingCausalBasis.rules ?? [], ['rsr.fixed-point-step', 'vsr.frame-root-binding']),
+      simulation_refs: appendMissing(existingCausalBasis.simulation_refs ?? [], [snapshot.stateRoot]),
     },
     evidence: {
-      nodes: [...(existingEvidence.nodes ?? []), ...evidence.nodes],
-      edges: [...(existingEvidence.edges ?? []), ...evidence.edges],
+      nodes: appendMissing(existingEvidence.nodes ?? [], evidence.nodes),
+      edges: appendMissing(existingEvidence.edges ?? [], evidence.edges),
     },
     foundation_governance: governance,
     extensions: {
@@ -375,10 +390,21 @@ function buildTemporalAuthority(snapshot, previousStateRoot, reason) {
 
 function planFromInput(input, snapshot, fallback) {
   const spatial = input.extensions?.spatial ?? {};
-  return normalizePlan(snapshot, {
+  const prepared = spatial.format === SPATIAL_ENGINE_SESSION_FORMAT;
+  if (prepared) {
+    requireCondition(spatial.world_id === snapshot.worldId && spatial.before_tick === snapshot.tick && spatial.before_state_root === snapshot.stateRoot, 'SPATIAL_PREPARED_PROPOSAL_BASE_MISMATCH');
+  }
+  const plan = normalizePlan(snapshot, {
     ticks: spatial.ticks ?? fallback.ticks,
     commands: spatial.commands ?? fallback.commands,
   });
+  if (prepared) {
+    requireCondition(spatial.command_root === plan.commandRoot, 'SPATIAL_PREPARED_PROPOSAL_COMMAND_ROOT_MISMATCH');
+    const operationRoot = rootHash(spatialOperation(snapshot, plan));
+    const operations = input.provisional_delta?.operations ?? [];
+    requireCondition(operations.every(operation => operation?.op !== 'rsr.spatial-step' || rootHash(operation) === operationRoot), 'SPATIAL_PREPARED_PROPOSAL_OPERATION_MISMATCH');
+  }
+  return plan;
 }
 
 export function createSpatialEngineProposalInput({
@@ -480,21 +506,18 @@ export class SpatialRealityEngineSession {
 
   propose(input = {}) {
     requireCondition(this.status === 'draft', 'SPATIAL_PROPOSAL_PHASE_INVALID');
-    this.beforeSpatialSnapshot = this.world.snapshot();
-    requireCondition(rncsSpatialStateRoot(this.beforeSpatialSnapshot) === this.engine.state_root, 'SPATIAL_ENGINE_BASE_STATE_MISMATCH');
-    const plan = planFromInput(input, this.beforeSpatialSnapshot, this.defaultSpatialPlan);
-    const preview = buildProjection(this.beforeSpatialSnapshot, this.spatialProjectionOptions);
+    const before = this.world.snapshot();
+    requireCondition(rncsSpatialStateRoot(before) === this.engine.state_root, 'SPATIAL_ENGINE_BASE_STATE_MISMATCH');
+    const plan = planFromInput(input, before, this.defaultSpatialPlan);
+    const preview = buildProjection(before, this.spatialProjectionOptions);
     const foundation = normalizeFoundationTransition(
       this.foundationTransition,
       this.engine.generation_root,
     );
-    const augmented = augmentProposalInput(input, this.beforeSpatialSnapshot, plan, foundation, preview.framePlan);
-    this.spatialProposal = {
-      plan,
-      foundation,
-      preview,
-    };
+    const augmented = augmentProposalInput(input, before, plan, foundation, preview.framePlan);
     const proposal = this.engine.propose(augmented);
+    this.beforeSpatialSnapshot = before;
+    this.spatialProposal = { plan, foundation, preview };
     return proposal;
   }
 
@@ -509,10 +532,13 @@ export class SpatialRealityEngineSession {
   } = {}) {
     requireCondition(this.status === 'proposed', 'SPATIAL_SIMULATION_PHASE_INVALID');
     const before = this.beforeSpatialSnapshot;
+    const sealedPlan = this.engine.envelope.extensions.spatial;
     const plan = normalizePlan(before, {
-      commands: commands ?? this.spatialProposal?.plan.commands ?? this.defaultSpatialPlan.commands,
-      ticks: ticks ?? this.spatialProposal?.plan.ticks ?? this.defaultSpatialPlan.ticks,
+      commands: commands ?? sealedPlan.commands,
+      ticks: ticks ?? sealedPlan.ticks,
     });
+    requireCondition(plan.commandRoot === sealedPlan.command_root, 'SPATIAL_SIMULATION_COMMAND_ROOT_MISMATCH');
+    requireCondition(plan.ticks === sealedPlan.ticks, 'SPATIAL_SIMULATION_TICKS_MISMATCH');
     const resourceInput = { worldId: before.worldId, beforeStateRoot: before.stateRoot, commandRoot: plan.commandRoot, ticks: plan.ticks };
     const simulationRun = recordResourceOperation(this.resourceRuntime, 'spatial.simulation', resourceInput, () => {
       const candidateWorld = SpatialEmbodimentWorld.fromSnapshot(before);
@@ -731,11 +757,28 @@ export function verifySpatialEngineSessionSnapshot(snapshot) {
   if (!base.valid) errors.push(...base.errors);
   const spatial = snapshot?.spatial;
   if (!spatial || spatial.format !== SPATIAL_ENGINE_SESSION_FORMAT) errors.push('SPATIAL_SESSION_FORMAT_INVALID');
+  const sealedPlan = snapshot?.envelope?.extensions?.spatial;
+  const checkPlan = (plan, phase) => {
+    if (!sealedPlan || !Array.isArray(plan?.commands) || plan.commandRoot !== sealedPlan.command_root || commandRoot(plan.commands) !== sealedPlan.command_root) {
+      errors.push(`SPATIAL_${phase}_COMMAND_ROOT_MISMATCH`);
+    }
+    if (plan?.ticks !== sealedPlan?.ticks) errors.push(`SPATIAL_${phase}_TICKS_MISMATCH`);
+  };
+  if (sealedPlan || spatial?.proposal) {
+    checkPlan(spatial?.proposal?.plan, 'PROPOSAL');
+    if (sealedPlan && (!Array.isArray(sealedPlan.commands) || commandRoot(sealedPlan.commands) !== sealedPlan.command_root)) {
+      errors.push('SPATIAL_ENVELOPE_COMMAND_ROOT_MISMATCH');
+    }
+  }
   const checkSnapshot = candidate => {
     if (!candidate || !verifySpatialEmbodimentSnapshot(candidate)) errors.push('SPATIAL_SNAPSHOT_INVALID');
   };
   checkSnapshot(spatial?.authoritative_snapshot);
   if (spatial?.simulation) {
+    checkPlan(spatial.simulation.plan, 'SIMULATION');
+    if (spatial.simulation.beforeTick !== sealedPlan?.before_tick || spatial.simulation.afterTick !== sealedPlan?.before_tick + sealedPlan?.ticks || spatial.simulation.snapshot?.tick !== spatial.simulation.afterTick) {
+      errors.push('SPATIAL_SIMULATION_TICK_RANGE_MISMATCH');
+    }
     checkSnapshot(spatial.simulation.snapshot);
     const frameVerification = spatial.simulation.framePlan
       ? verifySpatialFrame(spatial.simulation.framePlan)
@@ -776,5 +819,7 @@ export {
   verifySpatialReplayBundle,
   replaySpatialReplayBundle,
   createSpatialReplayBranch,
+  createSpatialReplayCursor,
+  verifySpatialReplayBranch,
   compareSpatialReplayBranches,
 } from './spatial-replay.mjs';

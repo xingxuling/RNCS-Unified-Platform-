@@ -92,11 +92,212 @@
           },
           "additionalProperties": true
         },
+        "sequence_camera_playback": {
+          "type": "object",
+          "required": ["format", "version", "authority", "source", "sequence_id", "sequence_root", "step_hz", "duration_seconds", "end_tick", "default_camera_id", "cuts", "playback_root", "studio_sequence"],
+          "properties": {
+            "format": {"const": "reality-build.sequence-camera-playback.v0.1"},
+            "version": {"const": "0.1.0"},
+            "authority": {"const": "candidate-build-presentation-only"},
+            "source": {"const": "reality-studio.evaluateSequence"},
+            "sequence_id": {"type": "string", "minLength": 1},
+            "sequence_root": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+            "step_hz": {"type": "integer", "minimum": 1},
+            "duration_seconds": {"type": "number", "minimum": 0},
+            "end_tick": {"type": "integer", "minimum": 0},
+            "default_camera_id": {"type": "string", "minLength": 1},
+            "cuts": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": ["tick", "camera_binding", "studio_frame_root"],
+                "properties": {
+                  "tick": {"type": "integer", "minimum": 0},
+                  "camera_binding": {"anyOf": [
+                    {"type": "null"},
+                    {
+                      "type": "object",
+                      "required": ["track_id", "clip_id", "camera_id"],
+                      "properties": {
+                        "track_id": {"type": "string", "minLength": 1},
+                        "clip_id": {"type": "string", "minLength": 1},
+                        "camera_id": {"type": "string", "minLength": 1},
+                        "motion": {"$ref": "#/$defs/sequenceCameraMotion"}
+                      },
+                      "additionalProperties": false
+                    }
+                  ]},
+                  "studio_frame_root": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+                },
+                "additionalProperties": false
+              }
+            },
+            "playback_root": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+            "studio_sequence": {"$ref": "#/$defs/studioSequence"}
+          },
+          "additionalProperties": false
+        },
+        "sequence_animation_playback": {
+          "type": "object",
+          "required": ["format", "version", "authority", "source", "sequence_id", "sequence_root", "step_hz", "duration_seconds", "end_tick", "cuts", "playback_root", "studio_sequence", "studio_bindings"],
+          "properties": {
+            "format": {"const": "reality-build.sequence-animation-playback.v0.1"},
+            "version": {"const": "0.1.0"},
+            "authority": {"const": "candidate-build-presentation-only"},
+            "source": {"const": "reality-studio.evaluateSequence"},
+            "sequence_id": {"type": "string", "minLength": 1},
+            "sequence_root": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+            "step_hz": {"type": "integer", "minimum": 1},
+            "duration_seconds": {"type": "number", "minimum": 0},
+            "end_tick": {"type": "integer", "minimum": 0},
+            "cuts": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": ["tick", "animation_layers", "studio_frame_root"],
+                "properties": {
+                  "tick": {"type": "integer", "minimum": 0},
+                  "animation_layers": {"type": "array", "items": {"$ref": "#/$defs/sequenceAnimationBinding"}},
+                  "studio_frame_root": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+                },
+                "additionalProperties": false
+              }
+            },
+            "playback_root": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+            "studio_sequence": {"$ref": "#/$defs/studioSequence"},
+            "studio_bindings": {"type": "array", "items": {"$ref": "#/$defs/sequenceAnimationBinding"}}
+          },
+          "additionalProperties": false
+        },
+        "sequence_audio_playback": {
+          "type": "object",
+          "required": ["format", "version", "authority", "source", "sequence_id", "sequence_root", "step_hz", "duration_seconds", "end_tick", "audio_profile_root", "events", "playback_root", "studio_sequence", "studio_audio_profile"],
+          "properties": {
+            "format": {"const": "reality-build.sequence-audio-playback.v0.1"},
+            "version": {"const": "0.1.0"},
+            "authority": {"const": "candidate-build-presentation-only"},
+            "source": {"const": "reality-studio.evaluateSequence"},
+            "sequence_id": {"type": "string", "minLength": 1},
+            "sequence_root": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+            "step_hz": {"type": "integer", "minimum": 1},
+            "duration_seconds": {"type": "number", "minimum": 0},
+            "end_tick": {"type": "integer", "minimum": 0},
+            "audio_profile_root": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+            "events": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["tick", "event_id", "track_id", "clip_id", "cue_id", "binding_id", "asset_sha256", "gain", "studio_frame_root"],
+                "properties": {
+                  "tick": {"type": "integer", "minimum": 0},
+                  "event_id": {"type": "string", "pattern": "^studio-sequence-audio:[a-f0-9]{64}$"},
+                  "track_id": {"type": "string", "minLength": 1},
+                  "clip_id": {"type": "string", "minLength": 1},
+                  "cue_id": {"type": "string", "minLength": 1},
+                  "binding_id": {"type": "string", "minLength": 1},
+                  "asset_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+                  "gain": {"type": "number", "minimum": 0, "maximum": 2},
+                  "studio_frame_root": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+                },
+                "additionalProperties": false
+              }
+            },
+            "playback_root": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+            "studio_sequence": {"$ref": "#/$defs/studioSequence"},
+            "studio_audio_profile": {
+              "type": "object",
+              "required": ["format", "version", "fallback_policy", "bindings", "profile_root"],
+              "properties": {
+                "format": {"const": "rncs.audio-target-profile.v0.1"},
+                "version": {"const": "0.1.0-alpha.1"},
+                "fallback_policy": {"enum": ["blocked", "procedural-explicit"]},
+                "bindings": {"type": "array", "items": {"type": "object"}},
+                "profile_root": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+              }
+            }
+          },
+          "additionalProperties": false
+        },
         "presentation_source_root": {"type": "string", "minLength": 1},
         "presentation_root": {"type": "string", "minLength": 1}
       },
       "additionalProperties": true
     }
   },
-  "additionalProperties": true
+  "additionalProperties": true,
+  "$defs": {
+    "sequenceCameraMotion": {
+      "type": "object",
+      "required": ["start_seconds"],
+      "minProperties": 2,
+      "properties": {
+        "start_seconds": {"type": "number"},
+        "translation": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["time_seconds", "value"],
+            "properties": {
+              "time_seconds": {"type": "number", "minimum": 0},
+              "value": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}}
+            },
+            "additionalProperties": false
+          }
+        },
+        "fov_y_degrees": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/sequenceCameraScalarKey"}
+        },
+        "ortho_height": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/sequenceCameraScalarKey"}
+        }
+      },
+      "additionalProperties": false
+    },
+    "sequenceCameraScalarKey": {
+      "type": "object",
+      "required": ["time_seconds", "value"],
+      "properties": {
+        "time_seconds": {"type": "number", "minimum": 0},
+        "value": {"type": "number", "exclusiveMinimum": 0}
+      },
+      "additionalProperties": false
+    },
+    "studioSequence": {
+      "type": "object",
+      "required": ["format", "version", "sequence_id", "title", "fps", "duration", "tracks", "sequence_root"],
+      "properties": {
+        "format": {"const": "reality-studio.sequence.v1.7"},
+        "version": {"const": "1.7.0-alpha.1"},
+        "sequence_id": {"type": "string", "minLength": 1},
+        "title": {"type": "string"},
+        "fps": {"type": "number", "exclusiveMinimum": 0},
+        "duration": {"type": "number", "minimum": 0},
+        "tracks": {"type": "array", "items": {"type": "object"}},
+        "sequence_root": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+      },
+      "additionalProperties": false
+    },
+    "sequenceAnimationBinding": {
+      "type": "object",
+      "required": ["track_id", "clip_id", "weight", "loop", "mode"],
+      "properties": {
+        "track_id": {"type": "string", "minLength": 1},
+        "clip_id": {"type": "string", "minLength": 1},
+        "sequence_clip_id": {"type": "string", "minLength": 1},
+        "weight": {"type": "number", "minimum": 0, "maximum": 1},
+        "loop": {"type": "boolean"},
+        "mode": {"enum": ["override", "additive"]},
+        "node_ids": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "start_seconds": {"type": "number"}
+      },
+      "additionalProperties": false
+    }
+  }
 }

@@ -1,5 +1,5 @@
 import { verifyStudioWorldBodyCandidate } from '@taowind/world-body-studio-bridge';
-import { createWorldBodyEventDeliveryPlan } from '@taowind/world-body-ir/event-runtime';
+import { createWorldBodyEventDeliveryPlan, verifyWorldBodyEventDeliveryPlan } from '@taowind/world-body-ir/event-runtime';
 import { rootHash } from './canonical.mjs';
 
 export const REALITY_BUILD_WORLD_BODY_PRESENTATION_FORMAT = 'reality-build.world-body-presentation-candidate.v0.1';
@@ -20,6 +20,10 @@ function fail(code, message, details = undefined) {
 
 function clone(value) {
   return structuredClone(value);
+}
+
+export function selectBuildWorldBodyEventPlan(project, presentation) {
+  return presentation?.event_delivery_plan ?? project?.spatial3d?.event_delivery_plan ?? null;
 }
 
 export function createWorldBodyRealityBuildPresentationCandidate({ project, candidate, presentationScene, allowUnmappedBodies = false } = {}) {
@@ -71,9 +75,7 @@ export function verifyWorldBodyBuildPresentationCandidate(value) {
     const { presentation_root: presentationRoot, scene, ...presentationBase } = value.presentation ?? {};
     if (!presentationRoot || !scene || rootHash(presentationBase) !== presentationRoot) return false;
     const eventPlan = presentationBase.event_delivery_plan;
-    if (!eventPlan || eventPlan.sourceWorldBodyRoot !== presentationBase.world_body_root) return false;
-    const { deliveryPlanRoot, ...eventPlanBase } = eventPlan;
-    if (!deliveryPlanRoot || rootHash(eventPlanBase) !== deliveryPlanRoot) return false;
+    if (!verifyWorldBodyEventDeliveryPlan(eventPlan) || eventPlan.sourceWorldBodyRoot !== presentationBase.world_body_root) return false;
     return rootHash(scene) === presentationBase.scene_root
       && value.presentation.presentation_source_root === rootHash({ ...presentationBase, presentation_source_root: undefined });
   } catch {

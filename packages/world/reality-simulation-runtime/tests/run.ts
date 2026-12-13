@@ -10,11 +10,20 @@ import { evaluateAt, prepareDocument, reduceEvents, VSRRuntimeSession } from '..
 import { deterministicRandom, evaluateExpression, parseExpression } from '../packages/expression/src/index.js';
 import { projectDisplayForObserver, verifyObserverProjectionSet, type VSRObserverProfile } from '../packages/observer-projection/src/index.js';
 import { encodeVideoFromManifest, ffmpegAvailable, renderFrame, renderRange } from '../packages/renderer/src/index.js';
-import { documentHash, validateDocument, type VSRDiagnostic, type VSRDocument, type VSRState } from '../packages/spec/src/index.js';
+import { documentHash, fnv1a64, validateDocument, type VSRDiagnostic, type VSRDocument, type VSRState } from '../packages/spec/src/index.js';
 
 const tests:Array<{name:string;fn:()=>void}>=[];const test=(name:string,fn:()=>void)=>tests.push({name,fn});
 const load=(path:string)=>JSON.parse(readFileSync(path,'utf8')) as VSRDocument;
 const hello=load('examples/hello-title.vsr.json');
+
+test('FNV-1a preserves the 64-bit vectors for ASCII and UTF-8', () => {
+  assert.equal(fnv1a64(''), 'cbf29ce484222325');
+  assert.equal(fnv1a64('a'), 'af63dc4c8601ec8c');
+  assert.equal(fnv1a64('foobar'), '85944171f73967e8');
+  assert.equal(fnv1a64('现实状态\u0000🌏'), '58a555a9f3863a53');
+  assert.equal(fnv1a64('\ud800'), '6f6d661b9658624a');
+  assert.equal(fnv1a64('xaé越🙂'.repeat(64)), '9350b945b5bf92e5');
+});
 
 test('Visual IR validation and semantic hash',()=>{const report=validateDocument(hello);assert.equal(report.ok,true);const reordered=JSON.parse(JSON.stringify(hello)) as VSRDocument;assert.equal(documentHash(hello),documentHash(reordered));const invalid={...hello,nodes:[...hello.nodes,{...hello.nodes[0],id:hello.nodes[0]!.id}]};assert.equal(validateDocument(invalid).ok,false)});
 test('expression parser, dependency extraction and sandbox',()=>{const parsed=parseExpression("clamp(vars.value / 100, 0, 1) + sin(time)");assert.deepEqual(parsed.dependencies,['vars.value']);const result=evaluateExpression(parsed,{time:0,frame:0,fps:30,vars:{value:50},context:{},input:{},seed:7});assert.equal(result,0.5);assert.throws(()=>parseExpression('vars.constructor.constructor(\"return process\")()'))});

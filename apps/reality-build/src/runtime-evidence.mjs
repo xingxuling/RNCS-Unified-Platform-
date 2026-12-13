@@ -1,8 +1,14 @@
 import {UnifiedManufacturingSession} from '@taowind/reality-studio-native';
-import {replaySpatialReplayBundle,verifySpatialReplayBundle} from '@taowind/reality-engine-session/spatial-replay';
+import {verifySpatialReplayBundle} from '@taowind/reality-engine-session/spatial-replay';
 import {compileSpatialFrame,verifySpatialFrame} from '@taowind/visual-state-runtime/spatial-reality-3d';
 import {resolveSpatialAssetStreaming} from '@taowind/visual-state-runtime/spatial-asset-streaming';
 import {clone,rootHash,seal} from './canonical.mjs';
+import {selectBuildWorldBodyEventPlan} from './world-body-candidate.mjs';
+import {applySequenceCameraPose,sampleSequenceCameraPose,verifySpatialSequenceCameraPlayback} from './sequence-camera-playback.mjs';
+import {verifySpatialSequenceAudioPlayback} from './sequence-audio-playback.mjs';
+import {verifySpatialSequenceAnimationPlayback} from './presentation-candidate.mjs';
+import {selectSequencePlaybackCut,sequenceAnimationPlaybackOptions,sequencePlaybackSourcesMatch} from './sequence-playback-clock.mjs';
+import {compileBuildRclSpatialLowering,createBuildRclSpatialReplay} from './rcl-spatial-replay.mjs';
 
 export const RUNTIME_EVIDENCE_FORMAT='reality-build.runtime-evidence.v0.1';
 export const RUNTIME_EVIDENCE_VERSION='0.1.0-alpha.1';
@@ -31,6 +37,10 @@ function portableProject(project){
   }
   return out;
 }
+export function compileProjectRclSpatialLowering(project, source) {
+  const session = new UnifiedManufacturingSession(portableProject(project), {sessionId:'build-rcl-spatial-source'});
+  return compileBuildRclSpatialLowering(source, session.spatial.lastSnapshot);
+}
 function runSpatialTrace(session,trace){
   const initial=clone(session.spatial.lastSnapshot),frames=[];
   for(const [index,commands] of trace.entries()){
@@ -46,7 +56,7 @@ function presentationSpec(project,externalCandidate=null){
   const scene=candidate?.scene??spatial?.presentation_scene;
   if(!scene||typeof scene!=='object')return null;
   const bindings=Array.isArray(candidate?.bindings)?candidate.bindings:Array.isArray(spatial?.presentation_bindings)?spatial.presentation_bindings:[];
-  return{scene:clone(scene),bindings:clone(bindings),asset_bundle:candidate?.asset_bundle??spatial?.presentation_asset_bundle??null,asset_bindings:clone(candidate?.asset_bindings??spatial?.presentation_asset_bindings??[]),animation_policy:clone(candidate?.animation_policy??spatial?.presentation_animation_policy??null),sequence_frame_projection:clone(candidate?.sequence_frame_projection??spatial?.sequence_frame_projection??null),event_delivery_plan:clone(candidate?.event_delivery_plan??spatial?.event_delivery_plan??null),source_root:candidate?.presentation_source_root??spatial?.presentation_source_root??scene.sceneRoot??null};
+  return{scene:clone(scene),bindings:clone(bindings),asset_bundle:candidate?.asset_bundle??spatial?.presentation_asset_bundle??null,asset_bindings:clone(candidate?.asset_bindings??spatial?.presentation_asset_bindings??[]),animation_policy:clone(candidate?.animation_policy??spatial?.presentation_animation_policy??null),sequence_frame_projection:clone(candidate?.sequence_frame_projection??spatial?.sequence_frame_projection??null),sequence_camera_playback:clone(candidate?.sequence_camera_playback??null),sequence_animation_playback:clone(candidate?.sequence_animation_playback??null),sequence_audio_playback:clone(candidate?.sequence_audio_playback??null),source_root:candidate?.presentation_source_root??spatial?.presentation_source_root??scene.sceneRoot??null};
 }
 function presentationAnimationOptions(policy,tick=0){
   if(!policy)return{};
@@ -60,8 +70,8 @@ function presentationAnimationOptions(policy,tick=0){
 function sequenceFrameAnimationOptions(projection){
   return{animationLayers:(projection?.animation_layers??[]).map(layer=>({clipId:String(layer.clip_id??''),timeSeconds:Number(layer.time_seconds??0),weight:Number(layer.weight??1),loop:layer.loop!==false,mode:String(layer.mode??'override'),...(Array.isArray(layer.node_ids)?{nodeIds:layer.node_ids.map(String)}:{})}))};
 }
-function sequenceFrameCameraScene(scene,projection){
-  const cameraId=String(projection?.camera_binding?.camera_id??'').trim();
+function sequenceCameraScene(scene,selectedCameraId){
+  const cameraId=String(selectedCameraId??'').trim();
   if(!cameraId)return scene;
   if(!(scene?.cameras??[]).some(camera=>String(camera?.id??'')===cameraId))throw new Error(`PRESENTATION_SEQUENCE_CAMERA_MISSING:${cameraId}`);
   return{...scene,activeCameraId:cameraId};
@@ -92,10 +102,28 @@ function presentationAssetStreaming(scene){
 }
 export function compileBoundPresentationScene(project,snapshot,fallbackScene,fallbackFramePlan,externalCandidate=null){
   const spec=presentationSpec(project,externalCandidate);
-  if(!spec)return{scene:fallbackScene,frame_plan:fallbackFramePlan,bound:false,binding_count:0,asset_binding_count:0,event_delivery_plan:null,source_root:null};
-  const scene=sequenceFrameCameraScene(bindPresentationScene(spec.scene,snapshot,spec.bindings),spec.sequence_frame_projection);
+  if(!spec)return{scene:fallbackScene,frame_plan:fallbackFramePlan,bound:false,binding_count:0,asset_binding_count:0,source_root:null};
+  const playback = spec.sequence_camera_playback;
+  const animationPlayback = spec.sequence_animation_playback;
+  const audioPlayback = spec.sequence_audio_playback;
+  const tick = snapshot?.tick ?? 0;
+  if (!sequencePlaybackSourcesMatch(playback, animationPlayback, audioPlayback)) throw new Error('SEQUENCE_PLAYBACK_SOURCE_MISMATCH');
+  if (playback && !verifySpatialSequenceCameraPlayback(playback, spec.scene)) throw new Error('SEQUENCE_CAMERA_PLAYBACK_INVALID');
+  if (playback && snapshot?.stepHz !== undefined && playback.step_hz !== snapshot.stepHz) throw new Error('SEQUENCE_CAMERA_PLAYBACK_CLOCK_MISMATCH');
+  if (animationPlayback && !verifySpatialSequenceAnimationPlayback(animationPlayback, spec.scene)) throw new Error('SEQUENCE_ANIMATION_PLAYBACK_INVALID');
+  if (animationPlayback && snapshot?.stepHz !== undefined && animationPlayback.step_hz !== snapshot.stepHz) throw new Error('SEQUENCE_ANIMATION_PLAYBACK_CLOCK_MISMATCH');
+  if (audioPlayback && !verifySpatialSequenceAudioPlayback(audioPlayback)) throw new Error('SEQUENCE_AUDIO_PLAYBACK_INVALID');
+  if (audioPlayback && audioPlayback.audio_profile_root !== project?.audio_target?.profile_root) throw new Error('SEQUENCE_AUDIO_PLAYBACK_PROFILE_MISMATCH');
+  if (audioPlayback && snapshot?.stepHz !== undefined && audioPlayback.step_hz !== snapshot.stepHz) throw new Error('SEQUENCE_AUDIO_PLAYBACK_CLOCK_MISMATCH');
+  const cameraCut = selectSequencePlaybackCut(playback, tick);
+  const animationCut = selectSequencePlaybackCut(animationPlayback, tick);
+  const selectedCameraId = playback ? cameraCut?.camera_binding?.camera_id ?? playback.default_camera_id : spec.sequence_frame_projection?.camera_binding?.camera_id;
+  const cameraPose = sampleSequenceCameraPose(cameraCut?.camera_binding, tick, playback?.step_hz);
+  const boundScene = bindPresentationScene(spec.scene,snapshot,spec.bindings);
+  const scene = cameraPose ? applySequenceCameraPose(boundScene, selectedCameraId, cameraPose) : sequenceCameraScene(boundScene, selectedCameraId);
   const assetStreaming=presentationAssetStreaming(scene);
-  const animationOptions=spec.sequence_frame_projection?sequenceFrameAnimationOptions(spec.sequence_frame_projection):presentationAnimationOptions(spec.animation_policy,snapshot?.tick??0);
+  const animationOptions = animationPlayback ? sequenceAnimationPlaybackOptions(animationPlayback, tick, animationCut)
+    : spec.sequence_frame_projection ? sequenceFrameAnimationOptions(spec.sequence_frame_projection) : presentationAnimationOptions(spec.animation_policy, tick);
   const framePlan=compileSpatialFrame(scene,{
     width:Number(scene?.viewport?.width??project?.spatial3d?.editor?.viewport?.width??960),
     height:Number(scene?.viewport?.height??project?.spatial3d?.editor?.viewport?.height??540),
@@ -105,16 +133,18 @@ export function compileBoundPresentationScene(project,snapshot,fallbackScene,fal
   });
   const verification=verifySpatialFrame(framePlan);
   if(!verification?.ok)throw new Error(`PRESENTATION_SPATIAL_FRAME_INVALID:${JSON.stringify(verification)}`);
-  return{scene,frame_plan:framePlan,asset_streaming:assetStreaming,asset_bundle:spec.asset_bundle??null,asset_bindings:spec.asset_bindings,animation_policy:spec.animation_policy,sequence_frame_projection:spec.sequence_frame_projection,event_delivery_plan:spec.event_delivery_plan,animation_options:animationOptions,bound:true,binding_count:spec.bindings.length,asset_binding_count:spec.asset_bindings.length,source_root:spec.source_root};
+  return{scene,frame_plan:framePlan,asset_streaming:assetStreaming,asset_bundle:spec.asset_bundle??null,asset_bindings:spec.asset_bindings,animation_policy:spec.animation_policy,sequence_frame_projection:spec.sequence_frame_projection,sequence_camera_playback:playback,sequence_camera_cut:cameraCut,sequence_animation_playback:animationPlayback,sequence_animation_cut:animationCut,sequence_audio_playback:audioPlayback,animation_options:animationOptions,bound:true,binding_count:spec.bindings.length,asset_binding_count:spec.asset_bindings.length,source_root:spec.source_root};
 }
 
 export function buildRuntimeEvidence({project,request,identity,presentationCandidate=null}={}){
   const trace=normalizeTrace(request?.runtime_trace);
-  const spatialTrace=normalizeSpatialTrace(request?.spatial_trace);
   const runtimeProject=portableProject(project);
   const session=new UnifiedManufacturingSession(runtimeProject,{sessionId:`build-runtime:${identity.build_id}`});
   const initialCheckpoint=session.createRuntimeCheckpoint('build-initial').runtime_checkpoint;
   const initialArtifacts=session.exportArtifacts();
+  const rclLowering=request?.rcl_spatial_lowering;
+  const rclReplay=rclLowering?createBuildRclSpatialReplay(rclLowering,session.spatial.lastSnapshot):null;
+  const spatialTrace=rclReplay?.trace??normalizeSpatialTrace(request?.spatial_trace);
   for(const input of trace)session.step(input);
 
   const spatialReplaySession=new UnifiedManufacturingSession(runtimeProject,{sessionId:`build-spatial-replay:${identity.build_id}`});
@@ -124,10 +154,11 @@ export function buildRuntimeEvidence({project,request,identity,presentationCandi
     checkpointEvery:1,
     branchId:`build:${identity.build_id}:spatial`,
     bundleId:`build-spatial:${identity.build_id}`,
-    metadata:{build_id:identity.build_id,project_root:project.project_root,source:'reality-build'}
+    metadata:{build_id:identity.build_id,project_root:project.project_root,source:'reality-build',
+      ...(rclReplay?{rcl_spatial_lowering:rclReplay.binding}:{})}
   }):null;
-  const spatialReplayVerification=spatialReplayBundle?verifySpatialReplayBundle(spatialReplayBundle):null;
-  const spatialReplayResult=spatialReplayBundle&&spatialReplayVerification?.valid?replaySpatialReplayBundle(spatialReplayBundle):null;
+  const spatialReplayVerification=spatialReplayBundle?verifySpatialReplayBundle(spatialReplayBundle,{includeResult:true}):null;
+  const spatialReplayResult=spatialReplayVerification?.result??null;
   const spatial=runSpatialTrace(session,spatialTrace);
   const spatialReplay=runSpatialTrace(spatialReplaySession,spatialTrace);
   const spatialChecks=spatial.frames.map((frame,index)=>({sequence:frame.sequence,expected_state_root:frame.state_root,actual_state_root:spatialReplay.frames[index]?.state_root??null,match:frame.state_root===spatialReplay.frames[index]?.state_root}));
@@ -147,6 +178,8 @@ export function buildRuntimeEvidence({project,request,identity,presentationCandi
   const presentation=compileBoundPresentationScene(runtimeProject,spatialInitialSnapshot,fallbackSpatialScene,fallbackSpatialFramePlan,presentationCandidate);
   const spatialScene=presentation.scene;
   const spatialFramePlan=presentation.frame_plan;
+  const eventPlan=selectBuildWorldBodyEventPlan(runtimeProject,presentationCandidate?.presentation??presentationCandidate);
+  const eventRoutes=eventPlan?.deliveries??[];
 
   const evidence=seal({
     format:RUNTIME_EVIDENCE_FORMAT,
@@ -162,6 +195,7 @@ export function buildRuntimeEvidence({project,request,identity,presentationCandi
     deterministic:artifacts.runtime_replay.deterministic,
     final_state_root:artifacts.runtime_replay.actual_state_root,
     spatial_trace:spatialTrace,
+    ...(rclReplay?{rcl_spatial_lowering:rclReplay.binding}:{}),
     spatial_initial_state_root:spatial.initial_state_root,
     spatial_frames:spatial.frames,
     spatial_final_state_root:spatial.final_state_root,
@@ -185,7 +219,7 @@ export function buildRuntimeEvidence({project,request,identity,presentationCandi
     presentation_scene_source_root:presentation.source_root,
     presentation_scene_frame_root:spatialFramePlan.frameRoot??null,
     presentation_animation_policy_root:presentation.animation_policy?rootHash(presentation.animation_policy):null,
-    presentation_animation_selection:presentation.sequence_frame_projection?'sequence-frame':(presentation.animation_policy?(presentation.animation_policy.selection??'clip'):null),
+    presentation_animation_selection:presentation.sequence_animation_playback?'sequence-playback':presentation.sequence_frame_projection?'sequence-frame':(presentation.animation_policy?(presentation.animation_policy.selection??'clip'):null),
     presentation_animation_clip_id:presentation.animation_policy?.clip_id??null,
     presentation_animation_layer_count:presentation.animation_options?.animationLayers?.length??0,
     presentation_animation_graph_state_id:presentation.animation_options?.animationGraph?.stateId??null,
@@ -199,10 +233,24 @@ export function buildRuntimeEvidence({project,request,identity,presentationCandi
     presentation_sequence_animation_layer_count:presentation.sequence_frame_projection?.animation_layers?.length??0,
     presentation_sequence_camera_binding_root:presentation.sequence_frame_projection?.camera_binding?rootHash(presentation.sequence_frame_projection.camera_binding):null,
     presentation_sequence_camera_id:presentation.sequence_frame_projection?.camera_binding?.camera_id??null,
+    ...(presentation.sequence_camera_playback ? {
+      presentation_sequence_camera_playback_root: presentation.sequence_camera_playback.playback_root,
+      presentation_sequence_camera_playback_cut_count: presentation.sequence_camera_playback.cuts.length,
+      presentation_sequence_camera_playback_initial_cut_root: presentation.sequence_camera_cut?.studio_frame_root??null,
+    } : {}),
+    ...(presentation.sequence_animation_playback ? {
+      presentation_sequence_animation_playback_root: presentation.sequence_animation_playback.playback_root,
+      presentation_sequence_animation_playback_cut_count: presentation.sequence_animation_playback.cuts.length,
+      presentation_sequence_animation_playback_initial_cut_root: presentation.sequence_animation_cut?.studio_frame_root??null,
+    } : {}),
+    ...(presentation.sequence_audio_playback ? {
+      presentation_sequence_audio_playback_root: presentation.sequence_audio_playback.playback_root,
+      presentation_sequence_audio_playback_event_count: presentation.sequence_audio_playback.events.length,
+    } : {}),
     presentation_camera_id:spatialFramePlan.camera?.id??null,
-    presentation_event_delivery_plan_root:presentation.event_delivery_plan?.deliveryPlanRoot??null,
-    presentation_event_delivery_count:presentation.event_delivery_plan?.deliveries?.length??0,
-    presentation_event_consumer_counts:Object.fromEntries([...new Set((presentation.event_delivery_plan?.deliveries??[]).map(item=>item.consumer))].sort().map(consumer=>[consumer,(presentation.event_delivery_plan.deliveries??[]).filter(item=>item.consumer===consumer).length])),
+    presentation_event_delivery_plan_root:eventPlan?.deliveryPlanRoot??null,
+    presentation_event_delivery_count:eventRoutes.length,
+    presentation_event_consumer_counts:Object.fromEntries([...new Set(eventRoutes.map(item=>item.consumer))].sort().map(consumer=>[consumer,eventRoutes.filter(item=>item.consumer===consumer).length])),
     presentation_binding_count:presentation.binding_count,
     presentation_asset_binding_count:presentation.asset_binding_count,
     presentation_asset_streaming_root:presentation.asset_streaming?.root??null,
@@ -223,7 +271,7 @@ export function buildRuntimeEvidence({project,request,identity,presentationCandi
     evidence,timeline:artifacts.runtime_timeline,replay:artifacts.runtime_replay,checkpoint:initialCheckpoint,
     spatial_initial_snapshot:spatialInitialSnapshot,spatial_world:spatialWorld,spatial_scene:spatialScene,spatial_frame_plan:spatialFramePlan,
     spatial_snapshot:artifacts.spatial_snapshot,spatial_causal_delta:artifacts.spatial_causal_delta,spatial_runtime_manifest:artifacts.spatial_runtime_manifest,
-    spatial_replay_bundle:spatialReplayBundle,spatial_replay_result:spatialReplayResult,navigation_manifest:artifacts.tilemap_navigation_manifest,
+    spatial_replay_bundle:spatialReplayBundle,spatial_replay_result:spatialReplayResult,rcl_spatial_lowering:rclLowering,navigation_manifest:artifacts.tilemap_navigation_manifest,
     gpu_frame_plan:gpuFramePlan,gpu_frame_summary:gpuFrameSummary,gpu_viewport_manifest:gpuViewportManifest
   };
 }
@@ -239,6 +287,7 @@ export function runtimeEvidenceSummary(runtimeEvidence){
     spatial_replay_result_root:e.spatial_replay_result_root,spatial_replay_deterministic:e.spatial_replay_deterministic,
     spatial_replay_checkpoint_count:e.spatial_replay_checkpoint_count,spatial_replay_final_state_root:e.spatial_replay_final_state_root,
     spatial_replay_final_frame_root:e.spatial_replay_final_frame_root,spatial_runtime_manifest_root:e.spatial_runtime_manifest_root,
+    ...(e.rcl_spatial_lowering?{rcl_spatial_lowering:e.rcl_spatial_lowering}:{}),
     navigation_manifest_root:e.navigation_manifest_root,presentation_scene_bound:e.presentation_scene_bound,
     presentation_scene_source_root:e.presentation_scene_source_root,presentation_scene_frame_root:e.presentation_scene_frame_root,
     presentation_animation_policy_root:e.presentation_animation_policy_root,presentation_animation_selection:e.presentation_animation_selection,
@@ -249,6 +298,20 @@ export function runtimeEvidenceSummary(runtimeEvidence){
     presentation_sequence_projection_root:e.presentation_sequence_projection_root,presentation_sequence_time_seconds:e.presentation_sequence_time_seconds,
     presentation_sequence_animation_layer_count:e.presentation_sequence_animation_layer_count,
     presentation_sequence_camera_binding_root:e.presentation_sequence_camera_binding_root,presentation_sequence_camera_id:e.presentation_sequence_camera_id,
+    ...(e.presentation_sequence_camera_playback_root ? {
+      presentation_sequence_camera_playback_root: e.presentation_sequence_camera_playback_root,
+      presentation_sequence_camera_playback_cut_count: e.presentation_sequence_camera_playback_cut_count,
+      presentation_sequence_camera_playback_initial_cut_root: e.presentation_sequence_camera_playback_initial_cut_root,
+    } : {}),
+    ...(e.presentation_sequence_animation_playback_root ? {
+      presentation_sequence_animation_playback_root: e.presentation_sequence_animation_playback_root,
+      presentation_sequence_animation_playback_cut_count: e.presentation_sequence_animation_playback_cut_count,
+      presentation_sequence_animation_playback_initial_cut_root: e.presentation_sequence_animation_playback_initial_cut_root,
+    } : {}),
+    ...(e.presentation_sequence_audio_playback_root ? {
+      presentation_sequence_audio_playback_root: e.presentation_sequence_audio_playback_root,
+      presentation_sequence_audio_playback_event_count: e.presentation_sequence_audio_playback_event_count,
+    } : {}),
     presentation_camera_id:e.presentation_camera_id,
     presentation_event_delivery_plan_root:e.presentation_event_delivery_plan_root,
     presentation_event_delivery_count:e.presentation_event_delivery_count,

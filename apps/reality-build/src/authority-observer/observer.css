@@ -1,0 +1,99 @@
+:root {
+  color-scheme: dark;
+  --background: #0b1320;
+  --viewport: #0a1220;
+  --text: #f5f7fb;
+  --muted: #aab7c8;
+  --edge: #627186;
+  --accent: #67c8fa;
+  --warning: #f1be79;
+  font-family: system-ui, sans-serif;
+  background: var(--background);
+  color: var(--text);
+}
+
+body { margin: 0; }
+
+main {
+  width: min(88.5%, 85rem);
+  margin: 0 auto;
+  padding-block: clamp(1.25rem, 2.6vw, 2.5rem) 3rem;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: clamp(1.125rem, 2.45vw, 2.35rem);
+}
+
+h1 {
+  margin: 0;
+  font-size: clamp(1.625rem, 3.35vw, 3.25rem);
+  line-height: 1.1;
+  font-weight: 720;
+  letter-spacing: -0.035em;
+}
+
+button {
+  min-height: 2.75rem;
+  padding: 0.4rem clamp(0.75rem, 1.5vw, 1.45rem);
+  border: 1.5px solid var(--accent);
+  border-radius: 0.3rem;
+  background: transparent;
+  color: var(--accent);
+  font: 600 clamp(0.925rem, 1.42vw, 1.375rem) system-ui, sans-serif;
+  cursor: pointer;
+}
+
+button:hover { background: #152a3d; }
+button:focus-visible { outline: 2px solid var(--text); outline-offset: 4px; }
+
+canvas {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: auto;
+  border: 2px solid var(--edge);
+  border-radius: 0.55rem;
+  background: var(--viewport);
+}
+
+#status {
+  margin: clamp(0.875rem, 1.7vw, 1.625rem) 0;
+  color: var(--muted);
+  font-size: clamp(0.9rem, 1.42vw, 1.375rem);
+  line-height: 1.5;
+}
+
+#status.warning { color: var(--warning); }
+
+dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(4rem, 0.52fr) minmax(0, 1.42fr);
+  gap: 1rem;
+  border-top: 2px solid var(--edge);
+  margin: 0;
+  padding-top: clamp(0.75rem, 1.4vw, 1.35rem);
+}
+
+dt {
+  color: var(--muted);
+  font-size: clamp(0.85rem, 1.4vw, 1.375rem);
+}
+
+dd {
+  margin: 0.25rem 0 0;
+  font-size: clamp(1rem, 1.7vw, 1.625rem);
+  overflow-wrap: anywhere;
+}
+
+#tick { font-variant-numeric: tabular-nums; }
+#state-root { font: clamp(0.875rem, 1.56vw, 1.5rem) ui-monospace, monospace; }
+
+@media (max-width: 37.5rem) {
+  main { width: auto; margin-inline: 1rem; }
+  dl { grid-template-columns: minmax(0, 1fr) auto; }
+  dl > :last-child { grid-column: 1 / -1; }
+}

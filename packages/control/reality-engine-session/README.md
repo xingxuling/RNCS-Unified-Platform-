@@ -10,8 +10,10 @@ has completed:
 4. `commit()` performs the canonical RFE commit and only then invokes the
    optional world projector or network runtime adapter.
 
-`rollback()` withdraws a pre-commit candidate. A committed transition cannot
-be silently undone; it requires a compensating transition.
+`rollback()` withdraws a pre-commit candidate. Once the commit envelope is
+sealed, the session reports `committing` while its adapters run. A sealed
+commit requires a compensating transition to undo. A failed adapter leaves
+the sealed envelope available in `commit_partial` for reconciliation.
 
 The package intentionally accepts a `networkRuntime` adapter instead of
 embedding a particular transport. The adapter must expose
@@ -65,15 +67,21 @@ created from any verified checkpoint without mutating the parent bundle.
 
 ```js
 const bundle = session.createReplayBundle({ ticks: 30, commands });
-const verification = verifySpatialReplayBundle(bundle);
+const verification = verifySpatialReplayBundle(bundle, {sampleTick: 12});
+const snapshotAtTick12 = verification.sample?.snapshot;
 const branch = createSpatialReplayBranch(bundle, {
   fromCheckpoint: 10,
   branchId: 'branch:counterfactual-left',
   ticks: 20,
   commands: alternateCommands,
 });
-const comparison = compareSpatialReplayBranches(bundle, branch);
+const comparison = compareSpatialReplayBranches(bundle, branch, {atTick: 16});
 ```
+
+Pass `fromTick` to branch at an exact tick, including ticks between
+checkpoints. The branch carries the verified parent sample root when its
+starting tick has no archived checkpoint. Call `verifySpatialReplayBranch(parent, branch)` when
+both archives are available to verify the recorded starting state and parent link.
 
 The replay bundle is a simulation artifact, not authority. Committing a
 selected branch still goes through the RNCS proposal, simulation, authority

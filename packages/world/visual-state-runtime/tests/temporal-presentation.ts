@@ -76,6 +76,7 @@ test('RSR authoritative frames preserve body authority metadata through VSR temp
     objects: [{ ...authoritativeObject, bodyRoot: semanticHash(authoritativeObject) }],
   };
   const packet = authoritativeFrameToTemporalState(frame);
+  assert.equal(packet.tick, frame.tick);
   assert.equal(packet.sourceStateRoot, frame.sourceStateRoot);
   assert.equal(packet.sourcePacketRoot, frame.frameRoot);
   assert.deepEqual(packet.objects[0]!.authority, {
@@ -183,6 +184,23 @@ test('presentation frame preserves latest authoritative root and owns a separate
   assert.notEqual(frame.frameRoot, frame.authorityStateRoot);
   assert.equal(frame.objects.length, 1);
   assert.equal(Object.values(frame.modes).reduce((a, b) => a + b, 0), 1);
+});
+
+test('temporal histories reject conflicting authority roots at known ticks', () => {
+  const buffer = new TemporalPresentationBuffer({ interpolationDelayTicks: 0 });
+  const current = packet(3, 300);
+  const previous = packet(2, 200);
+  assert.equal(buffer.push(current), true);
+  assert.equal(buffer.push(previous), true);
+  const frame = buffer.sampleFrame(3);
+  for (const received of [previous, current]) {
+    const {packetRoot: _root, ...base} = received;
+    const conflict = sealTemporalStatePacket({...base, sourceStateRoot: '1'.repeat(64), objects: [object(base.tick, 900)]});
+    assert.equal(verifyTemporalStatePacket(conflict), true);
+    assert.equal(buffer.push(conflict), false);
+  }
+  assert.deepEqual(buffer.sampleFrame(3), frame);
+  assert.equal(buffer.push(current), true);
 });
 
 let passed = 0;

@@ -1,7 +1,11 @@
 import {spatial} from '@taowind/reality-simulation-runtime';
-import {clone, FORMATS, makeCorrectionReceipt, NETWORK_PROTOCOL} from './protocol.mjs';
-import {applyAuthoritativeStateDelta} from '@taowind/reality-simulation-runtime/network-reconciliation';
+import {clone, FORMATS, frameObjectProjection, hash, makeCorrectionReceipt, NETWORK_PROTOCOL, verifyRsrDeltaEnvelope} from './protocol.mjs';
+import {applyAuthoritativeStateDelta, projectAuthoritativeBodies} from '@taowind/reality-simulation-runtime/network-reconciliation';
 import {SnapshotInterpolator} from './interpolation.mjs';
+import {lowerPlayerCommand} from './player-command.mjs';
+import {authorityOrder, snapshotMatchesPacket, verifyPacketSnapshot} from './authority-snapshot.mjs';
+
+const invalidRsrDeltas = new Set(['RSR_BASE_SNAPSHOT_INTEGRITY_MISMATCH', 'RSR_DELTA_INTEGRITY_MISMATCH', 'RSR_DELTA_TARGET_ROOT_MISMATCH']);
 
 export class ClientPredictionRuntime {
   static async create({player,delegation,initialSnapshot}) {
@@ -19,21 +23,30 @@ export class ClientPredictionRuntime {
   get world(){if(!this._world){const snapshot=this.cachedSnapshot??this.lastConfirmed?.rsrSnapshot;if(!snapshot)throw new Error('CLIENT_SNAPSHOT_MISSING');this._world=this.World.fromSnapshot(snapshot);}return this._world;}
   set world(value){this._world=value;}
   currentSnapshot(){return this._world?this._world.snapshot():clone(this.cachedSnapshot??this.lastConfirmed?.rsrSnapshot);}
+  #rememberConfirmed(packet) {
+    const {rsrSnapshot: snapshot} = packet;
+    const advances = this.lastConfirmed?.tick !== snapshot.tick;
+    const objects = advances ? projectAuthoritativeBodies(snapshot.bodies).map(frameObjectProjection) : this.lastConfirmed.objects;
+    this.lastConfirmed = clone({...packet, stepHz: snapshot.stepHz, objects, worldEvents: snapshot.events});
+    if (advances) this.interpolator.push({tick: snapshot.tick, stepHz: snapshot.stepHz, fullSnapshot: true, objects});
+  }
+
   applyFullSnapshot(packet){
-    this.lastConfirmed=clone(packet);this.cachedSnapshot=clone(packet.rsrSnapshot);this._world=null;
+    const order=authorityOrder(packet,this.lastConfirmed,this.player.sessionId);
+    if(order===null||!verifyPacketSnapshot(packet,packet.rsrSnapshot))throw new Error('CLIENT_AUTHORITY_SNAPSHOT_MISMATCH');
+    if(order<0)return clone(this.lastConfirmed.rsrSnapshot);
+    this.#rememberConfirmed(packet);this.cachedSnapshot=clone(packet.rsrSnapshot);this._world=null;
     this.predictionSnapshots=[clone(packet.rsrSnapshot)];this.predictionRootHistory=[{tick:packet.tick,root:packet.stateRoot}];
-    this.interpolator.push(packet);return clone(packet.rsrSnapshot);
+    return clone(packet.rsrSnapshot);
   }
   commandToRsr(command,tick,sequence){
-    if(command.type==='move')return {id:`client:${this.player.playerId}:${sequence}`,tick,type:'move-character',characterId:this.player.characterId,direction:{x:Math.round(command.x??0),y:0,z:Math.round(command.z??0)},speedQ:Math.round(command.speedQ??1000000)};
-    if(command.type==='jump')return {id:`client:${this.player.playerId}:${sequence}`,tick,type:'jump-character',characterId:this.player.characterId};
-    if(command.type==='impulse')return {id:`client:${this.player.playerId}:${sequence}`,tick,type:'apply-impulse',bodyId:this.player.bodyId,impulse:{x:Math.round(command.x??0),y:Math.round(command.y??0),z:Math.round(command.z??0)}};
-    throw new Error('ACTION_NOT_ALLOWED');
+    return lowerPlayerCommand(command,this.player,{id:`client:${this.player.playerId}:${sequence}`,tick});
   }
   createInput(command,{targetServerTick=this.currentSnapshot().tick+1}={}){
-    const world=this.world,sequence=this.nextSequence++,clientTick=world.tick,clientPredictionRoot=world.snapshot().stateRoot;
+    const world=this.world,sequence=this.nextSequence,clientTick=world.tick,clientPredictionRoot=world.snapshot().stateRoot;
     const input={format:FORMATS.input,protocol:NETWORK_PROTOCOL,subjectId:this.player.subjectId,playerId:this.player.playerId,sessionId:this.player.sessionId,inputSequence:sequence,clientTick,targetServerTick,command:clone(command),authorizationRoot:this.delegation.delegation_root,clientPredictionRoot};
     const result=world.step([this.commandToRsr(command,world.tick+1,sequence)]).snapshot;
+    this.nextSequence++;
     this.cachedSnapshot=null;this.unacknowledged.push({input:clone(input),lastSentTransportTick:-1});
     this.predictionSnapshots.push(clone(result));this.predictionRootHistory.push({tick:result.tick,root:result.stateRoot});return input;
   }
@@ -41,12 +54,24 @@ export class ClientPredictionRuntime {
   dueForResend(transportTick,interval=3){return this.unacknowledged.filter(x=>x.lastSentTransportTick<0||transportTick-x.lastSentTransportTick>=interval).map(x=>clone(x.input));}
   receiveRejection(receipt){this.lastRejection=clone(receipt);this.unacknowledged=this.unacknowledged.filter(x=>x.input.inputSequence!==receipt.inputSequence);}
   receiveDelta(packet){
-    this.interpolator.push(packet);if(!this.lastConfirmed?.rsrSnapshot)return null;
+    if(authorityOrder(packet,this.lastConfirmed,this.player.sessionId)!==1||!this.lastConfirmed?.rsrSnapshot)return null;
+    if(packet.format===FORMATS.rsrDelta&&!verifyRsrDeltaEnvelope(packet))return null;
     let snapshot;
+    let verifiedDelta = false;
     if(packet.fullSnapshot&&packet.rsrSnapshot)snapshot=clone(packet.rsrSnapshot);
     else if(packet.rsrDelta){
-      try{snapshot=applyAuthoritativeStateDelta(this.lastConfirmed.rsrSnapshot,packet.rsrDelta);}
-      catch(error){if(error instanceof Error&&error.message==='RSR_DELTA_BASE_MISMATCH'){this.deltaBaseMismatchCount++;this.lastDeltaMismatch={expectedRoot:this.lastConfirmed.rsrSnapshot.stateRoot,deltaBaseRoot:packet.rsrDelta.baseStateRoot,tick:packet.tick};return null;}throw error;}
+      try {
+        snapshot = applyAuthoritativeStateDelta(this.lastConfirmed.rsrSnapshot, packet.rsrDelta);
+        verifiedDelta = true;
+      } catch (error) {
+        if (error.message === 'RSR_DELTA_BASE_MISMATCH') {
+          this.deltaBaseMismatchCount++;
+          this.lastDeltaMismatch = {expectedRoot: this.lastConfirmed.rsrSnapshot.stateRoot, deltaBaseRoot: packet.rsrDelta.baseStateRoot, tick: packet.tick};
+          return null;
+        }
+        if (invalidRsrDeltas.has(error.message)) return null;
+        throw error;
+      }
     }
     else {
       snapshot=clone(this.lastConfirmed.rsrSnapshot);const changed=new Map((packet.changedBodies??[]).map(body=>[body.id,body]));
@@ -55,24 +80,65 @@ export class ClientPredictionRuntime {
       snapshot.bodies.sort((a,b)=>a.id.localeCompare(b.id));snapshot.characters=clone(packet.characters??snapshot.characters);snapshot.joints=clone(packet.joints??snapshot.joints);snapshot.listeners=clone(packet.listeners??snapshot.listeners);snapshot.contacts=clone(packet.contacts??[]);snapshot.events=clone(packet.worldEvents??[]);snapshot.diagnostics=clone(packet.diagnostics??snapshot.diagnostics);
       if(packet.roots)Object.assign(snapshot,clone(packet.roots));snapshot.stateRoot=packet.stateRoot;
     }
-    const full={format:FORMATS.snapshot,protocol:NETWORK_PROTOCOL,sessionId:this.player.sessionId,reason:'delta-reconstruction',tick:packet.tick,worldId:snapshot.worldId,stepHz:snapshot.stepHz,objects:packet.objects??[],worldEvents:packet.worldEvents??[],stateRoot:packet.stateRoot,previousRoot:packet.previousRoot,serverReceiptRoot:packet.serverReceiptRoot,rsrAuthorityProtocol:packet.rsrAuthorityProtocol,rsrFrame:packet.rsrFrame,rsrSnapshot:snapshot};
-    this.lastConfirmed=clone(full);
+    if (!(verifiedDelta ? snapshotMatchesPacket(packet, snapshot) : verifyPacketSnapshot(packet, snapshot))) return null;
+    const full={format:FORMATS.snapshot,protocol:NETWORK_PROTOCOL,sessionId:this.player.sessionId,reason:'delta-reconstruction',tick:packet.tick,worldId:snapshot.worldId,stepHz:snapshot.stepHz,worldEvents:snapshot.events,stateRoot:packet.stateRoot,previousRoot:packet.previousRoot,serverReceiptRoot:packet.serverReceiptRoot,rsrAuthorityProtocol:packet.rsrAuthorityProtocol,rsrFrame:packet.rsrFrame,rsrSnapshot:snapshot};
+    this.#rememberConfirmed(full);
     if(this.unacknowledged.length===0){this._world=null;this.cachedSnapshot=clone(snapshot);this.predictionSnapshots.push(clone(snapshot));this.predictionRootHistory.push({tick:snapshot.tick,root:snapshot.stateRoot});return clone(snapshot);}
     this._world=this.World.fromSnapshot(snapshot);this.cachedSnapshot=null;
     for(const item of this.unacknowledged.sort((a,b)=>a.input.inputSequence-b.input.inputSequence)){const tick=this._world.tick+1;this._world.step([this.commandToRsr(item.input.command,tick,item.input.inputSequence)]);}
     const result=this._world.snapshot();this.predictionSnapshots.push(clone(result));this.predictionRootHistory.push({tick:result.tick,root:result.stateRoot});return result;
   }
-  receiveAck(ack,snapshotPacket){
-    const before=this.currentSnapshot().stateRoot;this.unacknowledged=this.unacknowledged.filter(x=>x.input.inputSequence>ack.inputSequence);this.lastConfirmed=clone(snapshotPacket);
-    const replayed=[];let after;
-    if(this.unacknowledged.length===0){if(this._world&&this._world.tick===snapshotPacket.tick&&before===snapshotPacket.stateRoot){this.cachedSnapshot=null;after=before;}else{this._world=null;this.cachedSnapshot=clone(snapshotPacket.rsrSnapshot);after=snapshotPacket.stateRoot;}}
-    else {this._world=this.World.fromSnapshot(snapshotPacket.rsrSnapshot);this.cachedSnapshot=null;for(const item of this.unacknowledged.sort((a,b)=>a.input.inputSequence-b.input.inputSequence)){const tick=this._world.tick+1;this._world.step([this.commandToRsr(item.input.command,tick,item.input.inputSequence)]);replayed.push(item.input.inputSequence);this.replayCount++;}after=this._world.snapshot().stateRoot;}
-    const mismatch=before!==snapshotPacket.stateRoot;let correction=null;if(mismatch){this.rollbackCount++;correction=makeCorrectionReceipt({sessionId:this.player.sessionId,playerId:this.player.playerId,serverTick:ack.serverTick,beforeRoot:before,authorityRoot:snapshotPacket.stateRoot,replayedSequences:replayed,afterRoot:after,reason:'authoritative-ack-mismatch'});this.corrections.push(correction);}
-    const current=this.currentSnapshot();this.predictionSnapshots.push(clone(current));this.predictionRootHistory.push({tick:current.tick,root:after});return {converged:this.unacknowledged.length===0&&after===snapshotPacket.stateRoot,correction,afterRoot:after};
+  receiveAck(ack, snapshotPacket, {cumulative = true} = {}) {
+    const order = authorityOrder(snapshotPacket, this.lastConfirmed, this.player.sessionId);
+    if (order === null || !verifyPacketSnapshot(snapshotPacket, snapshotPacket.rsrSnapshot)
+      || ack?.format !== FORMATS.ack || ack.protocol !== NETWORK_PROTOCOL || ack.status !== 'accepted'
+      || ack?.sessionId !== this.player.sessionId || ack.playerId !== this.player.playerId
+      || !Number.isSafeInteger(ack.inputSequence) || ack.inputSequence < 1
+      || ack.serverTick !== snapshotPacket.tick || ack.stateRoot !== snapshotPacket.stateRoot) return null;
+    const {sessionId, playerId, inputSequence, serverTick, stateRoot} = ack;
+    if (ack.ackRoot !== hash({sessionId, playerId, inputSequence, serverTick, stateRoot})) return null;
+
+    const confirmed = order < 0 ? this.lastConfirmed : snapshotPacket;
+    const before = this.currentSnapshot().stateRoot;
+    this.unacknowledged = this.unacknowledged.filter(item => cumulative
+      ? item.input.inputSequence > inputSequence
+      : item.input.inputSequence !== inputSequence);
+    if (order >= 0) this.#rememberConfirmed(confirmed);
+    const replayed = [];
+    if (this.unacknowledged.length > 0) {
+      this._world = this.World.fromSnapshot(confirmed.rsrSnapshot);
+      this.cachedSnapshot = null;
+      for (const {input} of this.unacknowledged.sort((left, right) => left.input.inputSequence - right.input.inputSequence)) {
+        this._world.step([this.commandToRsr(input.command, this._world.tick + 1, input.inputSequence)]);
+        replayed.push(input.inputSequence);
+        this.replayCount++;
+      }
+    } else if (!this._world || this._world.tick !== confirmed.tick || before !== confirmed.stateRoot) {
+      this._world = null;
+      this.cachedSnapshot = clone(confirmed.rsrSnapshot);
+    }
+
+    const current = this.currentSnapshot();
+    const after = current.stateRoot;
+    let correction = null;
+    if (before !== confirmed.stateRoot) {
+      this.rollbackCount++;
+      correction = makeCorrectionReceipt({
+        sessionId: this.player.sessionId, playerId: this.player.playerId, serverTick: confirmed.tick,
+        beforeRoot: before, authorityRoot: confirmed.stateRoot, replayedSequences: replayed,
+        afterRoot: after, reason: 'authoritative-ack-mismatch'
+      });
+      this.corrections.push(correction);
+    }
+    this.predictionSnapshots.push(clone(current));
+    this.predictionRootHistory.push({tick: current.tick, root: after});
+    return {converged: this.unacknowledged.length === 0 && after === confirmed.stateRoot, correction, afterRoot: after};
   }
   forcePredictionError(offset=1234){const snap=this.world.snapshot(),body=snap.bodies.find(b=>b.id===this.player.bodyId);if(!body)throw new Error('CLIENT_BODY_NOT_FOUND');const errorWorld=this.World.fromSnapshot(snap);errorWorld.step([{id:`client-error:${this.player.playerId}:${snap.tick+1}`,tick:snap.tick+1,type:'teleport',bodyId:this.player.bodyId,position:{...body.position,x:body.position.x+offset},rotationDeg:body.rotationDeg}]);this._world=errorWorld;this.cachedSnapshot=null;return this._world.snapshot().stateRoot;}
   reconcile(snapshotPacket){
-    const before=this.currentSnapshot().stateRoot,replayed=[];this.lastConfirmed=clone(snapshotPacket);
+    const order=authorityOrder(snapshotPacket,this.lastConfirmed,this.player.sessionId);
+    if(order===null||order<0||!verifyPacketSnapshot(snapshotPacket,snapshotPacket.rsrSnapshot))return null;
+    const before=this.currentSnapshot().stateRoot,replayed=[];this.#rememberConfirmed(snapshotPacket);
     if(this.unacknowledged.length===0){this._world=null;this.cachedSnapshot=clone(snapshotPacket.rsrSnapshot);}
     else {this._world=this.World.fromSnapshot(snapshotPacket.rsrSnapshot);this.cachedSnapshot=null;for(const item of this.unacknowledged){const tick=this._world.tick+1;this._world.step([this.commandToRsr(item.input.command,tick,item.input.inputSequence)]);replayed.push(item.input.inputSequence);}}
     const after=this.currentSnapshot().stateRoot;if(before===after)return null;this.rollbackCount++;const receipt=makeCorrectionReceipt({sessionId:this.player.sessionId,playerId:this.player.playerId,serverTick:snapshotPacket.tick,beforeRoot:before,authorityRoot:snapshotPacket.stateRoot,replayedSequences:replayed,afterRoot:after,reason:'manual-reconcile'});this.corrections.push(receipt);return receipt;

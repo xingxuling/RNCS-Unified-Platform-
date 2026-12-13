@@ -50,6 +50,8 @@ export const UNIVERSAL_ART_ASSET_COMPONENT_REPRESENTATION_KINDS = Object.freeze(
   'neural-field',
   'curve',
   'particle',
+  'flipbook',
+  'volume',
   'material',
   'rig',
   'animation'
@@ -1751,6 +1753,7 @@ const UNIVERSAL_ART_ASSET_COMPONENT_VSR_KINDS = Object.freeze(['mesh', 'texture'
 function representationDirectoryVsrKind(representationKind, resource = null) {
   if (resource === null) {
     if (representationKind === 'mesh') return 'mesh';
+    if (representationKind === 'flipbook') return 'texture';
     if (representationKind === 'material') return 'material';
     if (representationKind === 'animation') return 'animation';
     return 'other';

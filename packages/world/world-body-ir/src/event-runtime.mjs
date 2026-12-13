@@ -1,6 +1,9 @@
 import {
   canonicalClone,
   compareUtf8,
+  isSha256,
+  isWorldBodyEventConsumer,
+  isWorldBodyId,
   semanticHash,
   verifyWorldBodyIR,
 } from './index.mjs';
@@ -53,13 +56,51 @@ export function createWorldBodyEventDeliveryPlan(ir) {
     sourceAuthorityRoot: event.sourceAuthorityRoot,
     deliveryKey: `${event.exactlyOnceKey}:${route.id}`,
   })));
-  const ordered = deliveries.sort((left, right) => compareUtf8(left.deliveryKey, right.deliveryKey));
+  const seen = new Set();
+  for (const {deliveryKey} of deliveries) {
+    if (seen.has(deliveryKey)) fail('WORLD_BODY_EVENT_DELIVERY_KEY_DUPLICATE', 'Delivery keys must identify one event route', { deliveryKey });
+    seen.add(deliveryKey);
+  }
+  deliveries.sort((left, right) => left.tick - right.tick || left.sequence - right.sequence
+    || compareUtf8(left.eventId, right.eventId) || compareUtf8(left.routeId, right.routeId));
   const base = {
     format: WORLD_BODY_EVENT_DELIVERY_PLAN_FORMAT,
     sourceWorldBodyRoot: ir.roots.worldBodyRoot,
-    deliveries: ordered,
+    deliveries,
   };
   return canonicalClone({ ...base, deliveryPlanRoot: semanticHash(base) });
+}
+
+export function verifyWorldBodyEventDeliveryPlan(plan) {
+  try {
+    if (!plan || plan.format !== WORLD_BODY_EVENT_DELIVERY_PLAN_FORMAT || !isSha256(plan.sourceWorldBodyRoot)
+      || !Array.isArray(plan.deliveries) || !isSha256(plan.deliveryPlanRoot)) return false;
+    const {deliveryPlanRoot, ...base} = plan;
+    if (semanticHash(base) !== deliveryPlanRoot) return false;
+
+    const seenKeys = new Set();
+    const events = new Map();
+    const eventByOnceKey = new Map();
+    const authorityRoot = plan.deliveries[0]?.sourceAuthorityRoot;
+    for (const delivery of plan.deliveries) {
+      const {deliveryKey, eventId, eventKind, routeId, consumer, target, tick, sequence, sourceAuthorityRoot} = delivery;
+      if (![eventId, eventKind, routeId, target].every(isWorldBodyId) || !isWorldBodyEventConsumer(consumer)
+        || ![tick, sequence].every(value => Number.isSafeInteger(value) && value >= 0)
+        || !isSha256(sourceAuthorityRoot) || sourceAuthorityRoot !== authorityRoot) return false;
+      const suffix = `:${routeId}`;
+      if (typeof deliveryKey !== 'string' || !deliveryKey.endsWith(suffix) || seenKeys.has(deliveryKey)) return false;
+      const onceKey = deliveryKey.slice(0, -suffix.length);
+      if (!onceKey || onceKey.length > 512 || (eventByOnceKey.has(onceKey) && eventByOnceKey.get(onceKey) !== eventId)) return false;
+      const previous = events.get(eventId);
+      if (previous && (previous.eventKind !== eventKind || previous.tick !== tick || previous.sequence !== sequence || previous.onceKey !== onceKey)) return false;
+      events.set(eventId, {eventKind, tick, sequence, onceKey});
+      eventByOnceKey.set(onceKey, eventId);
+      seenKeys.add(deliveryKey);
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function deliveryReceipt({ delivery, status, providerId, attempt }) {
@@ -79,6 +120,9 @@ function deliveryReceipt({ delivery, status, providerId, attempt }) {
 }
 
 export class WorldBodyEventRuntime {
+  #inFlight = new Set();
+  #activeAsyncTicks = new Set();
+
   constructor({ ir, providers = {} } = {}) {
     const verification = verifyWorldBodyIR(ir);
     if (!verification.ok) fail('WORLD_BODY_EVENT_IR_INVALID', 'Event runtime requires a verified World Body IR', { diagnostics: verification.diagnostics });
@@ -102,32 +146,80 @@ export class WorldBodyEventRuntime {
 
   dispatchTick(tick) {
     const targetTick = requiredTick(tick);
-    const receipts = [];
-    for (const delivery of this.plan.deliveries.filter(item => item.tick === targetTick)) {
-      const attempt = (this.attempts.get(delivery.deliveryKey) ?? 0) + 1;
-      this.attempts.set(delivery.deliveryKey, attempt);
-      if (this.delivered.has(delivery.deliveryKey)) {
-        receipts.push(deliveryReceipt({ delivery, status: 'duplicate-suppressed', attempt }));
-        continue;
+    if (this.#activeAsyncTicks.has(targetTick)) return this.#pendingTick(targetTick);
+    const receipts = this.plan.deliveries.filter(item => item.tick === targetTick).map(delivery => this.#dispatchDelivery(delivery).receipt);
+    return this.#tickReceipt(targetTick, receipts);
+  }
+
+  async dispatchTickAsync(tick) {
+    const targetTick = requiredTick(tick);
+    if (this.#activeAsyncTicks.has(targetTick)) return this.#pendingTick(targetTick);
+    this.#activeAsyncTicks.add(targetTick);
+    try {
+      const receipts = [];
+      for (const delivery of this.plan.deliveries.filter(item => item.tick === targetTick)) {
+        const { receipt, completion } = this.#dispatchDelivery(delivery);
+        receipts.push(completion ? await completion : receipt);
       }
-      const provider = this.providers.get(delivery.consumer);
-      if (!provider) {
-        receipts.push(deliveryReceipt({ delivery, status: 'blocked-provider', attempt }));
-        continue;
-      }
-      try {
-        const result = provider.deliver({ delivery: clone(delivery), sourceWorldBodyRoot: this.plan.sourceWorldBodyRoot });
-        const accepted = result === undefined || result === true || result?.status === undefined || result?.status === 'delivered';
-        if (accepted) {
-          this.delivered.add(delivery.deliveryKey);
-          receipts.push(deliveryReceipt({ delivery, status: 'delivered', providerId: result?.providerId ?? provider.providerId, attempt }));
-        } else {
-          receipts.push(deliveryReceipt({ delivery, status: 'provider-rejected', providerId: result?.providerId ?? provider.providerId, attempt }));
-        }
-      } catch (error) {
-        receipts.push(deliveryReceipt({ delivery, status: 'provider-error', providerId: provider.providerId, attempt }));
-      }
+      return this.#tickReceipt(targetTick, receipts);
+    } finally {
+      this.#activeAsyncTicks.delete(targetTick);
     }
+  }
+
+  #nextAttempt(deliveryKey) {
+    const attempt = (this.attempts.get(deliveryKey) ?? 0) + 1;
+    this.attempts.set(deliveryKey, attempt);
+    return attempt;
+  }
+
+  #pendingTick(tick) {
+    const receipts = this.plan.deliveries.filter(item => item.tick === tick).map(delivery => {
+      const status = this.delivered.has(delivery.deliveryKey) ? 'duplicate-suppressed' : 'provider-pending';
+      return deliveryReceipt({ delivery, status, attempt: this.#nextAttempt(delivery.deliveryKey) });
+    });
+    return this.#tickReceipt(tick, receipts);
+  }
+
+  #dispatchDelivery(delivery) {
+    const key = delivery.deliveryKey;
+    const attempt = this.#nextAttempt(key);
+    const receipt = (status, providerId) => deliveryReceipt({ delivery, status, providerId, attempt });
+    if (this.delivered.has(key)) return { receipt: receipt('duplicate-suppressed') };
+    if (this.#inFlight.has(key)) return { receipt: receipt('provider-pending') };
+    const provider = this.providers.get(delivery.consumer);
+    if (!provider) return { receipt: receipt('blocked-provider') };
+
+    const complete = result => {
+      const accepted = result !== false && (result?.status === undefined || result.status === 'delivered');
+      const settled = receipt(accepted ? 'delivered' : 'provider-rejected', String(result?.providerId ?? provider.providerId));
+      if (accepted) {
+        if (result?.outputRoot !== undefined) {
+          if (!isSha256(result.outputRoot)) return receipt('provider-error', provider.providerId);
+          settled.outputRoot = result.outputRoot;
+        }
+        this.delivered.add(key);
+      }
+      return settled;
+    };
+    const error = () => receipt('provider-error', provider.providerId);
+    this.#inFlight.add(key);
+    let completion;
+    try {
+      const result = provider.deliver({ delivery: clone(delivery), sourceWorldBodyRoot: this.plan.sourceWorldBodyRoot });
+      if (typeof result?.then === 'function') {
+        completion = Promise.resolve(result).then(complete).catch(error).finally(() => this.#inFlight.delete(key));
+        return { receipt: receipt('provider-pending', provider.providerId), completion };
+      }
+      return { receipt: complete(result) };
+    } catch {
+      return { receipt: error() };
+    } finally {
+      if (!completion) this.#inFlight.delete(key);
+    }
+  }
+
+  #tickReceipt(targetTick, receipts) {
     const base = {
       format: WORLD_BODY_EVENT_RUNTIME_FORMAT,
       version: WORLD_BODY_EVENT_RUNTIME_VERSION,
@@ -147,6 +239,13 @@ export class WorldBodyEventRuntime {
       .map(tick => this.dispatchTick(tick));
   }
 
+  async dispatchAllAsync() {
+    const ticks = [...new Set(this.plan.deliveries.map(item => item.tick))].sort((left, right) => left - right);
+    const receipts = [];
+    for (const tick of ticks) receipts.push(await this.dispatchTickAsync(tick));
+    return receipts;
+  }
+
   snapshot() {
     const base = {
       format: WORLD_BODY_EVENT_RUNTIME_FORMAT,
@@ -160,6 +259,7 @@ export class WorldBodyEventRuntime {
   }
 
   reset() {
+    if (this.#inFlight.size > 0 || this.#activeAsyncTicks.size > 0) fail('WORLD_BODY_EVENT_PROVIDER_PENDING', 'Cannot reset while event deliveries are in progress');
     this.delivered.clear();
     this.attempts.clear();
     return this;

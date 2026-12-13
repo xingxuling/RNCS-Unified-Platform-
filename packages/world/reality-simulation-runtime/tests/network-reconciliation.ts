@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {
   SpatialEmbodimentWorld,
   computeSpatialEmbodimentStateRoot,
+  spatialEmbodimentSnapshotBase,
   verifySpatialEmbodimentSnapshot,
   type SpatialEmbodimentWorldConfig,
   type SpatialEmbodimentSnapshot,
@@ -62,6 +63,17 @@ test('authoritative delta reconstructs the exact target snapshot', () => {
   assert.equal(delta.baseStateRoot, before.stateRoot);
   assert.equal(rebuilt.stateRoot, after.stateRoot);
   assert.deepEqual(rebuilt, after);
+  const untouched = before.bodies.find(body => body.id === 'ground')!;
+  const changed = delta.changedBodies.find(body => body.id === 'player')!;
+  const untouchedPosition = structuredClone(untouched.position);
+  const changedPosition = structuredClone(changed.position);
+  const material = structuredClone(delta.materials[0]);
+  rebuilt.bodies.find(body => body.id === 'ground')!.position.y += 1;
+  rebuilt.bodies.find(body => body.id === 'player')!.position.x += 1;
+  rebuilt.materials[0]!.frictionQ = 1;
+  assert.deepEqual(untouched.position, untouchedPosition);
+  assert.deepEqual(changed.position, changedPosition);
+  assert.deepEqual(delta.materials[0], material);
 });
 
 test('tampered authoritative delta is rejected before state mutation', () => {
@@ -77,11 +89,27 @@ test('tampered authoritative delta is rejected before state mutation', () => {
 test('bounded authoritative history evicts oldest ticks and creates exact deltas', () => {
   const world = new SpatialEmbodimentWorld(config());
   const history = new AuthoritativeStateHistory(3);
-  history.push(world.snapshot());
-  for (let i = 0; i < 4; i++) history.push(world.step().snapshot);
+  const snapshots = [world.snapshot()];
+  for (let i = 0; i < 4; i++) snapshots.push(world.step().snapshot);
+  for (const snapshot of snapshots) history.push(snapshot);
   assert.deepEqual(history.ticks(), [2, 3, 4]);
+  assert.equal(history.stateRootAt(0), undefined);
+  assert.equal(history.stateRootAt(2), snapshots[2]!.stateRoot);
+  const owned = history.get(2)!;
+  owned.stateRoot = 'tampered';
+  assert.equal(history.stateRootAt(2), snapshots[2]!.stateRoot);
   const delta = history.delta(2, 4);
   assert.equal(applyAuthoritativeStateDelta(history.get(2)!, delta).stateRoot, history.get(4)!.stateRoot);
+  const persisted: SpatialEmbodimentSnapshot[] = JSON.parse(JSON.stringify(snapshots));
+  const expectedRestore = new AuthoritativeStateHistory(3);
+  for (const snapshot of persisted) expectedRestore.push(SpatialEmbodimentWorld.fromSnapshot(snapshot).snapshot());
+  const restored = AuthoritativeStateHistory.fromSnapshots(persisted, 3);
+  assert.deepEqual(restored.ticks(), history.ticks());
+  assert.equal(restored.stateRootAt(4), expectedRestore.stateRootAt(4));
+  assert.deepEqual(restored.delta(2, 4), expectedRestore.delta(2, 4));
+  persisted.at(-1)!.bodies[0]!.position.y += 1;
+  assert.deepEqual(restored.latest(), expectedRestore.latest());
+  assert.throws(() => AuthoritativeStateHistory.fromSnapshots(persisted, 3), /SPATIAL_SNAPSHOT_INTEGRITY_MISMATCH/);
 });
 
 test('prediction reconciliation restores authority then deterministically replays pending commands', () => {
@@ -102,8 +130,20 @@ test('snapshot integrity ignores transport-only metadata but rejects authoritati
   snapshot.previousRoot = 'a'.repeat(64);
   assert.equal(computeSpatialEmbodimentStateRoot(snapshot), snapshot.stateRoot);
   assert.equal(verifySpatialEmbodimentSnapshot(snapshot), true);
+  const detachedPayload = spatialEmbodimentSnapshotBase(snapshot);
+  detachedPayload.bodies[0]!.position.x += 1;
+  assert.equal(verifySpatialEmbodimentSnapshot(snapshot), true);
   snapshot.bodies[0]!.position.x += 1;
   assert.equal(verifySpatialEmbodimentSnapshot(snapshot), false);
+});
+
+test('snapshot section roots must describe the recorded state', () => {
+  const snapshot = new SpatialEmbodimentWorld(config()).step().snapshot;
+  for (const sectionRoot of ['bodyRoot', 'contactRoot', 'characterRoot', 'sensoryRoot', 'jointRoot'] as const) {
+    const stale = { ...snapshot, [sectionRoot]: 'fnv1a64:0000000000000000' };
+    stale.stateRoot = computeSpatialEmbodimentStateRoot(stale);
+    assert.equal(verifySpatialEmbodimentSnapshot(stale), false, sectionRoot);
+  }
 });
 
 let passed = 0;

@@ -1,7 +1,6 @@
 import { deepClone, semanticHash } from '../../spec/src/index.js';
 import {
   SpatialEmbodimentWorld,
-  computeSpatialEmbodimentStateRoot,
   verifySpatialEmbodimentSnapshot,
   type IntVector3,
   type RuntimeSpatialBody,
@@ -105,6 +104,10 @@ function bodyToObject(body: RuntimeSpatialBody): AuthoritativeObjectState {
   return { ...base, bodyRoot: semanticHash(base) };
 }
 
+export function projectAuthoritativeBodies(bodies: RuntimeSpatialBody[]): AuthoritativeObjectState[] {
+  return bodies.map(bodyToObject).sort((a, b) => a.objectId.localeCompare(b.objectId));
+}
+
 function roots(snapshot: SpatialEmbodimentSnapshot): RsrAuthoritativeStateFrame['roots'] {
   return {
     bodyRoot: snapshot.bodyRoot,
@@ -129,7 +132,7 @@ export function createAuthoritativeStateFrame(
     reason: options.reason ?? 'tick',
     sourceStateRoot: snapshot.stateRoot,
     previousStateRoot: options.previousStateRoot ?? ZERO_ROOT,
-    objects: snapshot.bodies.map(bodyToObject).sort((a, b) => a.objectId.localeCompare(b.objectId)),
+    objects: projectAuthoritativeBodies(snapshot.bodies),
     events: deepClone(snapshot.events),
     diagnostics: deepClone(snapshot.diagnostics),
     roots: roots(snapshot),
@@ -209,32 +212,42 @@ export function applyAuthoritativeStateDelta(
   if (!verifySpatialEmbodimentSnapshot(previous)) throw new Error('RSR_BASE_SNAPSHOT_INTEGRITY_MISMATCH');
   if (!verifyAuthoritativeStateDelta(delta)) throw new Error('RSR_DELTA_INTEGRITY_MISMATCH');
   if (previous.worldId !== delta.worldId || previous.tick !== delta.fromTick || previous.stateRoot !== delta.baseStateRoot) throw new Error('RSR_DELTA_BASE_MISMATCH');
-  const bodyMap = new Map(previous.bodies.map(body => [body.id, deepClone(body)]));
+  const bodyMap = new Map(previous.bodies.map(body => [body.id, body]));
   for (const bodyId of delta.removedBodyIds) bodyMap.delete(bodyId);
-  for (const body of delta.changedBodies) bodyMap.set(body.id, deepClone(body));
-  const candidate: SpatialEmbodimentSnapshot = {
-    ...deepClone(previous),
+  for (const body of delta.changedBodies) bodyMap.set(body.id, body);
+  // Clone the assembled state so the result owns every field from both inputs.
+  const candidate: SpatialEmbodimentSnapshot = deepClone({
+    ...previous,
     tick: delta.toTick,
-    materials: deepClone(delta.materials),
-    reality: deepClone(delta.reality),
+    materials: delta.materials,
+    reality: delta.reality,
     bodies: [...bodyMap.values()].sort((a, b) => a.id.localeCompare(b.id)),
-    characters: deepClone(delta.characters),
-    joints: deepClone(delta.joints),
-    listeners: deepClone(delta.listeners),
-    contacts: deepClone(delta.contacts),
-    events: deepClone(delta.events),
-    diagnostics: deepClone(delta.diagnostics),
-    ...deepClone(delta.roots),
+    characters: delta.characters,
+    joints: delta.joints,
+    listeners: delta.listeners,
+    contacts: delta.contacts,
+    events: delta.events,
+    diagnostics: delta.diagnostics,
+    ...delta.roots,
     stateRoot: delta.targetStateRoot,
-  };
-  const computed = computeSpatialEmbodimentStateRoot(candidate);
-  if (computed !== delta.targetStateRoot) throw new Error('RSR_DELTA_TARGET_ROOT_MISMATCH');
+  });
+  if (!verifySpatialEmbodimentSnapshot(candidate)) throw new Error('RSR_DELTA_TARGET_ROOT_MISMATCH');
   return candidate;
 }
 
 export class AuthoritativeStateHistory {
   readonly capacity: number;
   private readonly snapshots = new Map<number, SpatialEmbodimentSnapshot>();
+
+  static fromSnapshots(snapshots: readonly SpatialEmbodimentSnapshot[], capacity = 128): AuthoritativeStateHistory {
+    const history = new AuthoritativeStateHistory(capacity);
+    for (const snapshot of snapshots) {
+      // Restoration verifies the input and produces a new, independently owned snapshot.
+      const restored = SpatialEmbodimentWorld.fromSnapshot(snapshot).snapshot();
+      history.storeSnapshot(restored);
+    }
+    return history;
+  }
 
   constructor(capacity = 128) {
     if (!Number.isInteger(capacity) || capacity < 2) throw new Error('RSR_HISTORY_CAPACITY_INVALID');
@@ -243,7 +256,11 @@ export class AuthoritativeStateHistory {
 
   push(snapshot: SpatialEmbodimentSnapshot): void {
     if (!verifySpatialEmbodimentSnapshot(snapshot)) throw new Error('RSR_HISTORY_SNAPSHOT_INTEGRITY_MISMATCH');
-    this.snapshots.set(snapshot.tick, deepClone(snapshot));
+    this.storeSnapshot(deepClone(snapshot));
+  }
+
+  private storeSnapshot(snapshot: SpatialEmbodimentSnapshot): void {
+    this.snapshots.set(snapshot.tick, snapshot);
     while (this.snapshots.size > this.capacity) {
       const oldest = [...this.snapshots.keys()].sort((a, b) => a - b)[0];
       if (oldest === undefined) break;
@@ -254,6 +271,10 @@ export class AuthoritativeStateHistory {
   get(tick: number): SpatialEmbodimentSnapshot | undefined {
     const snapshot = this.snapshots.get(tick);
     return snapshot ? deepClone(snapshot) : undefined;
+  }
+
+  stateRootAt(tick: number): string | undefined {
+    return this.snapshots.get(tick)?.stateRoot;
   }
 
   latest(): SpatialEmbodimentSnapshot | undefined {

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {ensureDir,BuildError,sha256File} from './canonical.mjs';
-import {findCommand} from './preflight.mjs';
+import {commandInvocation,inspectGoToolchain} from './preflight.mjs';
 
 function goString(value){return JSON.stringify(String(value));}
 
@@ -12,11 +12,12 @@ export function windowsHostSource({html,title,appId,buildId}){
 }
 
 export function compileWindowsNativeHost({html,title,appId,buildId,outFile,env=process.env}){
-  const go=findCommand('go',{env});if(!go)throw new BuildError('WINDOWS_NATIVE_TOOLCHAIN_UNAVAILABLE','Go toolchain not found');
+  const go=inspectGoToolchain({env});if(!go.available)throw new BuildError('WINDOWS_NATIVE_TOOLCHAIN_UNAVAILABLE','Go compiler not found');
   const buildDir=ensureDir(path.join(path.dirname(outFile),'.rbf-windows-host-build'));
   const sourceFile=path.join(buildDir,'main.go');fs.writeFileSync(sourceFile,windowsHostSource({html,title,appId,buildId}));
   const args=['build','-trimpath','-ldflags=-s -w -buildid= -H=windowsgui','-o',path.resolve(outFile),sourceFile];
-  const r=spawnSync(go,args,{cwd:buildDir,encoding:'utf8',windowsHide:true,env:{...env,GOOS:'windows',GOARCH:'amd64',CGO_ENABLED:'0',SOURCE_DATE_EPOCH:'0'}});
+  const invocation=commandInvocation(go.command,args,{env});
+  const r=spawnSync(invocation.command,invocation.args,{cwd:buildDir,encoding:'utf8',windowsHide:true,windowsVerbatimArguments:process.platform==='win32'&&path.basename(invocation.command).toLowerCase()==='cmd.exe',env:{...env,GOOS:'windows',GOARCH:'amd64',CGO_ENABLED:'0',SOURCE_DATE_EPOCH:'0'}});
   fs.rmSync(buildDir,{recursive:true,force:true});
   if(r.status!==0||!fs.existsSync(outFile))throw new BuildError('WINDOWS_NATIVE_COMPILE_FAILED',String(r.stderr||r.stdout||`exit ${r.status}`));
   return{file:outFile,size:fs.statSync(outFile).size,sha256:sha256File(outFile),toolchain:'go',architecture:'windows/amd64'};

@@ -6,22 +6,119 @@ import fs from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {
-  RealityNetworkRuntime, issuePlayerDelegation, FORMATS, SnapshotInterpolator,
-  createTwoPlayerWorldConfig, hash, NETWORK_PROTOCOL, OBSERVER_RELEVANCE_FORMAT, verifyNetworkWorldCompilationEnvelope, verifyNetworkSessionCheckpoint
+  RealityNetworkRuntime, ServerAuthoritativeWorld, issuePlayerDelegation, FORMATS, SnapshotInterpolator,
+  createTwoPlayerWorldConfig, hash, NETWORK_PROTOCOL, OBSERVER_RELEVANCE_FORMAT, verifyNetworkWorldCompilationEnvelope, verifyNetworkSessionCheckpoint, verifyRsrDeltaEnvelope
 } from '../src/index.mjs';
 import {NetworkSessionCheckpointStore, verifyNetworkCheckpointStoreReceipt} from '../src/node.mjs';
+import {HttpAuthorityClient} from '../src/http-client.mjs';
+import {authoritySnapshotEtag} from '../src/authority-snapshot.mjs';
 import {RealityOneGateway} from '../../../control/reality-one-gateway/src/index.mjs';
 import {createStudioNetworkWorld} from '../../../../examples/studio-authored-network-world-v03/project.mjs';
 
 const CLOCK=()=> '2026-07-03T12:00:00.000Z';
-async function setup({id='session:test',network={seed:1},joinB=true}={}){
+async function setup({id='session:test',network={seed:1},historyTicks,joinB=true}={}){
   const runtime=new RealityNetworkRuntime();
-  await runtime.createSession({sessionId:id,worldConfig:createTwoPlayerWorldConfig({worldId:`world:${id}`}),network,clock:CLOCK});
+  await runtime.createSession({sessionId:id,worldConfig:createTwoPlayerWorldConfig({worldId:`world:${id}`}),network,historyTicks,clock:CLOCK});
   await runtime.joinSession({sessionId:id,subjectId:'subject:a',playerId:'a',characterId:'character:blue',bodyId:'player-blue'});
   if(joinB)await runtime.joinSession({sessionId:id,subjectId:'subject:b',playerId:'b',characterId:'character:red',bodyId:'player-red'});
   return {runtime,ctx:runtime.require(id),id};
 }
 function drain(runtime,id,ticks=12){for(let i=0;i<ticks;i++)runtime.advanceServerTick({sessionId:id});}
+
+test('invalid command numbers leave prediction and the authoritative input queue retryable', async () => {
+  const {ctx} = await setup({id:'session:finite-input',joinB:false});
+  const client = ctx.clients.get('a'), server = ctx.server;
+  const before = client.currentSnapshot();
+  assert.throws(() => client.createInput({type:'move', x:'unavailable'}), {code:'INPUT_COMMAND_COMPONENT_INVALID',field:'x'});
+  assert.deepEqual(client.currentSnapshot(), before);
+  assert.equal(client.nextSequence, 1);
+  assert.equal(client.unacknowledged.length, 0);
+
+  // Retain the previous rounding of numeric strings and fractional inputs.
+  const valid = client.createInput({type:'move', x:'999999.6', z:-.6});
+  const invalid = {...valid, command:{...valid.command, speedQ:'unavailable'}};
+  const rejected = server.submitInput(invalid);
+  assert.equal(rejected.rejection.code,'INPUT_COMMAND_COMPONENT_INVALID');
+  assert.deepEqual(rejected.rejection.details,{field:'speedQ'});
+  assert.equal(server.pendingByTick.size,0);
+  assert.equal(server.accepted.length,0);
+  assert.equal(server.rateByTick.size,0);
+  assert.equal(server.submitInput(valid).accepted,true);
+  const pending = server.createCheckpoint();
+  const invalidCheckpoint = structuredClone(pending);
+  invalidCheckpoint.pendingInputs[0].inputs[0].command = invalid.command;
+  delete invalidCheckpoint.checkpointRoot;
+  invalidCheckpoint.checkpointRoot = hash(invalidCheckpoint);
+  await assert.rejects(ServerAuthoritativeWorld.fromCheckpoint({checkpoint:invalidCheckpoint}),
+    /NETWORK_CHECKPOINT_PENDING_INPUT_INVALID:INPUT_COMMAND_COMPONENT_INVALID:speedQ/);
+  const restored = await ServerAuthoritativeWorld.fromCheckpoint({checkpoint:pending});
+  const authority = server.advanceTick();
+  const recovered = restored.advanceTick();
+  assert.equal(authority.acks[0].inputSequence, 1);
+  assert.deepEqual(authority.receipt, recovered.receipt);
+  assert.equal(authority.snapshot.stateRoot, client.currentSnapshot().stateRoot);
+});
+
+test('the next authority tick seals queued rejections through checkpoint recovery', async () => {
+  const {ctx} = await setup({id:'session:rejection-receipt',joinB:false});
+  const {server} = ctx;
+  const preceding = server.advanceTick();
+  const first = server.submitInput({format:'unsupported'}).rejection;
+  const second = server.submitInput({format:FORMATS.input}).rejection;
+  assert.equal(first.serverTick, preceding.tick);
+  assert.equal(second.serverTick, preceding.tick);
+  const expectedRoot = hash([first, second]);
+  first.code = 'LOCAL_COPY_MUTATED';
+
+  const restored = await ServerAuthoritativeWorld.fromCheckpoint({checkpoint:server.createCheckpoint()});
+  const committed = server.advanceTick();
+  assert.equal(committed.receipt.rejectedInputRoot, expectedRoot);
+  assert.equal(committed.receipt.acceptedInputRoot, hash([]));
+  assert.equal(committed.receipt.previousTickRoot, preceding.receipt.networkReceiptRoot);
+  assert.deepEqual(restored.advanceTick().receipt, committed.receipt);
+
+  const idle = restored.advanceTick();
+  assert.equal(idle.receipt.rejectedInputRoot, hash([]));
+  assert.equal(idle.receipt.previousTickRoot, committed.receipt.networkReceiptRoot);
+  const subsequent = restored.submitInput({format:'unsupported'}).rejection;
+  assert.equal(restored.advanceTick().receipt.rejectedInputRoot, hash([subsequent]));
+});
+
+test('bounded history keeps recent state while retaining old input acknowledgements', async () => {
+  const {ctx} = await setup({id:'session:bounded-history',historyTicks:3,joinB:false});
+  const {server} = ctx;
+  const initial = server.pullSnapshot();
+  const input = ctx.clients.get('a').createInput({type:'move',x:1_000_000,z:0});
+  assert.equal(server.submitInput(input).accepted, true);
+  for (let tick = 1; tick <= 6; tick += 1) server.advanceTick();
+  const checkpoint = server.createCheckpoint();
+  assert.equal(verifyNetworkSessionCheckpoint(checkpoint).valid, true);
+  assert.equal(checkpoint.limits.historyTicks, 3);
+  assert.deepEqual(checkpoint.snapshots.map(item => item.tick), [4,5,6]);
+  assert.deepEqual(checkpoint.deltas.map(item => item.tick), [4,5,6]);
+  assert.deepEqual(checkpoint.authorityHistory.snapshots.map(item => item.tick), [4,5,6]);
+  assert.equal(checkpoint.receipts.length, 6);
+  assert.equal(server.pullDeltaFrom(initial.tick, initial.stateRoot), null);
+  assert.equal(server.pullDelta(1).fullSnapshot, true);
+  assert.equal(server.pullDeltaFrom(4, checkpoint.snapshots[0].snapshot.stateRoot).rsrDelta.toTick, 6);
+
+  const resumed = await ServerAuthoritativeWorld.fromCheckpoint({checkpoint,clock:CLOCK});
+  assert.equal(resumed.health().historyTicks, 3);
+  const retry = resumed.submitInput(input);
+  assert.equal(retry.duplicate, true);
+  assert.equal(retry.ack.status, 'accepted');
+  assert.equal(retry.snapshot.stateRoot, checkpoint.stateRoot);
+  assert.deepEqual(resumed.advanceTick().receipt, server.advanceTick().receipt);
+  const smaller = await ServerAuthoritativeWorld.fromCheckpoint({checkpoint,historyTicks:2});
+  const trimmed = smaller.createCheckpoint();
+  assert.equal(trimmed.limits.historyTicks, 2);
+  assert.deepEqual(trimmed.snapshots.map(item => item.tick), [5,6]);
+  assert.deepEqual(trimmed.authorityHistory.snapshots.map(item => item.tick), [5,6]);
+  assert.equal(trimmed.stateRoot, checkpoint.stateRoot);
+  assert.deepEqual(trimmed.receipts, checkpoint.receipts);
+  await assert.rejects(ServerAuthoritativeWorld.create({worldConfig:server.rsrWorld.config,historyTicks:1}),
+    /NETWORK_AUTHORITY_HISTORY_TICKS_INVALID/);
+});
 
 // 1
 test('two players keep one authoritative State Root after 60 ticks',async()=>{
@@ -68,6 +165,28 @@ test('duplicate input sequence executes once',async()=>{
   assert.equal(ctx.server.submitInput(input).accepted,true);const d=ctx.server.submitInput(input);assert.equal(d.duplicate,true);ctx.server.advanceTick();assert.equal(ctx.server.seenSequences.get('a').size,1);assert.equal(ctx.server.accepted.length,1);
 });
 
+test('retry recovers a lost acknowledgement while an earlier sequence remains scheduled', async () => {
+  const {ctx, id, runtime} = await setup({id: 'session:ack-retry', joinB: false});
+  const client = ctx.clients.get('a');
+  const moves = {type: 'move', x: 1_000_000, z: 0};
+  const scheduled = client.createInput(moves, {targetServerTick: 4});
+  const immediate = client.createInput(moves, {targetServerTick: 1});
+  assert.equal(ctx.server.submitInput(scheduled).accepted, true);
+  assert.equal(ctx.server.submitInput(immediate).accepted, true);
+  const pendingDuplicate = ctx.server.submitInput(scheduled);
+  assert.equal(pendingDuplicate.ack.status, 'duplicate');
+  assert.equal(pendingDuplicate.snapshot, undefined);
+  assert.equal(ctx.server.advanceTick().acks[0].inputSequence, immediate.inputSequence);
+
+  runtime.advanceServerTick({sessionId: id});
+  assert.deepEqual(client.unacknowledged.map(entry => entry.input.inputSequence), [scheduled.inputSequence]);
+  assert.equal(client.lastConfirmed.tick, 2);
+  runtime.advanceServerTick({sessionId: id, ticks: 2});
+  assert.equal(ctx.server.accepted.length, 2);
+  assert.equal(client.unacknowledged.length, 0);
+  assert.equal(client.currentSnapshot().stateRoot, ctx.server.lastSnapshot.stateRoot);
+});
+
 // 6
 test('player A cannot control player B',async()=>{
   const {ctx}=await setup({id:'session:t6'});const a=ctx.clients.get('a'),input=a.createInput({type:'move',x:1,z:0});input.playerId='b';input.targetServerTick=1;
@@ -102,6 +221,25 @@ test('interpolation never modifies authoritative state',async()=>{
   const {ctx}=await setup({id:'session:t11'});const root=ctx.server.lastSnapshot.stateRoot;const i=new SnapshotInterpolator();i.push(ctx.server.pullSnapshot());i.sample('player-blue',ctx.server.rsrWorld.tick+10);assert.equal(ctx.server.lastSnapshot.stateRoot,root);
 });
 
+test('interpolation uses the authoritative tick frequency and respects despawn boundaries', () => {
+  const interpolator = new SnapshotInterpolator({interpolationDelay: 2, maximumPredictionWindow: 4});
+  const moving = x => ({objectId: 'body:one', position: {x, y: 0, z: 0}, velocity: {x: 1200, y: 0, z: 0}});
+  interpolator.push({tick: 0, stepHz: 120, fullSnapshot: true, objects: [moving(0)]});
+  interpolator.push({tick: 1, stepHz: 120, fullSnapshot: true, objects: [moving(10)]});
+  assert.equal(interpolator.sample('body:one', 4).position.x, 20);
+  assert.equal(interpolator.sample('body:one', 40).position.x, 50);
+  interpolator.push({tick: 2, stepHz: 120, fullSnapshot: true, objects: []});
+  assert.equal(interpolator.sample('body:one', 3).position.x, 10);
+  assert.equal(interpolator.sample('body:one', 4), null);
+  interpolator.push({tick: 3, stepHz: 120, objects: [moving(30)]});
+  assert.equal(interpolator.sample('body:one', 4), null);
+  assert.equal(interpolator.sample('body:one', 5).position.x, 30);
+  const newcomer = {...moving(40), objectId: 'body:new'};
+  interpolator.push({tick: 4, stepHz: 120, fullSnapshot: true, objects: [moving(40), newcomer]});
+  assert.equal(interpolator.sample('body:new', 5), null);
+  assert.equal(interpolator.sample('body:new', 6).position.x, 40);
+});
+
 // 12
 test('severe desync creates isolated RBF recovery candidate',async()=>{
   const {runtime,ctx,id}=await setup({id:'session:t12'});drain(runtime,id,3);const c=runtime.createRecovery({sessionId:id,playerId:'a',reportedRoot:'fnv1a64:badbadbadbadbadb'});assert.equal(c.status,'candidate');assert.equal(c.workspace.branches[0].tags.includes('network-recovery'),true);assert.equal(ctx.server.lastSnapshot.stateRoot,c.trustedStateRoot);
@@ -124,7 +262,8 @@ test('network session checkpoint restores through a new Node process',async()=>{
 
 // 14
 test('compiled checkpoint requires source roots and supports authority resume',async()=>{
-  const {compilation}=createStudioNetworkWorld(),id='session:compiled-checkpoint',runtime=new RealityNetworkRuntime();
+  const {compilation}=createStudioNetworkWorld({transport:{seed:137,fixedLatencyTicks:4,jitterTicks:2,lossRatePpm:200000,duplicateRatePpm:100000,reorderRatePpm:50000}});
+  const id='session:compiled-checkpoint',runtime=new RealityNetworkRuntime();
   await runtime.createSessionFromCompilation({sessionId:id,compilation});
   const joined=await runtime.joinCompiledSlotAuthority({sessionId:id,slotId:'slot:blue',subjectId:'subject:blue'});
   assert.equal(joined.playerId,'blue');
@@ -133,8 +272,14 @@ test('compiled checkpoint requires source roots and supports authority resume',a
   const restored=new RealityNetworkRuntime();
   await assert.rejects(()=>restored.createSessionFromCheckpoint({checkpoint}),/NETWORK_CHECKPOINT_SOURCE_COMPILATION_REQUIRED/);
   await restored.createSessionFromCheckpoint({checkpoint,compilation});
+  const conditions=runtime.require(id).transport.condition.options;
+  assert.equal(conditions.fixedLatencyTicks,4);
+  assert.deepEqual(restored.require(id).transport.condition.options,conditions);
   const resumed=await restored.joinCompiledSlotAuthority({sessionId:id,slotId:'slot:blue',subjectId:'subject:blue'});
   assert.equal(resumed.resumed,true);assert.equal(resumed.snapshot.stateRoot,checkpoint.stateRoot);assert.equal(restored.getSessionHealth({sessionId:id}).server.players,1);
+  const overridden=new RealityNetworkRuntime();
+  await overridden.createSessionFromCheckpoint({checkpoint,compilation,network:{fixedLatencyTicks:7}});
+  assert.deepEqual(overridden.require(id).transport.condition.options,{...conditions,fixedLatencyTicks:7});
 });
 
 // 15
@@ -205,6 +350,8 @@ test('network v0.2 packets carry RSR v0.7 authority proofs',async()=>{
   const result=ctx.server.advanceTick();
   assert.equal(result.delta.rsrAuthorityProtocol,'rsr.authoritative-state.v0.7');
   assert.equal(result.delta.rsrDelta.targetStateRoot,result.snapshot.stateRoot);
+  const changed = new Set(result.delta.rsrDelta.changedBodies.map(body => body.id));
+  assert.deepEqual(result.delta.objects, result.snapshot.objects.filter(object => changed.has(object.objectId)));
 });
 
 // 22
@@ -220,6 +367,237 @@ test('delta with unavailable base is isolated until a full snapshot arrives',asy
   assert.equal(client.deltaBaseMismatchCount,1);
   client.reconcile(second.snapshot);
   assert.equal(client.world.snapshot().stateRoot,second.snapshot.stateRoot);
+});
+
+test('late authority packets acknowledge input without rewinding the confirmed client state', async () => {
+  const {ctx, id} = await setup({id: 'session:late-authority', joinB: false});
+  const client = ctx.clients.get('a');
+  const input = client.createInput({type: 'move', x: 1000000, z: 0});
+  assert.equal(ctx.server.submitInput(input).accepted, true);
+  const first = ctx.server.advanceTick();
+  const second = ctx.server.advanceTick();
+  client.reconcile(second.snapshot);
+  assert.equal(client.lastConfirmed.tick, 2);
+
+  ctx.transport.send(`server:${id}`, 'client:a', 'snapshot', first.snapshot);
+  ctx.transport.send(`server:${id}`, 'client:a', 'delta', first.delta);
+  ctx.transport.advance(1);
+  assert.equal(client.lastConfirmed.tick, 2);
+  assert.equal(client.unacknowledged.length, 1);
+  const applied = client.receiveAck(first.acks[0], first.snapshot);
+  assert.equal(applied.converged, true);
+  assert.equal(client.unacknowledged.length, 0);
+  assert.equal(client.lastConfirmed.tick, 2);
+  assert.equal(client.currentSnapshot().stateRoot, second.snapshot.stateRoot);
+  assert.equal(client.receiveDelta(first.delta), null);
+  assert.equal(client.reconcile(first.snapshot), null);
+  assert.equal(ctx.server.lastSnapshot.stateRoot, second.snapshot.stateRoot);
+});
+
+test('HTTP authority metrics retain the newest head when responses complete out of order', async () => {
+  const {ctx} = await setup({id: 'session:late-http-authority', joinB: false});
+  const player = ctx.clients.get('a');
+  const joined = {player: player.player, delegation: player.delegation, snapshot: ctx.server.pullSnapshot()};
+  const first = ctx.server.advanceTick();
+  const second = ctx.server.advanceTick();
+  const damaged = ctx.server.advanceTick().snapshot;
+  damaged.rsrSnapshot.bodies[0].position.x += 1;
+  let releaseFirst;
+  const pending = new Promise(resolve => { releaseFirst = resolve; });
+  let snapshotRequests = 0;
+  const respond = payload => ({ok: true, json: async () => payload});
+  const client = new HttpAuthorityClient({baseUrl: 'http://localhost', fetchImpl: async url => {
+    if (url.endsWith('/join')) return respond(joined);
+    const request = snapshotRequests++;
+    if (request === 0) {
+      await pending;
+      return respond(first.snapshot);
+    }
+    return respond(request === 1 ? second.snapshot : damaged);
+  }});
+  await client.join({slotId: 'slot:a'});
+  const late = client.snapshot();
+  await client.snapshot();
+  releaseFirst();
+  await late;
+  await client.snapshot();
+  assert.equal(client.metrics().clientTick, 2);
+  assert.equal(client.metrics().clientStateRoot, second.snapshot.stateRoot);
+  assert.equal(client.metrics().syncStatus, 'synchronized');
+});
+
+test('a delayed HTTP join cannot replace the latest slot on the client', async () => {
+  const {ctx} = await setup({id: 'session:overlapping-joins'});
+  const joined = slot => {
+    const {player, delegation} = ctx.clients.get(slot);
+    return {player, delegation, snapshot: ctx.server.pullSnapshot()};
+  };
+  let release;
+  const delay = new Promise(resolve => { release = resolve; });
+  const client = new HttpAuthorityClient({baseUrl: 'http://localhost', fetchImpl: async (_url, options) => {
+    const {slot_id} = JSON.parse(options.body);
+    if (slot_id === 'a') await delay;
+    return {ok: true, json: async () => joined(slot_id)};
+  }});
+  const olderJoin = client.join({slotId: 'a'});
+  await client.join({slotId: 'b'});
+  release();
+  assert.equal((await olderJoin).player.playerId, 'a');
+  assert.equal(client.player.playerId, 'b');
+  assert.equal(client.prediction.player.playerId, 'b');
+});
+
+test('late HTTP operations from a previous join cannot advance a replacement session', async () => {
+  const {ctx: first} = await setup({id: 'session:http-before-join', joinB: false});
+  const {ctx: replacement} = await setup({id: 'session:http-after-join', joinB: false});
+  const results = new Map();
+  let release;
+  const delay = new Promise(resolve => { release = resolve; });
+  const client = new HttpAuthorityClient({baseUrl: 'http://localhost', fetchImpl: async (url, options) => {
+    const route = new URL(url).pathname.split('/').at(-1);
+    if (route === 'join') {
+      const context = JSON.parse(options.body).slot_id === 'before' ? first : replacement;
+      const {player, delegation} = context.clients.get('a');
+      return {ok: true, json: async () => ({player, delegation, snapshot: context.server.pullSnapshot()})};
+    }
+    const response = results.get(route);
+    await delay;
+    return {ok: true, json: async () => response};
+  }});
+  await client.join({slotId: 'before'});
+  const earlier = first.server.advanceTick();
+  results.set('tick', earlier);
+  results.set('snapshot', earlier.snapshot);
+  results.set('delta', earlier.delta);
+  results.set('health', {server: {tick: earlier.tick, stateRoot: earlier.snapshot.stateRoot}});
+  const pending = [client.tick(), client.snapshot(), client.delta(), client.health()];
+  await client.join({slotId: 'after'});
+  const expected = client.lastServerStateRoot;
+  release();
+  const [tick, snapshot, delta] = await Promise.all(pending);
+  assert.equal(tick.reconciliation, null);
+  assert.equal(snapshot.correction, null);
+  assert.equal(delta.applied, null);
+  assert.equal(client.lastServerTick, 0);
+  assert.equal(client.transportTick, 0);
+  assert.equal(client.lastServerStateRoot, expected);
+  assert.equal(client.metrics().syncStatus, 'synchronized');
+});
+
+test('HTTP authority clients confirm gaps, recover expired history and retain unacknowledged input', async () => {
+  const {ctx} = await setup({id:'session:http-history-catch-up',historyTicks:4,joinB:false});
+  const {player,delegation} = ctx.clients.get('a');
+  const requests = [];
+  let corrupt = false;
+  let wrongTag = false;
+  const client = new HttpAuthorityClient({baseUrl:'http://localhost',fetchImpl:async (url, options) => {
+    const route = new URL(url);
+    const name = route.pathname.split('/').at(-1);
+    const ok = value => ({ok:true,status:200,json:async()=>value});
+    requests.push(route.pathname + route.search);
+    if (name==='join') return ok({player,delegation,snapshot:ctx.server.pullSnapshot()});
+    if (name==='input') return ok(ctx.server.submitInput(JSON.parse(options.body).input));
+    if (name==='snapshot') return ok(ctx.server.pullSnapshot());
+    assert.equal(name,'delta');
+    const head = ctx.server.getSnapshotRevision();
+    const etag = authoritySnapshotEtag(head);
+    if (Number(route.searchParams.get('base_tick'))===head.tick
+      && route.searchParams.get('base_state_root')===head.stateRoot && options.headers?.['if-none-match']===etag) {
+      return {ok:false,status:304,headers:new Headers({etag:wrongTag?'invalid':etag})};
+    }
+    const packet = ctx.server.pullDeltaFrom(Number(route.searchParams.get('base_tick')),route.searchParams.get('base_state_root'),
+      {compact:route.searchParams.get('representation')==='rsr'});
+    if (!packet) return {ok:false,status:409,json:async()=>({error:'NETWORK_DELTA_BASE_UNAVAILABLE'})};
+    if (corrupt) packet.rsrDelta.targetStateRoot = 'damaged';
+    return ok(packet);
+  }});
+  await client.join({slotId:'a'});
+  const initial = client.prediction.lastConfirmed;
+  const queued = await client.submitInput({type:'move',x:1_000_000,z:0},{targetServerTick:4});
+  assert.equal(queued.accepted,true);
+  for (let i=0;i<3;i++) ctx.server.advanceTick();
+  const gap = await client.delta({compact:true});
+  assert.equal(gap.packet.format,FORMATS.rsrDelta);
+  assert.equal(verifyRsrDeltaEnvelope(gap.packet),true);
+  assert.equal(gap.packet.rsrDelta.fromTick,0);
+  assert.equal(gap.packet.rsrDelta.toTick,3);
+  assert.equal(gap.packet.previousRoot,initial.stateRoot);
+  assert.equal(gap.applied.tick,4);
+  assert.equal(client.prediction.lastConfirmed.tick,3);
+  assert.equal(client.metrics().unacknowledgedInputs,1);
+  assert.equal(requests.some(route=>route.endsWith('/snapshot')),false);
+  assert.match(requests.at(-1),/representation=rsr/);
+  const accepted = ctx.server.advanceTick();
+  for (let i=0;i<4;i++) ctx.server.advanceTick();
+  const recovered = await client.delta();
+  assert.equal(recovered.packet.format,FORMATS.snapshot);
+  assert.equal(recovered.packet.tick,8);
+  assert.equal(recovered.applied.tick,9);
+  assert.equal(client.metrics().unacknowledgedInputs,1);
+  assert.match(requests.at(-2),/base_tick=3&base_state_root=/);
+  assert.match(requests.at(-1),/\/snapshot$/);
+  assert.equal(client.prediction.receiveAck(accepted.acks[0],accepted.snapshot).converged,true);
+  assert.equal(client.metrics().clientStateRoot,recovered.packet.stateRoot);
+
+  corrupt = true;
+  ctx.server.advanceTick();
+  const repaired = await client.delta({compact:true});
+  assert.equal(repaired.packet.format,FORMATS.snapshot);
+  assert.equal(repaired.applied.tick,9);
+  assert.equal(client.metrics().syncStatus,'synchronized');
+  const beforeIdle = requests.length;
+  assert.deepEqual(await client.delta({compact:true}),{packet:null,applied:null});
+  assert.equal(requests.length,beforeIdle+1);
+  assert.match(requests.at(-1),/base_tick=9/);
+  wrongTag = true;
+  await assert.rejects(client.delta({compact:true}),/HTTP_AUTHORITY_NOT_MODIFIED_ETAG_INVALID/);
+  assert.equal(client.prediction.lastConfirmed.tick,9);
+});
+
+test('client verifies received RSR state before adopting a snapshot or acknowledging input', async () => {
+  const {ctx} = await setup({id: 'session:authority-state-integrity', joinB: false});
+  const client = ctx.clients.get('a');
+  const input = client.createInput({type: 'move', x: 1000000, z: 0});
+  assert.equal(ctx.server.submitInput(input).accepted, true);
+  const authority = ctx.server.advanceTick();
+  const initialRoot = client.lastConfirmed.stateRoot;
+  const damagedSnapshot = structuredClone(authority.snapshot);
+  damagedSnapshot.rsrSnapshot.bodies[0].position.x += 1;
+  const damagedDelta = structuredClone(authority.delta);
+  damagedDelta.rsrDelta.targetStateRoot = initialRoot;
+
+  assert.equal(client.reconcile(damagedSnapshot), null);
+  assert.equal(client.receiveDelta(damagedDelta), null);
+  assert.equal(client.receiveAck(authority.acks[0], damagedSnapshot), null);
+  assert.equal(client.receiveAck({...authority.acks[0], ackRoot: '0'.repeat(64)}, authority.snapshot), null);
+  assert.equal(client.lastConfirmed.stateRoot, initialRoot);
+  assert.equal(client.unacknowledged.length, 1);
+  assert.equal(client.receiveAck(authority.acks[0], authority.snapshot).converged, true);
+  assert.equal(client.lastConfirmed.stateRoot, authority.snapshot.stateRoot);
+});
+
+test('confirmed acknowledgement and recovery snapshots refresh presentation from verified RSR state', async () => {
+  const {ctx} = await setup({id: 'session:authority-presentation', joinB: false});
+  const client = ctx.clients.get('a');
+  const input = client.createInput({type: 'move', x: 1_000_000, z: 0});
+  assert.equal(ctx.server.submitInput(input).accepted, true);
+  const first = ctx.server.advanceTick();
+  const altered = structuredClone(first.snapshot);
+  altered.objects.find(item => item.objectId === 'player-blue').position.x += 2000;
+  assert.equal(client.receiveAck(first.acks[0], altered).converged, true);
+  const latestPosition = () => client.interpolator.sample('player-blue', client.lastConfirmed.tick + client.interpolator.interpolationDelay).position;
+  const positionOf = packet => packet.rsrSnapshot.bodies.find(body => body.id === 'player-blue').position;
+  assert.deepEqual(latestPosition(), positionOf(first.snapshot));
+  assert.equal(client.interpolator.latestTick, first.tick);
+
+  ctx.server.advanceTick();
+  const recovered = ctx.server.advanceTick();
+  client.reconcile(recovered.snapshot);
+  assert.equal(client.interpolator.latestTick, recovered.tick);
+  assert.deepEqual(latestPosition(), positionOf(recovered.snapshot));
+  assert.equal(client.receiveAck(first.acks[0], first.snapshot).converged, true);
+  assert.equal(client.interpolator.latestTick, recovered.tick);
+  assert.deepEqual(latestPosition(), positionOf(recovered.snapshot));
 });
 
 // 23

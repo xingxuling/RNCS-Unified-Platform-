@@ -88,9 +88,11 @@ function resolveGltfExternalResources(rootAsset,document,catalog,receipt,runtime
   return {buffers,imageBytes,resources:uniqueResources,resourceAssetIds:uniqueResources.map(resource=>resource.id)};
 }
 
-function mergeImportedAssetScene(baseScene,imported,asset,placement,resourceAssetIds=[],instanceId=asset.id){
-  const composed=composeImportedSpatialScene(baseScene,imported,{assetId:asset.id,instanceId,idPrefix:`cell-asset:${instanceId}:`,mode:'append',placement,cellIds:asset.cellIds,payloadRoot:asset.sha256,assetFormat:assetFormat(asset),resourceAssetIds});
-  const bindingBase={...composed.binding,format:'rncs.reality-cell-asset-binding.v0.1'};
+function mergeImportedAssetScene(baseScene,imported,asset,target,resourceAssetIds=[]){
+  const {instanceId,placement,parentNodeId}=target;
+  const composed=composeImportedSpatialScene(baseScene,imported,{assetId:asset.id,instanceId,idPrefix:`cell-asset:${instanceId}:`,mode:'append',placement,parentNodeId,cellIds:asset.cellIds,payloadRoot:asset.sha256,assetFormat:assetFormat(asset),resourceAssetIds});
+  const {bindingRoot: vsrBindingRoot, ...binding}=composed.binding;
+  const bindingBase={...binding,format:'rncs.reality-cell-asset-binding.v0.1',...(binding.attachment?{vsrBindingRoot}:{bindingRoot:vsrBindingRoot})};
   return {scene:composed.scene,binding:{...bindingBase,bindingRoot:rootHash(bindingBase)}};
 }
 
@@ -122,7 +124,7 @@ export async function bindRealityCellAssetScene(runtime,state,scene,{assetIds,pl
   fail(scene?.format,'REALITY_CELL_SCENE_INVALID');
   let receipt;
   try{
-    const requestedInstances=Array.isArray(instances)&&instances.length>0?instances.map((item,index)=>({assetId:String(item?.assetId??''),instanceId:String(item?.instanceId??`${item?.assetId??'asset'}:instance:${index}`),placement:item?.placement??placements?.[item?.assetId]})):undefined;
+    const requestedInstances=Array.isArray(instances)&&instances.length>0?instances.map((item,index)=>({assetId:String(item?.assetId??''),instanceId:String(item?.instanceId??`${item?.assetId??'asset'}:instance:${index}`),placement:item?.placement??placements?.[item?.assetId],parentNodeId:item?.parentNodeId})):undefined;
     if(requestedInstances?.some(item=>!item.assetId||!item.instanceId))throw new TypeError('REALITY_CELL_ASSET_INSTANCE_INVALID');
     if(requestedInstances&&new Set(requestedInstances.map(item=>item.instanceId)).size!==requestedInstances.length)throw new TypeError('REALITY_CELL_ASSET_INSTANCE_DUPLICATE');
     receipt=await acquireRealityCellAssets(runtime,state,{requestedAssetIds:requestedInstances?.map(item=>item.assetId)});
@@ -142,7 +144,7 @@ export async function bindRealityCellAssetScene(runtime,state,scene,{assetIds,pl
         imported=await gltf.importGltfToSpatialSceneAsync(document,{sceneId:`cell-asset:${target.instanceId}`,title:`Cell Asset ${id}`,defaultCamera:true,buffers:external.buffers,imageBytes:external.imageBytes,imageDecoder:decodeGltfExternalImage,sourceRoot:rootHash({assetRoot:asset.sha256,resources:external.resources})});
       }
       fail(gltf.verifyGltfImportReceipt(imported.receipt),'REALITY_CELL_GLTF_RECEIPT_INVALID');
-      const merged=mergeImportedAssetScene(boundScene,imported,asset,target.placement,resourceAssetIds,target.instanceId);
+      const merged=mergeImportedAssetScene(boundScene,imported,asset,target,resourceAssetIds);
       boundScene=merged.scene;bindings.push(merged.binding);
     }
     const base={format:'rncs.reality-cell-asset-scene-binding.v0.1',cellStateRoot:state.root,assetStreamingRoot:state.assetStreaming.root,assetIds:bindings.map(binding=>binding.assetId).sort(),instanceIds:bindings.map(binding=>binding.instanceId??binding.assetId).sort(),bindings};
@@ -340,7 +342,7 @@ export async function projectKernelStateToRealityCell(source,{query={},...option
   const binding=rsr.materializeKernelStateBatch(batch,options),world=new rsr.SpatialEmbodimentWorld(binding.config);
   if((options.advance_ticks??0)>0)world.run(Math.floor(options.advance_ticks),options.commands??[]);
   const snapshot=world.snapshot(),projectionOptions={...options,cameraPosition:options.cameraPosition??options.observerPosition??[7,5,9]},baseScene=vsr.spatialEmbodimentSnapshotToVSRScene(snapshot,projectionOptions),cellState=resolveRealityCellState(snapshot,baseScene,projectionOptions),streamingScene={...baseScene,streaming:cellState.vsr.config},assetBinding=options.assetSceneRuntime?await options.assetSceneRuntime.bind(cellState,streamingScene,{assetIds:options.assetSceneAssetIds,placements:options.assetScenePlacements,instances:options.assetSceneInstances}):options.assetRuntime?await bindRealityCellAssetScene(options.assetRuntime,cellState,streamingScene,{assetIds:options.assetSceneAssetIds,placements:options.assetScenePlacements,instances:options.assetSceneInstances}):undefined,projection=vsr.projectSpatialEmbodiment(snapshot,{...projectionOptions,sceneOverride:assetBinding?.scene??streamingScene,streaming:cellState.vsr.config,streamingOptions:cellState.vsr.options,assetStreaming:cellState.assetStreaming});
-  const roots={kernel_state_root:batch.state_root,kernel_batch_root:batch.batch_root,binding_root:binding.binding_root,rsr_state_root:snapshot.stateRoot,rsr_body_root:snapshot.bodyRoot,cell_state_root:cellState.root,vsr_scene_root:vsr.spatialEmbodimentSceneRoot(projection.scene),vsr_frame_root:projection.framePlan.frameRoot,vsr_pixel_root:projection.pixelRoot,...(cellState.assetStreaming?{asset_streaming_root:cellState.assetStreaming.root}:{}),...(assetBinding?{asset_binding_root:assetBinding.bindingRoot}:{}),...(assetBinding?.lifecycle?{asset_transition_root:assetBinding.lifecycle.lifecycleRoot}:{})};
+  const roots={kernel_state_root:batch.state_root,kernel_batch_root:batch.batch_root,binding_root:binding.binding_root,rsr_state_root:snapshot.stateRoot,rsr_body_root:snapshot.bodyRoot,...(snapshot.joints.length?{rsr_joint_root:snapshot.jointRoot}:{}),cell_state_root:cellState.root,vsr_scene_root:vsr.spatialEmbodimentSceneRoot(projection.scene),vsr_frame_root:projection.framePlan.frameRoot,vsr_pixel_root:projection.pixelRoot,...(cellState.assetStreaming?{asset_streaming_root:cellState.assetStreaming.root}:{}),...(assetBinding?{asset_binding_root:assetBinding.bindingRoot}:{}),...(assetBinding?.lifecycle?{asset_transition_root:assetBinding.lifecycle.lifecycleRoot}:{})};
   const base={format:'rncs.kernel-rsr-vsr-reality-cell.v0.1',version:REALITY_CELL_VERSION,roots};
   return {...base,binding,snapshot,cellState,projection,assetBinding,binding_root:rootHash(base)};
 }

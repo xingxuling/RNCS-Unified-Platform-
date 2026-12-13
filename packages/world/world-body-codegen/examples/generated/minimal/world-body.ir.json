@@ -209,7 +209,20 @@
     ],
     "coordinateSystem": "right-handed-y-up",
     "format": "taowind.world-body.physical-state.v0.1",
-    "positionUnit": "millimetre"
+    "positionUnit": "millimetre",
+    "worldSettings": {
+      "broadPhaseCellSize": 4000,
+      "contactPersistenceDistance": 12,
+      "floorY": -100000,
+      "gravityMmPerSecondSquared": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "maxSubsteps": 16,
+      "positionIterations": 4,
+      "velocityIterations": 6
+    }
   },
   "renderGraphs": [
     {
@@ -288,11 +301,11 @@
     "authorityStateRoot": "830bf41ed94bdb6b2e2e1d706d32300600afd72cbe423c02781498bc74b8221a",
     "bodyMapRoot": "57844bc75480c1fe717ed5b00a05c22cd9901e564c26508c2fcae1ac867956d7",
     "observerStateRoot": "fa66a0ff47ccd8f750b0eb62f00e7f0b073102f7409679119beb704c66b9fc40",
-    "physicalBodyRoot": "cfb0ee7220d3b3157d25e71c609b033221e00c3f12fc64a8886d21e9472b6407",
+    "physicalBodyRoot": "cb6266929c2dd9213c69f49aecb901b4cc7fb4a8fea6912311ad989900b2c887",
     "renderGraphSetRoot": "54814774dc560209a4259c437ccc4e45bdf181bb4331d3b280797d90b115db14",
     "temporalPresentationRoot": "bb0ae6c64e33d94f70dd3cf3658cfa5c43505d25c775848b4923d745ada5b2c8",
     "visualBodyRoot": "c4bd6c412e6c1786c68a77899aaa170736a98cae4e966e62b03fc546fb5a8847",
-    "worldBodyRoot": "72e39c0d4be74c2caafa386f61966900446687a4e7c9ab09c0cca5ab0cdae709",
+    "worldBodyRoot": "5207c91ac022f14ad3191281c88f8fd1b4032d85b3da88a9216d0a0f488502d9",
     "worldEventStateRoot": "55dc108d154f5583f039b47e7edd539fbfade95c949254980aed5e4aceea2828"
   },
   "temporalPresentationState": {

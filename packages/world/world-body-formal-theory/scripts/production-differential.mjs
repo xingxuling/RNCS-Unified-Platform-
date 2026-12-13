@@ -5,15 +5,20 @@ import {
   visualBindings,
 } from '../../world-body-codegen/examples/generated/minimal/vsr-bindings.generated.mjs';
 import { bindAuthoritativeFrame } from '../../world-body-codegen/examples/generated/minimal/temporal-network.generated.mjs';
-import { runWorldBodyProductionDifferential } from '../src/production-differential.mjs';
+import { createWorldBodyWebGpuFixture, runWorldBodyProductionDifferential } from '../src/production-differential.mjs';
 
-const report = runWorldBodyProductionDifferential({
+const input = {
   ir: minimalWorldBodyIR,
   rsrWorldConfig,
   applyWorldBodyVisualBindings,
   visualBindings,
   bindAuthoritativeFrame,
-});
+};
 
-process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
-if (report.status !== 'PASS') process.exitCode = 1;
+if (process.argv.includes('--webgpu-fixture')) {
+  process.stdout.write(`${JSON.stringify(createWorldBodyWebGpuFixture(input, 'entity:hero'))}\n`);
+} else {
+  const report = runWorldBodyProductionDifferential(input);
+  process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+  if (report.status !== 'PASS') process.exitCode = 1;
+}

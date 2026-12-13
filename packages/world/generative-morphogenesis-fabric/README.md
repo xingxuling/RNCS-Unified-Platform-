@@ -44,6 +44,8 @@ Downstream Projection Plan
 - 扩散引擎基于 DAG（有向无环图）构造 execution waves（执行波次），提供 worker hint、阻尼和有界迭代；
 - 可生成 URRF-2D、URRF-3D、RAGF-3D、UI、World 的 candidate projection plan。
 
+URRF-2D 候选可以通过 [`@taowind/gmf-urrf-2d-bridge`](../../integration/gmf-urrf-2d-bridge/README.md) 进入视口、预算和 Provider 执行流程，并返回 URRF 组合回执。
+
 ## 明确非目标
 
 - v0.1 不是通用自然语言理解模型；

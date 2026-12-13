@@ -2,9 +2,9 @@
   "format": "urrf.large-world-webgpu-report.v0.1",
   "world_id": "world:urrf-large-world-webgpu",
   "region_root": "6bd0becfa0843fd4d78a2878a51d1e136bee76f79c03cac63eca354aa3496b51",
-  "selection_root": "04950ee6b12793148465d5c6a289c8c6f601a887abc829aaeba7f313cd46ce64",
-  "scene_root": "c6407729d0e99557c43103fe76ed3d2f71b64097419bff6c2a80bc86662536fe",
-  "frame_root": "d98323e1541e8c43fa4553ec9415c49ee573c392322f2654e7e7bc66ff5da41b",
+  "selection_root": "08b7a068970f9fdec2fdd49bde1610257b6d30a7a75286e5fcbaa7939b8157c8",
+  "scene_root": "f9ab3c4bd929e439cbf040a5dad4c78ae7e9ca2ead2aa699241c885442bdc05a",
+  "frame_root": "89f6ad4a9701817e7d4557f3bfd857c34c825c1839fbfe5876d8b86defe083d6",
   "geometry_root": "161528f97b8c741bf6b8164f3fd084404e20aae609ae2789f49708ef5392f6f6",
   "material_root": "66b47f8a21b751a033aecdff4eb5f23e484f45a8e3c8ab4b4880001677d63a83",
   "environment_root": "101eb6648d6493a9c488cbec69883bfd90b19bae5e4734ac0f1c65fca36a5256",
@@ -57,5 +57,5 @@
     "authoritative": false
   },
   "notes": "The scene is a browser-consumable VSR spatial lowering of an RNCS active working set. The PNG is a deterministic CPU reference; browser WebGPU execution requires a secure-context host with navigator.gpu and is never inferred from this Node run.",
-  "report_root": "f1a360b017c0d7caddd6fc3ca5bd2bc3059334a345eb27df7b6fb79bea5b3845"
+  "report_root": "f9d4f53f305c9a945ac223f8df5e4c354334b416ea54ebda2d18c4ee6141cea8"
 }

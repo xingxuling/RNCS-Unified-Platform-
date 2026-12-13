@@ -24,6 +24,7 @@ export interface VSRSpatialParticleEmitterInput {
     speed: NumberRange;
     angle_degrees: NumberRange;
     gravity: NumberRange;
+    gravity_vector?: Vec3;
     drag: number;
   };
   curves: {size: NumericCurve; opacity: NumericCurve; color: ColorCurve};
@@ -137,6 +138,10 @@ function normalizeInput(input: VSRSpatialParticleEmitterInput): VSRSpatialPartic
   if (!Number.isSafeInteger(budget)) throw new Error('VSR spatial particle budget.max_particles must be an integer.');
   const curves = input.curves;
   if (!curves || typeof curves !== 'object') throw new Error('VSR spatial particle curves are required.');
+  const gravityVector = input.emitter.gravity_vector;
+  if (gravityVector !== undefined && (!Array.isArray(gravityVector) || gravityVector.length !== 3)) {
+    throw new Error('VSR spatial particle emitter.gravity_vector must contain three components.');
+  }
   return {
     ...input,
     emitter: {
@@ -148,6 +153,9 @@ function normalizeInput(input: VSRSpatialParticleEmitterInput): VSRSpatialPartic
       speed: range(input.emitter.speed, 'emitter.speed', 0),
       angle_degrees: range(input.emitter.angle_degrees, 'emitter.angle_degrees'),
       gravity: range(input.emitter.gravity, 'emitter.gravity', 0),
+      ...(gravityVector === undefined ? {} : {
+        gravity_vector: gravityVector.map((value, index) => number(value, `emitter.gravity_vector[${index}]`)) as Vec3
+      }),
       drag: number(input.emitter.drag, 'emitter.drag', 0, 1)
     },
     curves: {
@@ -302,10 +310,12 @@ export function lowerVsrParticleEmitterToSpatialScene(input: VSRSpatialParticleE
     const direction = particleDirection(normalized.emitter.shape, index, seed, normalized.emitter.angle_degrees, offset);
     const speed = lerp(normalized.emitter.speed[0], normalized.emitter.speed[1], random01(seed, index, 6));
     const gravity = lerp(normalized.emitter.gravity[0], normalized.emitter.gravity[1], random01(seed, index, 7));
+    const acceleration = normalized.emitter.gravity_vector ?? [0, -gravity, 0];
     const dragFactor = Math.exp(-normalized.emitter.drag * age);
     const travel = normalized.emitter.drag > EPS ? (1 - dragFactor) / normalized.emitter.drag : age;
-    const velocity: Vec3 = [direction[0] * speed * dragFactor, direction[1] * speed * dragFactor - gravity * age, direction[2] * speed * dragFactor];
-    const position: Vec3 = [origin[0] + offset[0] + direction[0] * speed * travel, origin[1] + offset[1] + direction[1] * speed * travel - gravity * age * age * 0.5, origin[2] + offset[2] + direction[2] * speed * travel];
+    const velocity = direction.map((value, axis) => value * speed * dragFactor + acceleration[axis]! * age) as Vec3;
+    const position = direction.map((value, axis) =>
+      origin[axis]! + offset[axis]! + value * speed * travel + acceleration[axis]! * age * age * 0.5) as Vec3;
     const normalizedAge = clamp(age / Math.max(EPS, lifetime), 0, 1);
     const size = Math.max(EPS, sampleNumeric(normalized.curves.size, normalizedAge) * sizeScale);
     const opacity = clamp(sampleNumeric(normalized.curves.opacity, normalizedAge), 0, 1);

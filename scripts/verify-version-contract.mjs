@@ -27,8 +27,18 @@ if (manifest.version !== rootPackage.version) {
   errors.push("release manifest version does not match package.json");
 }
 
+const modules = registry.modules ?? [];
+const moduleIds = new Set();
+for (const module of modules) {
+  if (moduleIds.has(module.id)) errors.push(`duplicate registry module ID ${module.id}`);
+  moduleIds.add(module.id);
+}
+
 let checkedModules = 0;
-for (const module of registry.modules ?? []) {
+for (const module of modules) {
+  for (const dependency of module.dependsOn ?? []) {
+    if (!moduleIds.has(dependency)) errors.push(`${module.id}: unknown registry dependency ${dependency}`);
+  }
   if (!module.path || (!module.path.startsWith("packages/") && !module.path.startsWith("apps/"))) {
     continue;
   }

@@ -109,15 +109,12 @@ func _launch_game() -> void:
 		_show_failure("GameWorld.tscn 实例化失败。")
 		return
 
-	if game.has_signal("initialization_progress"):
-		game.connect(
-			"initialization_progress",
-			Callable(self, "_on_initialization_progress")
-		)
-	if game.has_signal("world_ready"):
-		game.connect("world_ready", Callable(self, "_on_world_ready"))
-	if game.has_signal("world_failed"):
-		game.connect("world_failed", Callable(self, "_on_world_failed"))
+	for signal_name in ["initialization_progress", "world_ready", "world_failed"]:
+		if not game.has_signal(signal_name):
+			game.free()
+			_show_failure("GameWorld.tscn 缺少启动信号：%s" % signal_name)
+			return
+		game.connect(signal_name, Callable(self, "_on_" + signal_name))
 
 	_status_label.text = "正在创建出生区域……"
 	_progress_bar.value = 20.0

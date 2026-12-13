@@ -37,6 +37,44 @@ test('RSR reference fixture closes every executable theorem', async () => {
   assert.equal(bundle.receipts.find(receipt => receipt.theorem.id === 'RSR-T5.3').status, 'UNVERIFIED');
 });
 
+test('the RSR reference excludes worlds that require a physical joint solver', () => {
+  const input = structuredClone(minimalWorldBodyInput);
+  input.physicalBodyState.joints = [{id: 'joint:test', type: 'distance', bodyA: 'body:hero', bodyB: 'body:floor', restLength: 500}];
+  const ir = createWorldBodyIR(input);
+  assert.throws(() => worldBodyToRsrReferenceState(ir), {code: 'RSR_FORMAL_JOINT_SOLVER_UNSUPPORTED'});
+});
+
+test('the RSR reference reports character controllers outside its motion model', () => {
+  const input = structuredClone(minimalWorldBodyInput);
+  input.physicalBodyState.characters = [{id: 'character:test', bodyId: 'body:hero', walkSpeed: 3000, acceleration: 12000, jumpSpeed: 5000}];
+  assert.throws(() => worldBodyToRsrReferenceState(createWorldBodyIR(input)), {code: 'RSR_FORMAL_CHARACTER_SOLVER_UNSUPPORTED'});
+});
+
+test('the RSR reference excludes explicit dynamics outside its free-motion step', () => {
+  const input = structuredClone(minimalWorldBodyInput);
+  input.physicalBodyState.bodies.find(body => body.id === 'body:hero').linearDampingQ = 500_000;
+  assert.throws(() => worldBodyToRsrReferenceState(createWorldBodyIR(input)), {code: 'RSR_FORMAL_BODY_SETTINGS_UNSUPPORTED'});
+});
+
+test('the RSR reference retains explicit zero gravity and rejects nonzero gravity', () => {
+  assert.deepEqual(worldBodyToRsrReferenceState(minimalWorldBodyIR).worldSettings, minimalWorldBodyIR.physicalBodyState.worldSettings);
+  const input = structuredClone(minimalWorldBodyInput);
+  input.physicalBodyState.worldSettings.gravityMmPerSecondSquared.y = -9810;
+  assert.throws(() => worldBodyToRsrReferenceState(createWorldBodyIR(input)), {code: 'RSR_FORMAL_WORLD_GRAVITY_UNSUPPORTED'});
+});
+
+test('reference impulse uses exact RSR mass and rounds signed half steps consistently', () => {
+  const input = structuredClone(minimalWorldBodyInput);
+  const hero = input.physicalBodyState.bodies.find(body => body.id === 'body:hero');
+  hero.massGrams = 2;
+  hero.massQ = 1600;
+  const state = worldBodyToRsrReferenceState(createWorldBodyIR(input));
+  const after = rsrReferenceStep(state, [{id: 'command:test-impulse', kind: 'apply-impulse', bodyId: hero.id,
+    tick: state.tick + 1, sequence: 0, impulseGramMmPerSecond: {x: 4, y: -4, z: 0}}]);
+  const velocity = after.bodies.find(body => body.id === hero.id).linearVelocityMmPerSecond;
+  assert.deepEqual(velocity, {x: 1003, y: -2, z: 0});
+});
+
 test('fixed-step replay is deterministic and static body is unchanged', () => {
   const state = worldBodyToRsrReferenceState(minimalWorldBodyIR);
   const first = rsrReferenceStep(state, []);

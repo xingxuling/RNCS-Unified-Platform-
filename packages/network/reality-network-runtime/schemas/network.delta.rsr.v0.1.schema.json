@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://taowind.dev/schemas/network.delta.rsr.v0.1.schema.json",
+  "title": "network.delta.rsr.v0.1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format", "protocol", "sessionId", "tick", "worldId", "stepHz", "fullSnapshot", "stateRoot",
+    "previousRoot", "serverReceiptRoot", "rsrAuthorityProtocol", "rsrDelta", "deltaRoot"
+  ],
+  "properties": {
+    "format": { "const": "network.delta.rsr.v0.1" },
+    "protocol": { "const": "rncs.network-runtime.v0.2" },
+    "sessionId": { "type": "string", "minLength": 1 },
+    "tick": { "$ref": "#/$defs/tick" },
+    "worldId": { "type": "string", "minLength": 1 },
+    "stepHz": { "type": "integer", "minimum": 1 },
+    "fullSnapshot": { "const": false },
+    "stateRoot": { "$ref": "#/$defs/spatialRoot" },
+    "previousRoot": { "$ref": "#/$defs/spatialRoot" },
+    "serverReceiptRoot": { "$ref": "#/$defs/networkRoot" },
+    "rsrAuthorityProtocol": { "const": "rsr.authoritative-state.v0.7" },
+    "rsrDelta": {
+      "type": "object",
+      "required": [
+        "format", "protocol", "worldId", "fromTick", "toTick", "baseStateRoot", "targetStateRoot",
+        "changedBodies", "removedBodyIds", "characters", "joints", "listeners", "contacts", "events",
+        "diagnostics", "materials", "reality", "roots", "deltaRoot"
+      ],
+      "properties": {
+        "format": { "const": "rsr.authoritative-state-delta.v0.7" },
+        "protocol": { "const": "rsr.authoritative-state.v0.7" },
+        "worldId": { "type": "string", "minLength": 1 },
+        "fromTick": { "$ref": "#/$defs/tick" },
+        "toTick": { "$ref": "#/$defs/tick" },
+        "baseStateRoot": { "$ref": "#/$defs/spatialRoot" },
+        "targetStateRoot": { "$ref": "#/$defs/spatialRoot" },
+        "changedBodies": { "type": "array" },
+        "removedBodyIds": { "type": "array", "items": { "type": "string" } },
+        "characters": { "type": "array" },
+        "joints": { "type": "array" },
+        "listeners": { "type": "array" },
+        "contacts": { "type": "array" },
+        "events": { "type": "array" },
+        "diagnostics": { "type": "object" },
+        "materials": { "type": "array" },
+        "reality": { "type": "object" },
+        "roots": { "type": "object" },
+        "deltaRoot": { "$ref": "#/$defs/spatialRoot" }
+      }
+    },
+    "deltaRoot": { "$ref": "#/$defs/networkRoot" }
+  },
+  "$defs": {
+    "tick": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+    "spatialRoot": { "type": "string", "pattern": "^fnv1a64:[0-9a-f]{16}$" },
+    "networkRoot": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+  }
+}
