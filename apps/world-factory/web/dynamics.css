@@ -1,0 +1,19 @@
+#dyn-dialog{width:min(930px,95vw);max-height:90dvh;padding:0;background:#172d2ef8;border-color:#c9b88680;color:#eaf1e9}
+#dyn-dialog .dyn-heading{height:auto;padding:16px 24px;background:#203837;border-bottom:1px solid #859d8b55}
+.dyn-heading p{margin:0 0 4px;font-size:11px;color:#a4c6b9}.dyn-heading h2{margin:0;font:500 28px "STKaiti","KaiTi","SimSun",serif;letter-spacing:.1em}
+.dyn-grid{display:grid;grid-template-columns:1fr 1.04fr;gap:22px;padding:8px 24px 18px}.dyn-grid section+section{border-left:1px solid #91a59c40;padding-left:19px}
+.dyn-grid h3{font-size:14px;font-weight:650;color:#f2d79e;margin:15px 0 7px;letter-spacing:.1em}
+.dyn-grid p,.dyn-grid li,.dyn-grid summary,.dyn-grid table{font-size:12px;line-height:1.55}.dyn-grid p{margin:6px 0;color:#cbd9d4}
+.dyn-grid table{width:100%;border-collapse:collapse}.dyn-grid th{color:#9eb9ad;font-weight:500}.dyn-grid td,.dyn-grid th{text-align:left;padding:3px 5px;border-bottom:1px solid #8aa69530}
+.dyn-selects{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.dyn-selects label{min-width:0;color:#cedcd1;margin:1px 0 7px}
+.dyn-selects input,.dyn-selects select{padding:5px 6px;height:32px;color:#edf4e9;background:#14272a}
+.dyn-commands{display:flex;gap:6px;flex-wrap:wrap}#dyn-dialog button{border:1px solid #91ab9a80;border-radius:4px;color:#ecf2e8;background:#253d3c;padding:5px 10px;font-size:12px}
+#dyn-dialog button:hover{background:#405c50}#dyn-dialog button.dyn-primary{margin-top:7px;background:#d7bd88;color:#1c302d;font-weight:600}
+#dyn-guard{margin:5px 0 3px;color:#c8d9cc}#dyn-guard summary{cursor:pointer}
+.dyn-grid ul,.dyn-grid ol{padding:0;margin:0;list-style:none;max-height:150px;overflow:auto;scrollbar-width:thin}.dyn-grid li{border-bottom:1px solid #8aa69530;padding:4px 0}
+.dyn-grid li b,.dyn-grid li span,.dyn-grid li small{display:block;font-weight:400}.dyn-grid li span,.dyn-grid li small{color:#b3c7bc;font-size:11px;overflow-wrap:anywhere}
+#dyn-ledger time{float:right;font:10px Consolas,monospace;color:#b3d9ce}#dyn-proof{font:10px/1.5 Consolas,"Microsoft YaHei",sans-serif;color:#99b6a9;overflow-wrap:anywhere}
+#dyn-feedback{min-height:1.5em;color:#f1d89a}#dynamics-open[hidden]{display:none}
+#stock-place{position:fixed;z-index:3;left:4vw;bottom:17vh;display:grid;gap:.35em;max-width:17rem;padding:.75rem .95rem;color:#fff4d6;background:rgba(23,41,42,.88);border-left:2px solid #d7bd83;font-size:.84rem}
+#stock-place[hidden],#stock-place [role=status]:empty{display:none}#stock-place strong{font-size:1rem}#stock-place button{text-align:left;color:#fff6dd;background:#365250;border:1px solid #83978b;border-radius:.25rem;padding:.38rem .5rem}#stock-place button:disabled{opacity:.67}
+@media(max-width:740px){.shell>header{padding-inline:2vw;gap:4px}.shell>header nav{gap:3px;flex-wrap:wrap;justify-content:flex-end}.shell>header nav button{padding:5px;font-size:11px}.shell>header nav kbd{display:none}.dyn-grid{grid-template-columns:1fr;padding:5px 14px 15px;gap:0}.dyn-grid section+section{border:0;padding:0}.dyn-grid ul,.dyn-grid ol{max-height:125px}#dyn-dialog .dyn-heading{padding:10px 14px}}

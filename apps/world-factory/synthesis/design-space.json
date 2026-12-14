@@ -1,0 +1,22 @@
+{
+  "world": {
+    "name": "潮汐玻璃工坊",
+    "seed": 629341,
+    "palette": "cultivation",
+    "appearance": {"skyTint": [0.8, 1.03, 1.09], "groundTint": [0.83, 1.04, 0.96], "haze": 0.53, "structureMix": 0.4},
+    "goals": {
+      "transport": [0.5625, 0.982, 0.25, -0.25],
+      "cooperation": {"participants": 2, "synchrony": 0.8, "propagation": 0.4, "persistence": 0.7},
+      "landscape": {"relief": 0.55, "vegetation": 0.62, "settlement": 0.7}
+    }
+  },
+  "goal": {
+    "resources": ["砂", "潮核", "镜片", "透晶"],
+    "initial": [1, 1, 0, 0],
+    "target": [0, 0, 1, 1],
+    "experience": {"participants": 2, "minSteps": 2, "maxSteps": 4, "minJointSteps": 1, "maxArity": 2, "synchrony": 0.8, "propagation": 0.4, "persistence": 0.7},
+    "blockedTransfers": [],
+    "maxCost": 8,
+    "maxSearch": 300000
+  }
+}

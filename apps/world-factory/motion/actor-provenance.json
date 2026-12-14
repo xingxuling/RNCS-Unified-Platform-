@@ -1,0 +1,85 @@
+{
+  "profiles": [
+    {
+      "profile": "weaver",
+      "source": "Kimono_Female.glb",
+      "glbSha256": "3e251754d6858feb611cecc8265a6a31840ac0a2b30a7265a81aab766d0bdc5c",
+      "sourceTriangles": 9226,
+      "triangles": 7366,
+      "vertices": 3556,
+      "rigJoints": 23,
+      "clusterCellMetres": 0.027,
+      "clips": {
+        "idle": {
+          "source": "CharacterArmature|Idle",
+          "sourceDurationSeconds": 4.166666507720947,
+          "sampleCount": 8,
+          "maxMarkerTravelMetres": 0.0715743454234364,
+          "yRange": [
+            -4.8600699154474694e-05,
+            1.8188604325695112
+          ],
+          "peakQuantizationError": 6.1033440171942566e-05
+        },
+        "walk": {
+          "source": "CharacterArmature|Walk",
+          "sourceDurationSeconds": 1.25,
+          "sampleCount": 8,
+          "maxMarkerTravelMetres": 0.8978086771377819,
+          "yRange": [
+            0.001298082753654786,
+            1.8145493706316589
+          ],
+          "peakQuantizationError": 6.1033839985014104e-05
+        }
+      },
+      "archiveMember": "Ultimate Animated Character Pack - Nov 2019/FBX/Kimono_Female.fbx",
+      "fbxBytes": 1688812,
+      "fbxSha256": "39fa041f5af9497624a7b182b4bcdc33a6d9f29251d959c7c52d66639f65cf97"
+    },
+    {
+      "profile": "surveyor",
+      "source": "BlueSoldier_Male.glb",
+      "glbSha256": "96631c7e3446ab12e524227c1bd81bfc5e0a98cd9bab889393c62b4f0bd8794b",
+      "sourceTriangles": 2994,
+      "triangles": 2491,
+      "vertices": 1418,
+      "rigJoints": 23,
+      "clusterCellMetres": 0.028,
+      "clips": {
+        "idle": {
+          "source": "CharacterArmature|Idle",
+          "sourceDurationSeconds": 4.166666507720947,
+          "sampleCount": 8,
+          "maxMarkerTravelMetres": 0.07046195757395143,
+          "yRange": [
+            0.0003217380535624298,
+            1.8172372813347797
+          ],
+          "peakQuantizationError": 6.1033784257924495e-05
+        },
+        "walk": {
+          "source": "CharacterArmature|Walk",
+          "sourceDurationSeconds": 1.25,
+          "sampleCount": 8,
+          "maxMarkerTravelMetres": 0.8779474225810975,
+          "yRange": [
+            0.0012803776159854752,
+            1.8164496762940259
+          ],
+          "peakQuantizationError": 6.103456344427882e-05
+        }
+      },
+      "archiveMember": "Ultimate Animated Character Pack - Nov 2019/FBX/BlueSoldier_Male.fbx",
+      "fbxBytes": 1512172,
+      "fbxSha256": "d14b51248f3791e97e67973d95ef11f761f2e6f7ad7e8794bf8b3d74c8576a41"
+    }
+  ],
+  "bundleBytes": 757317,
+  "sha256": "50f20bd994757a3689cb2b1f09636edcccfb6bfa2fdf3922ddba92287376c937",
+  "pack": "Quaternius, Ultimate Animated Character Pack, November 2019",
+  "source": "https://quaternius.com/packs/ultimatedanimatedcharacter",
+  "license": "CC0",
+  "converter": "FBX2glTF 0.9.7, bake24 FBX animation; FBX/mesh/23-bone rig and artist authored idle and walk donated, palette/bake/runtime local",
+  "converterWarning": "Blender CLI could not initialize in this session (Windows status 0xC0000022); shipped atlases are computed from the actual FBX2glTF output and NumPy skin evaluation."
+}

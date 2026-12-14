@@ -1,0 +1,13 @@
+{
+  "resources": ["矿石","粗盐","晶带","透镜","光束"],
+  "initial": [2,1,2,0,0],
+  "target": [0,0,1,0,4],
+  "links": [
+    {"from":"矿石","to":"粗盐","cost":1,"action":"结晶"},
+    {"from":"矿石","to":"透镜","cost":3,"action":"成形"},
+    {"from":"矿石","to":"光束","cost":2,"action":"成形"},
+    {"from":"粗盐","to":"光束","cost":0,"action":"成形"},
+    {"from":"晶带","to":"透镜","cost":1,"action":"切片"},
+    {"from":"透镜","to":"光束","cost":3,"action":"成形"}
+  ]
+}

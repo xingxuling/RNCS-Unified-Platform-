@@ -38,6 +38,10 @@ npm run health
 
 Android 工程：`apps/aether-earth-android`。当前交付环境没有 Android SDK/Gradle，因此只交付已静态验证源码，不伪造 APK。
 
+## RNCS 多人世界工坊
+
+世界工坊 0.5.0 将世界规格编译为可独立开房、游玩和恢复的世界目录。从[世界工坊源码](apps/world-factory/README.md)进入命令行和 Windows 构建。
+
 ---
 
 # RNCS + Aetherworld Unified v0.19.6-alpha.1

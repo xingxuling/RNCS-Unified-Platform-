@@ -1,0 +1,7 @@
+{
+  "sourceZip": "sources\\RNCS-Unified-Platform--main-95 (1)(2).zip",
+  "member": "RNCS-Unified-Platform--main-95/packages/control/rncs-durable-store/src/index.mjs",
+  "archiveComment": "4cbbeae5fc5e4bad5c7b4fef6621bc3cfe6eb6f1",
+  "sha256": "0595d340238b9bcdc5c0ff7d98c8ac46bed559b16669555fa323813dadc93f31",
+  "use": "Authoritative room snapshots, atomic rename, validation, recovery"
+}

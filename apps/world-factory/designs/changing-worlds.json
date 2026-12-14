@@ -1,0 +1,578 @@
+{
+  "template": {
+    "name": "洄川庭",
+    "seed": 4717,
+    "palette": "cultivation",
+    "appearance": {
+      "skyTint": [
+        1.03,
+        0.96,
+        0.91
+      ],
+      "groundTint": [
+        0.83,
+        1.04,
+        0.88
+      ],
+      "haze": 0.49,
+      "structureMix": 0.12
+    },
+    "goals": {
+      "transport": [
+        0.6,
+        0.975,
+        0.5,
+        0
+      ],
+      "cooperation": {
+        "participants": 2,
+        "synchrony": 0,
+        "propagation": 1,
+        "persistence": 0.8
+      },
+      "landscape": {
+        "relief": 0.31,
+        "vegetation": 0.38,
+        "settlement": 0.92
+      },
+      "production": {
+        "resources": [
+          "河砂",
+          "滤层",
+          "净水",
+          "储液"
+        ],
+        "initial": [
+          4,
+          0,
+          0,
+          0
+        ],
+        "target": [
+          0,
+          0,
+          1,
+          3
+        ],
+        "links": [
+          {
+            "from": "河砂",
+            "to": "滤层",
+            "cost": 1,
+            "action": "筛选"
+          },
+          {
+            "from": "滤层",
+            "to": "净水",
+            "cost": 2,
+            "action": "沉降"
+          },
+          {
+            "from": "净水",
+            "to": "储液",
+            "cost": 1,
+            "action": "收存"
+          },
+          {
+            "from": "河砂",
+            "to": "储液",
+            "cost": 7,
+            "action": "直接提取"
+          }
+        ]
+      },
+      "dynamics": {
+        "stocks": [
+          {
+            "id": "spring",
+            "capacity": 14,
+            "initial": 8
+          },
+          {
+            "id": "canal",
+            "capacity": 14,
+            "initial": 0
+          },
+          {
+            "id": "store",
+            "capacity": 12,
+            "initial": 5
+          },
+          {
+            "id": "basin",
+            "capacity": 12,
+            "initial": 3
+          },
+          {
+            "id": "nursery",
+            "capacity": 10,
+            "initial": 0
+          }
+        ],
+        "probes": [
+          {
+            "kind": "delivery",
+            "from": "spring",
+            "to": "canal",
+            "units": 5,
+            "ticks": 5
+          }
+        ],
+        "schedules": [
+          {
+            "from": "nursery",
+            "to": "store",
+            "units": 1,
+            "every": 9,
+            "phase": 0,
+            "start": 9,
+            "end": 90
+          }
+        ],
+        "agents": [
+          {
+            "id": "keeper",
+            "home": "nursery",
+            "need": 4,
+            "every": 3,
+            "sense": [
+              "basin",
+              "store"
+            ]
+          }
+        ],
+        "actions": {
+          "maxUnits": 2,
+          "maxRules": 8
+        },
+        "maxResidual": 0.03
+      }
+    }
+  },
+  "dimensions": [
+    {
+      "path": "goals.dynamics",
+      "values": [
+        {
+          "stocks": [
+            {
+              "id": "spring",
+              "capacity": 14,
+              "initial": 8
+            },
+            {
+              "id": "canal",
+              "capacity": 14,
+              "initial": 0
+            },
+            {
+              "id": "store",
+              "capacity": 12,
+              "initial": 5
+            },
+            {
+              "id": "basin",
+              "capacity": 12,
+              "initial": 3
+            },
+            {
+              "id": "nursery",
+              "capacity": 10,
+              "initial": 0
+            }
+          ],
+          "probes": [
+            {
+              "kind": "delivery",
+              "from": "spring",
+              "to": "canal",
+              "units": 5,
+              "ticks": 5
+            }
+          ],
+          "schedules": [
+            {
+              "from": "nursery",
+              "to": "store",
+              "units": 1,
+              "every": 9,
+              "phase": 0,
+              "start": 9,
+              "end": 90
+            }
+          ],
+          "agents": [
+            {
+              "id": "keeper",
+              "home": "nursery",
+              "need": 4,
+              "every": 3,
+              "sense": [
+                "basin",
+                "store"
+              ]
+            }
+          ],
+          "actions": {
+            "maxUnits": 2,
+            "maxRules": 8
+          },
+          "maxResidual": 0.03
+        },
+        {
+          "stocks": [
+            {
+              "id": "hot",
+              "capacity": 16,
+              "initial": 9
+            },
+            {
+              "id": "cold",
+              "capacity": 16,
+              "initial": 0
+            },
+            {
+              "id": "well",
+              "capacity": 12,
+              "initial": 6
+            },
+            {
+              "id": "vault",
+              "capacity": 12,
+              "initial": 1
+            },
+            {
+              "id": "relay",
+              "capacity": 10,
+              "initial": 0
+            }
+          ],
+          "probes": [
+            {
+              "kind": "cycle",
+              "from": "hot",
+              "to": "cold",
+              "amplitude": 5,
+              "period": 10
+            }
+          ],
+          "schedules": [
+            {
+              "from": "relay",
+              "to": "vault",
+              "units": 1,
+              "every": 7,
+              "phase": 3,
+              "start": 2,
+              "end": 100
+            }
+          ],
+          "agents": [
+            {
+              "id": "listener",
+              "home": "relay",
+              "need": 4,
+              "every": 2,
+              "sense": [
+                "well",
+                "vault"
+              ]
+            }
+          ],
+          "actions": {
+            "maxUnits": 2,
+            "maxRules": 8
+          },
+          "maxResidual": 0.03
+        },
+        {
+          "stocks": [
+            {
+              "id": "spring",
+              "capacity": 14,
+              "initial": 8
+            },
+            {
+              "id": "canal",
+              "capacity": 14,
+              "initial": 0
+            },
+            {
+              "id": "store",
+              "capacity": 12,
+              "initial": 5
+            },
+            {
+              "id": "basin",
+              "capacity": 12,
+              "initial": 3
+            },
+            {
+              "id": "nursery",
+              "capacity": 10,
+              "initial": 0
+            }
+          ],
+          "probes": [
+            {
+              "kind": "delivery",
+              "from": "spring",
+              "to": "canal",
+              "units": 4,
+              "ticks": 4
+            }
+          ],
+          "schedules": [
+            {
+              "from": "nursery",
+              "to": "store",
+              "units": 1,
+              "every": 9,
+              "phase": 0,
+              "start": 9,
+              "end": 90
+            }
+          ],
+          "agents": [
+            {
+              "id": "keeper",
+              "home": "nursery",
+              "need": 4,
+              "every": 3,
+              "sense": [
+                "basin",
+                "store"
+              ]
+            }
+          ],
+          "actions": {
+            "maxUnits": 2,
+            "maxRules": 8
+          },
+          "maxResidual": 0.03
+        },
+        {
+          "stocks": [
+            {
+              "id": "spring",
+              "capacity": 14,
+              "initial": 8
+            },
+            {
+              "id": "canal",
+              "capacity": 14,
+              "initial": 0
+            },
+            {
+              "id": "store",
+              "capacity": 12,
+              "initial": 5
+            },
+            {
+              "id": "basin",
+              "capacity": 12,
+              "initial": 3
+            },
+            {
+              "id": "nursery",
+              "capacity": 10,
+              "initial": 0
+            }
+          ],
+          "probes": [
+            {
+              "kind": "delivery",
+              "from": "spring",
+              "to": "canal",
+              "units": 6,
+              "ticks": 6
+            }
+          ],
+          "schedules": [
+            {
+              "from": "nursery",
+              "to": "store",
+              "units": 1,
+              "every": 9,
+              "phase": 0,
+              "start": 9,
+              "end": 90
+            }
+          ],
+          "agents": [
+            {
+              "id": "keeper",
+              "home": "nursery",
+              "need": 4,
+              "every": 3,
+              "sense": [
+                "basin",
+                "store"
+              ]
+            }
+          ],
+          "actions": {
+            "maxUnits": 2,
+            "maxRules": 8
+          },
+          "maxResidual": 0.03
+        },
+        {
+          "stocks": [
+            {
+              "id": "hot",
+              "capacity": 16,
+              "initial": 9
+            },
+            {
+              "id": "cold",
+              "capacity": 16,
+              "initial": 0
+            },
+            {
+              "id": "well",
+              "capacity": 12,
+              "initial": 6
+            },
+            {
+              "id": "vault",
+              "capacity": 12,
+              "initial": 1
+            },
+            {
+              "id": "relay",
+              "capacity": 10,
+              "initial": 0
+            }
+          ],
+          "probes": [
+            {
+              "kind": "cycle",
+              "from": "hot",
+              "to": "cold",
+              "amplitude": 4,
+              "period": 8
+            }
+          ],
+          "schedules": [
+            {
+              "from": "relay",
+              "to": "vault",
+              "units": 1,
+              "every": 7,
+              "phase": 3,
+              "start": 2,
+              "end": 100
+            }
+          ],
+          "agents": [
+            {
+              "id": "listener",
+              "home": "relay",
+              "need": 4,
+              "every": 2,
+              "sense": [
+                "well",
+                "vault"
+              ]
+            }
+          ],
+          "actions": {
+            "maxUnits": 2,
+            "maxRules": 8
+          },
+          "maxResidual": 0.03
+        },
+        {
+          "stocks": [
+            {
+              "id": "hot",
+              "capacity": 16,
+              "initial": 9
+            },
+            {
+              "id": "cold",
+              "capacity": 16,
+              "initial": 0
+            },
+            {
+              "id": "well",
+              "capacity": 12,
+              "initial": 6
+            },
+            {
+              "id": "vault",
+              "capacity": 12,
+              "initial": 1
+            },
+            {
+              "id": "relay",
+              "capacity": 10,
+              "initial": 0
+            }
+          ],
+          "probes": [
+            {
+              "kind": "cycle",
+              "from": "hot",
+              "to": "cold",
+              "amplitude": 6,
+              "period": 12
+            }
+          ],
+          "schedules": [
+            {
+              "from": "relay",
+              "to": "vault",
+              "units": 1,
+              "every": 7,
+              "phase": 3,
+              "start": 2,
+              "end": 100
+            }
+          ],
+          "agents": [
+            {
+              "id": "listener",
+              "home": "relay",
+              "need": 4,
+              "every": 2,
+              "sense": [
+                "well",
+                "vault"
+              ]
+            }
+          ],
+          "actions": {
+            "maxUnits": 2,
+            "maxRules": 8
+          },
+          "maxResidual": 0.03
+        }
+      ]
+    },
+    {
+      "path": "goals.transport.0",
+      "values": [
+        0.25,
+        0.5,
+        0.75
+      ]
+    },
+    {
+      "path": "goals.cooperation.propagation",
+      "values": [
+        0.15,
+        0.4,
+        0.8
+      ]
+    },
+    {
+      "path": "palette",
+      "values": [
+        "cultivation",
+        "orbital"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "name": "镜澜双潮",
+  "seed": 4717,
+  "palette": "cultivation",
+  "goals": {
+    "transport": [0.375, 0.99, 0, 0],
+    "cooperation": {"participants": 2, "synchrony": 1, "propagation": 0, "persistence": 0.6},
+    "landscape": {"relief": 0.56, "vegetation": 0.75, "settlement": 0.6}
+  }
+}
