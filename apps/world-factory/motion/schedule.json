@@ -1,0 +1,281 @@
+{
+  "schema": "rncs.cyclic-pose-fit/1",
+  "rmsBudget": 0.006,
+  "peakBudget": 0.065,
+  "trainingMargin": 0.85,
+  "degreesOfFreedom": "Fixed start at phase 0, candidate knots on 32 equal slots, 64 uniformly spaced training phases, donor topology fixed, piecewise linear interpolation.",
+  "clips": [
+    {
+      "profile": "weaver",
+      "motion": "idle",
+      "donorSHA256": "3e251754d6858feb611cecc8265a6a31840ac0a2b30a7265a81aab766d0bdc5c",
+      "vertexCount": 3556,
+      "gridSlots": 32,
+      "knots": [
+        0.0,
+        0.46875,
+        0.65625
+      ],
+      "trainingByCount": [
+        {
+          "samples": 1,
+          "bestRmsSubjectToPeak": null
+        },
+        {
+          "samples": 2,
+          "bestRmsSubjectToPeak": 0.005949958860745697
+        },
+        {
+          "samples": 3,
+          "bestRmsSubjectToPeak": 0.003063344286280169
+        }
+      ],
+      "heldOutPhases": 64,
+      "heldOut": {
+        "rmsMetres": 0.0030633917603223714,
+        "maxMetres": 0.00973361916428553,
+        "p95Metres": 0.0053205294650883325
+      },
+      "uniformEightBlended": {
+        "rmsMetres": 0.0008136246477029507,
+        "maxMetres": 0.004022037056364137,
+        "p95Metres": 0.0017693921325438642
+      },
+      "uniformEightStepped": {
+        "rmsMetres": 0.008916496789909462,
+        "maxMetres": 0.024809120563048532
+      },
+      "heldOutInBudget": true
+    },
+    {
+      "profile": "weaver",
+      "motion": "walk",
+      "donorSHA256": "3e251754d6858feb611cecc8265a6a31840ac0a2b30a7265a81aab766d0bdc5c",
+      "vertexCount": 3556,
+      "gridSlots": 32,
+      "knots": [
+        0.0,
+        0.0625,
+        0.125,
+        0.21875,
+        0.3125,
+        0.40625,
+        0.5,
+        0.59375,
+        0.65625,
+        0.75,
+        0.8125,
+        0.90625
+      ],
+      "trainingByCount": [
+        {
+          "samples": 1,
+          "bestRmsSubjectToPeak": null
+        },
+        {
+          "samples": 2,
+          "bestRmsSubjectToPeak": null
+        },
+        {
+          "samples": 3,
+          "bestRmsSubjectToPeak": null
+        },
+        {
+          "samples": 4,
+          "bestRmsSubjectToPeak": null
+        },
+        {
+          "samples": 5,
+          "bestRmsSubjectToPeak": null
+        },
+        {
+          "samples": 6,
+          "bestRmsSubjectToPeak": null
+        },
+        {
+          "samples": 7,
+          "bestRmsSubjectToPeak": null
+        },
+        {
+          "samples": 8,
+          "bestRmsSubjectToPeak": 0.009230753611773237
+        },
+        {
+          "samples": 9,
+          "bestRmsSubjectToPeak": 0.007499001084055054
+        },
+        {
+          "samples": 10,
+          "bestRmsSubjectToPeak": 0.0061590256584640015
+        },
+        {
+          "samples": 11,
+          "bestRmsSubjectToPeak": 0.00519130808517416
+        },
+        {
+          "samples": 12,
+          "bestRmsSubjectToPeak": 0.004366429793910604
+        }
+      ],
+      "heldOutPhases": 64,
+      "heldOut": {
+        "rmsMetres": 0.004365795350788151,
+        "maxMetres": 0.028239608375451905,
+        "p95Metres": 0.007584566789880215
+      },
+      "uniformEightBlended": {
+        "rmsMetres": 0.0094686299816159,
+        "maxMetres": 0.07455222836614767,
+        "p95Metres": 0.017689529773522693
+      },
+      "uniformEightStepped": {
+        "rmsMetres": 0.05283705392440537,
+        "maxMetres": 0.3960057644304088
+      },
+      "heldOutInBudget": true
+    },
+    {
+      "profile": "surveyor",
+      "motion": "idle",
+      "donorSHA256": "96631c7e3446ab12e524227c1bd81bfc5e0a98cd9bab889393c62b4f0bd8794b",
+      "vertexCount": 1418,
+      "gridSlots": 32,
+      "knots": [
+        0.0,
+        0.4375,
+        0.65625
+      ],
+      "trainingByCount": [
+        {
+          "samples": 1,
+          "bestRmsSubjectToPeak": null
+        },
+        {
+          "samples": 2,
+          "bestRmsSubjectToPeak": 0.005889973675821994
+        },
+        {
+          "samples": 3,
+          "bestRmsSubjectToPeak": 0.003164083848177196
+        }
+      ],
+      "heldOutPhases": 64,
+      "heldOut": {
+        "rmsMetres": 0.0031640960155776545,
+        "maxMetres": 0.009002727771027938,
+        "p95Metres": 0.005825002257819527
+      },
+      "uniformEightBlended": {
+        "rmsMetres": 0.0007625074333660806,
+        "maxMetres": 0.0040588163791172496,
+        "p95Metres": 0.001529259750950815
+      },
+      "uniformEightStepped": {
+        "rmsMetres": 0.008025630725993048,
+        "maxMetres": 0.024263758521872226
+      },
+      "heldOutInBudget": true
+    },
+    {
+      "profile": "surveyor",
+      "motion": "walk",
+      "donorSHA256": "96631c7e3446ab12e524227c1bd81bfc5e0a98cd9bab889393c62b4f0bd8794b",
+      "vertexCount": 1418,
+      "gridSlots": 32,
+      "knots": [
+        0.0,
+        0.0625,
+        0.125,
+        0.21875,
+        0.3125,
+        0.40625,
+        0.5,
+        0.59375,
+        0.65625,
+        0.75,
+        0.8125,
+        0.875,
+        0.9375
+      ],
+      "trainingByCount": [
+        {
+          "samples": 1,
+          "bestRmsSubjectToPeak": null
+        },
+        {
+          "samples": 2,
+          "bestRmsSubjectToPeak": null
+        },
+        {
+          "samples": 3,
+          "bestRmsSubjectToPeak": null
+        },
+        {
+          "samples": 4,
+          "bestRmsSubjectToPeak": null
+        },
+        {
+          "samples": 5,
+          "bestRmsSubjectToPeak": null
+        },
+        {
+          "samples": 6,
+          "bestRmsSubjectToPeak": null
+        },
+        {
+          "samples": 7,
+          "bestRmsSubjectToPeak": 0.016722325419202263
+        },
+        {
+          "samples": 8,
+          "bestRmsSubjectToPeak": 0.010844833690677402
+        },
+        {
+          "samples": 9,
+          "bestRmsSubjectToPeak": 0.008885803772102541
+        },
+        {
+          "samples": 10,
+          "bestRmsSubjectToPeak": 0.0075790267278491395
+        },
+        {
+          "samples": 11,
+          "bestRmsSubjectToPeak": 0.0061992720132339075
+        },
+        {
+          "samples": 12,
+          "bestRmsSubjectToPeak": 0.005274204842997443
+        },
+        {
+          "samples": 13,
+          "bestRmsSubjectToPeak": 0.004706778614866224
+        }
+      ],
+      "heldOutPhases": 64,
+      "heldOut": {
+        "rmsMetres": 0.004715957068646657,
+        "maxMetres": 0.027366155950941776,
+        "p95Metres": 0.00956518950739271
+      },
+      "uniformEightBlended": {
+        "rmsMetres": 0.01144473509825459,
+        "maxMetres": 0.07270035597079971,
+        "p95Metres": 0.02307415026090745
+      },
+      "uniformEightStepped": {
+        "rmsMetres": 0.06645110523414649,
+        "maxMetres": 0.38723723978010277
+      },
+      "heldOutInBudget": true
+    }
+  ],
+  "allHeldOutInBudget": true,
+  "generatorDependencies": {
+    "numpy": "2.4.2",
+    "python": "3.11.6",
+    "scipy": "1.17.0"
+  },
+  "generationSeconds": 8.641273599932902,
+  "bundleBytes": 731861,
+  "bundleSHA256": "69f2d5ed7b700da177c91b58ee6b03a87ee72d63b5f7c7f4f606f1fd105d942b"
+}

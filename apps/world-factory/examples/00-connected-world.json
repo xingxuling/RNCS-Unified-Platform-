@@ -1,0 +1,157 @@
+{
+  "name": "沿岸换流学舍",
+  "seed": 4106,
+  "palette": "cultivation",
+  "appearance": {
+    "skyTint": [
+      1.03,
+      0.96,
+      0.91
+    ],
+    "groundTint": [
+      0.83,
+      1.04,
+      0.88
+    ],
+    "haze": 0.49,
+    "structureMix": 0.12
+  },
+  "goals": {
+    "transport": [
+      0.6,
+      0.975,
+      0.5,
+      0
+    ],
+    "cooperation": {
+      "participants": 2,
+      "synchrony": 0,
+      "propagation": 1,
+      "persistence": 0.8
+    },
+    "landscape": {
+      "relief": 0.31,
+      "vegetation": 0.38,
+      "settlement": 0.92
+    },
+    "production": {
+      "resources": [
+        "河砂",
+        "滤层",
+        "净水",
+        "储液"
+      ],
+      "initial": [
+        4,
+        0,
+        0,
+        0
+      ],
+      "target": [
+        0,
+        0,
+        1,
+        3
+      ],
+      "links": [
+        {
+          "from": "河砂",
+          "to": "滤层",
+          "cost": 1,
+          "action": "筛选"
+        },
+        {
+          "from": "滤层",
+          "to": "净水",
+          "cost": 2,
+          "action": "沉降"
+        },
+        {
+          "from": "净水",
+          "to": "储液",
+          "cost": 1,
+          "action": "收存"
+        },
+        {
+          "from": "河砂",
+          "to": "储液",
+          "cost": 7,
+          "action": "直接提取"
+        }
+      ]
+    },
+    "routing": {
+      "ports": [
+        "山井",
+        "丹泉",
+        "松庭"
+      ],
+      "buffer": "周转池",
+      "capacity": 2,
+      "destination": [
+        2,
+        0,
+        1
+      ],
+      "family": "all",
+      "mode": "cover",
+      "fixed": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ]
+      ]
+    },
+    "order": {
+      "title": "四津会流",
+      "unitLimit": 1,
+      "total": 3,
+      "origin": [
+        1,
+        2,
+        0,
+        0
+      ],
+      "milestones": [
+        {
+          "at": 1,
+          "title": "观测自然流转",
+          "stock": [
+            2,
+            0,
+            1,
+            0
+          ]
+        },
+        {
+          "at": 2,
+          "title": "共同调配一份",
+          "stock": [
+            1,
+            1,
+            1,
+            0
+          ]
+        },
+        {
+          "at": 3,
+          "title": "核对回流落点",
+          "stock": [
+            1,
+            1,
+            1,
+            0
+          ]
+        }
+      ]
+    }
+  }
+}

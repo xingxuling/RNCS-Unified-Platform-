@@ -1,0 +1,4 @@
+[
+  {"id":"weaver","file":"Kimono_Female.glb","cell":0.027,"frames":8,"clips":{"idle":"Idle","walk":"Walk"},"palette":{"Skin":[203,157,119],"Clothes":[71,137,135],"Band":[198,150,79],"Hair":[63,50,57],"Face":[44,45,46]}},
+  {"id":"surveyor","file":"BlueSoldier_Male.glb","cell":0.028,"frames":8,"clips":{"idle":"Idle","walk":"Walk"},"palette":{"Skin":[169,129,97],"Grey":[133,153,157],"Black":[43,50,57],"Main":[88,116,143],"Face":[122,211,220],"Helmet":[189,177,145]}}
+]

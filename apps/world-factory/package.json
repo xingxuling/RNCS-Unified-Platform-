@@ -1,0 +1,10 @@
+{
+  "name": "rncs-multiplayer-world-factory",
+  "version": "0.5.0",
+  "private": true,
+  "type": "commonjs",
+  "scripts": {
+    "test": "node factory/self-check.cjs",
+    "world:synthesize": "node synthesis/synthesize.cjs"
+  }
+}

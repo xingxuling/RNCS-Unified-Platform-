@@ -1,0 +1,8 @@
+Character source mesh, rig, original movement:
+Kimono_Female and BlueSoldier_Male, Ultimate Animated Character Pack, November 2019.
+Author: Quaternius. Pack license: Creative Commons CC0.
+https://quaternius.com/packs/ultimatedanimatedcharacter
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Game-specific material colors, skinning sampler, geometry simplification, packed frames and renderer integration were created for this RNCS build.
+Both outfits are examples for the same reusable character compiler.

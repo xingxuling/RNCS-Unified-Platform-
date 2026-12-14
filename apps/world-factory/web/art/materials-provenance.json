@@ -1,0 +1,42 @@
+{
+  "materialSources": [
+    {
+      "id": "painted_plaster_wall",
+      "license": "CC0",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/painted_plaster_wall/painted_plaster_wall_diff_1k.jpg",
+      "name": "plaster",
+      "sha256": "440310F05AF089F2C93353167573403CBC3F805948203237B5D26431EEB9E19C"
+    },
+    {
+      "id": "forest_floor",
+      "license": "CC0",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/forest_floor/forest_floor_diff_1k.jpg",
+      "name": "ground",
+      "sha256": "F12E5ADEA1741F9EB7A528BFC621F8267885B9530B74C3A8AFDB823899BDBF0B"
+    },
+    {
+      "id": "brown_planks_03",
+      "license": "CC0",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/brown_planks_03/brown_planks_03_diff_1k.jpg",
+      "name": "wood",
+      "sha256": "8DFAE22286FA9BB0ED62CE7326E8BC14C284E567D38FD64B5A453838080ECF19"
+    },
+    {
+      "id": "medieval_blocks_03",
+      "license": "CC0",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/medieval_blocks_03/medieval_blocks_03_diff_1k.jpg",
+      "name": "stone",
+      "sha256": "3852B4A60E0F62D2914C895F884DF8D58D8D12D788851D814859DAE05B7620CF"
+    }
+  ],
+  "license": "https://polyhaven.com/license",
+  "atlasTileOrder": [
+    "ground",
+    "wood",
+    "stone",
+    "plaster"
+  ],
+  "tileResolution": 512,
+  "foliage": "Original deterministic branch/needle/leaf/grass cutout algorithm, seed series 740..743.",
+  "shader": "sRGB albedo plus inferred microrelief and artistic roughness; no measured normal or roughness maps."
+}

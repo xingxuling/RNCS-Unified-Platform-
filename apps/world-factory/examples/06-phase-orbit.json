@@ -1,0 +1,150 @@
+{
+  "name": "潮汐轨道",
+  "seed": 768812,
+  "palette": "orbital",
+  "appearance": {
+    "skyTint": [
+      0.77,
+      0.96,
+      1.18
+    ],
+    "groundTint": [
+      1.13,
+      0.86,
+      0.93
+    ],
+    "haze": 0.4,
+    "structureMix": 0.89
+  },
+  "goals": {
+    "transport": [
+      0.75,
+      0.985,
+      1,
+      0.5
+    ],
+    "cooperation": {
+      "participants": 3,
+      "synchrony": 0.5,
+      "propagation": 0.5,
+      "persistence": 0.4
+    },
+    "landscape": {
+      "relief": 0.82,
+      "vegetation": 0.12,
+      "settlement": 0.35
+    },
+    "production": {
+      "resources": [
+        "回波",
+        "校准量",
+        "方位量",
+        "图幅"
+      ],
+      "initial": [
+        3,
+        1,
+        0,
+        0
+      ],
+      "target": [
+        0,
+        0,
+        2,
+        2
+      ],
+      "links": [
+        {
+          "from": "回波",
+          "to": "校准量",
+          "cost": 1,
+          "action": "校时"
+        },
+        {
+          "from": "回波",
+          "to": "方位量",
+          "cost": 1,
+          "action": "测向"
+        },
+        {
+          "from": "校准量",
+          "to": "图幅",
+          "cost": 2,
+          "action": "成图"
+        },
+        {
+          "from": "校准量",
+          "to": "方位量",
+          "cost": 2,
+          "action": "复测"
+        }
+      ]
+    },
+    "dynamics": {
+      "stocks": [
+        {
+          "id": "hot",
+          "capacity": 16,
+          "initial": 9
+        },
+        {
+          "id": "cold",
+          "capacity": 16,
+          "initial": 0
+        },
+        {
+          "id": "well",
+          "capacity": 12,
+          "initial": 6
+        },
+        {
+          "id": "vault",
+          "capacity": 12,
+          "initial": 1
+        },
+        {
+          "id": "relay",
+          "capacity": 10,
+          "initial": 0
+        }
+      ],
+      "probes": [
+        {
+          "kind": "cycle",
+          "from": "hot",
+          "to": "cold",
+          "amplitude": 5,
+          "period": 10
+        }
+      ],
+      "schedules": [
+        {
+          "from": "relay",
+          "to": "vault",
+          "units": 1,
+          "every": 7,
+          "phase": 3,
+          "start": 2,
+          "end": 100
+        }
+      ],
+      "agents": [
+        {
+          "id": "listener",
+          "home": "relay",
+          "need": 4,
+          "every": 2,
+          "sense": [
+            "well",
+            "vault"
+          ]
+        }
+      ],
+      "actions": {
+        "maxUnits": 2,
+        "maxRules": 8
+      },
+      "maxResidual": 0.03
+    }
+  }
+}
