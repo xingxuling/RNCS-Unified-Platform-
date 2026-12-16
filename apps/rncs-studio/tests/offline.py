@@ -17,7 +17,7 @@ with sync_playwright() as api:
     assert not errors and e('()=>!!land&&!busy')
  def click(k):p.locator('[data-act="'+k+'"]').first.click()
  info()
- assert e("list().length===65 && document.querySelectorAll('#shelf button').length===13")
+ assert e("list().length===65 && document.querySelectorAll('#shelf button').length===18")
  p.locator('[data-field=radius][type=number]').fill('5.8')
  p.keyboard.press('Enter')
  p.keyboard.press('Tab')

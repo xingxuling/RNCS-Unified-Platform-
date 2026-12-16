@@ -25,5 +25,20 @@ module.exports=function scene(s,m){
   for(const [k,v] of Object.entries(look))requireThat(/^[a-z][a-zA-Z0-9]{0,29}$/.test(k)&&((Number.isInteger(v)&&number(v,0,100))||(typeof v==='string'&&/^#[a-f0-9]{6}$/i.test(v))),'造型参数');
   return {id,name,look};
  });
- return {version:1,objects,cast};
+  const links=s.links??[]
+ requireThat(Array.isArray(links)&&links.length<=people.length&&JSON.stringify(links).length<=2400000,'绑定大小')
+ const bound=new Set()
+ for(const row of links){
+  requireThat(people.some(p=>p.id===row.id)&&!bound.has(row.id),'绑定目标')
+  bound.add(row.id)
+  if(row.forge){
+   const a=row.forge,{p,i}=a
+   requireThat(Array.isArray(p)&&Array.isArray(i)&&p.length>=9&&i.length>=3&&p.length%3===0&&i.length%3===0&&p.length<=90000&&i.length<=90000&&p.every(n=>number(n,-1e5,1e5))&&i.every(n=>Number.isInteger(n)&&number(n,0,p.length/3-1)),'绑定网格')
+   requireThat(Array.isArray(a.rgb)&&a.rgb.length===3&&a.rgb.every(n=>number(n,0,1))&&text(a.intent?.description,4096)&&text(a.variant,160),'资产参数')
+  }
+  if(row.genome)requireThat(text(row.genome.root,160)&&text(row.genome.family,160)&&row.genome.params&&Object.values(row.genome.params).every(Number.isFinite),'角色基因')
+  if(row.anime)requireThat(text(row.anime.source,120000)&&text(row.anime.cut,512)&&number(row.anime.frames,1,1000000)&&number(row.anime.fps,1,240)&&Array.isArray(row.anime.samples)&&row.anime.samples.length===row.anime.frames&&row.anime.samples.every(a=>Array.isArray(a)&&a.length===3&&a.every(n=>number(n,-100,100))),'镜头')
+ }
+ return {version:1,objects,cast,...(links.length?{links}:{} )};
+
 };

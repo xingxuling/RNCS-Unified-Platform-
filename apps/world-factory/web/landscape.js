@@ -1192,7 +1192,7 @@ void main(){
             mesh.cone(0,2.9,0,.18,.02,.39,6,gold);
         }
         const ivory=[1.38,1.4,1.32],azure=rgb('#33dcea'),navy=rgb('#1e4b70'),amber=rgb('#ffd080');
-        if(p.kind==='inn')globalThis.RNCSInn.shell(mesh,p);
+        if(globalThis.RNCSInn?.supports(p.kind))globalThis.RNCSInn.shell(mesh,p);
         if(p.kind==='island'){
             const r=p.radius??6,h=p.rise??1.5;
             mesh.cone(0,0,0,r*.91,r,h*.76,40,navy);

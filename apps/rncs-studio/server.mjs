@@ -40,14 +40,14 @@ export async function start({port=0,home=path.join(dir,'../../RNCS-Projects'),de
     }
     if(route==='/favicon.ico'){res.writeHead(204);return res.end()}
     const wf=route.startsWith('/wf/'),root=wf?assets:path.join(dir,'web')
-    const file=path.resolve(root,route==='/'?'index.html':route.slice(wf?4:1))
+    const file=path.resolve(root,route==='/'?'atelier.html':route.slice(wf?4:1))
     if(!file.startsWith(root+path.sep)||!mime[path.extname(file)]||!fs.existsSync(file))return fail(404,'找不到资源')
     res.setHeader('Content-Type',mime[path.extname(file)])
     return res.end(fs.readFileSync(file))
    }
    if(req.method!=='POST'||req.headers['x-rncs']!=='studio'||!req.headers['content-type']?.startsWith('application/json'))return fail(403,'需要工作台请求')
    const data=[];let len=0
-   for await (const chunk of req){len+=chunk.length;if(len>512*1024)return fail(413,'工程过大');data.push(chunk)}
+   for await (const chunk of req){len+=chunk.length;if(len>4*1024*1024)return fail(413,'工程过大');data.push(chunk)}
    const input=JSON.parse(Buffer.concat(data))
    if(route==='/api/stop'){if(preview){await preview.close();preview=null}return json({ok:true})}
    if(route==='/api/folder'&&desktop){launch(home);return json({ok:true})}

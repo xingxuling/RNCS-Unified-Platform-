@@ -39,7 +39,7 @@
     function showSummary(data){state.summary=data;state.activeCutRef=data.active_cut_ref||state.activeCutRef;$('sessionLabel').textContent=data.session_id?`Session ${data.session_id}`:'未建立会话';$('metrics').innerHTML=[['Production',String(data.production_root||'—').slice(0,16)],['总帧数',data.total_frame_count??data.cut?.frame_count??'—'],['Cut',data.cut_count??1],['活动 Cut',data.cut?.cut_id||'—'],['Voice',data.voices?.length??(data.voice?1:0)],['Media',data.quality?.playable?'READY':'PENDING']].map(([a,b])=>`<div class="metric"><b>${escapeHtml(b)}</b><span>${escapeHtml(a)}</span></div>`).join('');if(data.cuts){$('cutSelect').disabled=false;$('cutSelect').innerHTML=data.cuts.map(cut=>`<option value="${escapeHtml(cut.cut_ref)}" ${cut.cut_ref===state.activeCutRef?'selected':''}>${escapeHtml(cut.cut_id)} · ${escapeHtml(cut.scene_id)}</option>`).join('')}showEditorial(data.editorial_timeline);$('summaryLog').textContent=JSON.stringify(data,null,2);updateQuality(data);}
     function requireSession(){if(!state.sessionId)throw new Error('请先编译源码建立会话');return state.sessionId;}
     function showXsheet(sheet){state.xsheet=sheet;$('xsheetBody').innerHTML=(sheet.frames||[]).map(frame=>`<tr><td>${frame.frame_number}</td><td>${frame.timecode}</td><td>${escapeHtml(frame.drawing_id)}</td><td>${escapeHtml(frame.key_pose_id)}</td><td>${escapeHtml(frame.mouth_shape)}</td><td>${frame.dialogue_state?'ON':'—'}</td><td>${frame.camera_state?.dolly??'—'}</td><td>${Number(frame.secondary_motion_state?.breathing??0).toFixed(2)} / ${Number(frame.secondary_motion_state?.foreground??0).toFixed(2)}</td></tr>`).join('');}
-    async function compile(){try{$('compileBtn').disabled=true;const value=await api('/api/anime-forge/compile',{source:$('source').value});state.sessionId=value.session_id;state.mediaUrl=null;$('preview').innerHTML='<div class="preview-empty">节目已编译。构建 MP4 或渲染帧以查看画面。</div>';showSummary(value);setStatus('节目编译完成。Cut 保持派生浏览态，Episode Production IR 是权威。','good');}catch(error){setStatus(error.message,'bad')}finally{$('compileBtn').disabled=false}}
+    async function compile(){compiledSource=null;receipt=null;try{$('compileBtn').disabled=true;const value=await api('/api/anime-forge/compile',{source:$('source').value});state.sessionId=value.session_id;state.mediaUrl=null;$('preview').innerHTML='<div class="preview-empty">节目已编译。构建 MP4 或渲染帧以查看画面。</div>';showSummary(value);await attachGene();compiledSource=$('source').value;setStatus('节目编译完成。Cut 保持派生浏览态，Episode Production IR 是权威。','good');}catch(error){setStatus(error.message,'bad')}finally{$('compileBtn').disabled=false}}
     async function selectCut(){try{const value=await api('/api/anime-forge/select-cut',{session_id:requireSession(),cut_ref:$('cutSelect').value});state.activeCutRef=value.active_cut_ref;showSummary(value.session);setStatus(value,'good')}catch(error){setStatus(error.message,'bad')}}
     async function xsheet(){try{const value=await api('/api/anime-forge/xsheet',{session_id:requireSession(),cut_ref:state.activeCutRef});showSummary(value);showXsheet(value.xsheet);document.querySelector('[data-tab="xsheet"]').click();setStatus(`X-Sheet 已生成：${value.xsheet.frames.length} 帧`,'good')}catch(error){setStatus(error.message,'bad')}}
     async function voice(){try{const value=await api('/api/anime-forge/voice',{session_id:requireSession()});showSummary(await api('/api/anime-forge/session/inspect',{session_id:state.sessionId}));setStatus(value,'good')}catch(error){setStatus(error.message,'bad')}}
@@ -53,7 +53,50 @@
     async function rollback(){try{const value=await api('/api/anime-forge/rollback',{session_id:requireSession(),snapshot_id:$('rollbackId').value});showSummary(await api('/api/anime-forge/session/inspect',{session_id:state.sessionId}));setStatus(value,'warn')}catch(error){setStatus(error.message,'bad')}}
     $('compileBtn').onclick=compile;$('cutSelect').onchange=selectCut;$('xsheetBtn').onclick=xsheet;$('voiceBtn').onclick=voice;$('renderBtn').onclick=render;$('mixBtn').onclick=mix;$('mediaBtn').onclick=media;$('verifyBtn').onclick=verify;$('replayBtn').onclick=replay;$('controlPlaneBtn').onclick=controlPlane;$('snapshotBtn').onclick=snapshot;$('rollbackBtn').onclick=rollback;$('clearBtn').onclick=()=>setStatus('日志已清空');$('sampleBtn').onclick=async()=>{const value=await fetch('/api/anime-forge/sample').then(response=>response.json());$('source').value=value.source;$('sourceState').textContent='20 秒 Micro-Episode 已载入'};
     document.querySelectorAll('[data-tab]').forEach(button=>button.onclick=()=>{document.querySelectorAll('.tabs button').forEach(item=>item.classList.toggle('active',item===button));document.querySelectorAll('.tab').forEach(item=>item.classList.toggle('active',item.id===`${button.dataset.tab}Tab`))});
-    fetch('/api/health').then(response=>response.json()).then(value=>setStatus(`Studio ${value.studio_version} · Anime Forge ${value.anime_forge_phase}`,'good')).catch(error=>setStatus(error.message,'bad'));$('sampleBtn').click();
+    fetch('/api/health').then(response=>response.json()).then(value=>setStatus(`Studio ${value.studio_version} · Anime Forge ${value.anime_forge_phase}`,'good')).catch(error=>setStatus(error.message,'bad'));
+function bindChannel(start,save){
+ if(parent===window||!document.referrer||!location.hash.startsWith('#entity-'))return start(null)
+ const origin=new URL(document.referrer).origin,token=location.hash.slice(1)
+ let ready=false
+ addEventListener('message',async e=>{
+  if(e.origin!==origin||e.source!==parent||e.data?.token!==token)return
+  const send=data=>parent.postMessage({token,...data},origin)
+  try{
+   if(e.data.op==='init'){
+    await start(e.data.value);ready=true;send({op:'ready'})
+   }else if(e.data.op==='save'&&ready)send({op:'result',value:await save()})
+  }catch(err){send({op:'error',message:String(err.message||err)})}
+ })
+ parent.postMessage({op:'request',token},origin)
+}
+let target,receipt,compiledSource
+async function attachGene(){
+ if(!target?.link.genome)return
+ const g=await api('/api/character-genome/session/new',{restore:target.link.genome,face:target.face})
+ receipt=await api('/api/character-genome/send-to-anime',{session_id:g.session_id,anime_session_id:state.sessionId})
+ if(g.family_root!==receipt.family_root)throw Error('基因资产族不匹配')
+ showSummary(await api('/api/anime-forge/session/inspect',{session_id:state.sessionId}))
+}
+bindChannel(async v=>{
+ if(!v)return $('sampleBtn').click()
+ target=v
+ const old=v.link.anime&&{...v.link.anime,cut:v.request.cut||v.link.anime.cut}
+ $('source').value=old?.source||(await fetch('/api/anime-forge/sample').then(r=>r.json())).source
+ await compile()
+ if(!compiledSource)throw Error('镜头编译失败，请检查 RCL 和角色资产')
+ if(old?.cut&&Array.from($('cutSelect').options).some(o=>o.value===old.cut)){
+   $('cutSelect').value=old.cut;await selectCut()
+ }
+ $('sourceState').textContent=v.name+' · '+(receipt?'角色资产族已接入':'镜头绑定')
+},async()=>{
+ if(!compiledSource||compiledSource!==$('source').value)throw Error('请先编译最新动画源码')
+ const data=await api('/api/anime-forge/xsheet',{session_id:requireSession(),cut_ref:state.activeCutRef})
+ const frames=data.xsheet.frames
+ if(!frames.length)throw Error('缺少曝光表')
+ const samples=frames.map(f=>[f.secondary_motion_state?.breathing||0,f.secondary_motion_state?.coat||0,f.key_pose_id==='head_lowered'?-1:f.key_pose_id==='gaze_locked'?1:0])
+ return {cuts:Array.from($('cutSelect').options,o=>o.value),samples,sheet:data.xsheet.xsheet_root,source:compiledSource,cut:state.activeCutRef,frames:frames.length,fps:Number(data.xsheet.fps)||Number(compiledSource.match(/fps\s+(\d+)/)?.[1])||24,root:receipt?.production_root||state.summary.production_root,family:receipt?.family_root||null}
+})
+
   </script>
   <script>
     (()=>{const $=id=>document.getElementById(id),escapeHtml=value=>String(value??'—').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char])),render=data=>{const visual=data?.visual_quality??data;if(!visual?.phase)return;const blocked=visual.candidate?.status==='blocked'||Boolean(visual.worst_problem);$('visualStatus').textContent=visual.candidate?.status??'pending';$('visualStatus').className=blocked?'bad':'warn';$('visualProviderStatus').textContent=`${visual.provider?.provider_id??'—'} · ${visual.provider?.status??'—'}`;$('visualFailure').textContent=visual.worst_problem??visual.failure_reason??'—';$('visualFailure').className=visual.worst_problem?'bad':'warn';$('visualUplift').textContent=visual.visual_uplift_vs_phase4??'—';$('visualUplift').className=String(visual.visual_uplift_vs_phase4??'').startsWith('blocked')?'warn':'good';$('visualHuman').textContent=visual.human_visual_acceptance??'pending';$('visualHuman').className=visual.human_visual_acceptance==='accepted'?'good':'warn';const review=visual.candidate_review??{};$('visualCandidateStatus').textContent=review.status??visual.candidate?.status??'blocked';$('visualCandidateFrames').textContent=review.frame_step?.enabled?`${review.frame_step.current_frame??0} / ${review.frame_step.total_frames}`:'不可用';$('visualCandidateComparison').textContent=review.comparison??'未比较';document.querySelectorAll('[data-visual-action]').forEach(button=>{const action=button.dataset.visualAction,entry=review.actions?.[action];button.disabled=entry?.enabled!==true;button.title=entry?.reason??'需要真实候选媒体'});$('evidenceLog').textContent=JSON.stringify({visual_quality:visual},null,2)},sessionId=()=>{const match=$('sessionLabel').textContent.match(/^Session\s+(.+)$/);return match?.[1]??null},refresh=async(showEvidence=false)=>{const id=sessionId();if(!id)return;try{const response=await fetch('/api/anime-forge/visual-quality',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({session_id:id})});const value=await response.json();if(!response.ok)throw new Error(value.error?.message??`HTTP ${response.status}`);render(value);if(showEvidence){document.querySelector('[data-tab="evidence"]').click();$('statusLog').textContent=JSON.stringify(value,null,2)}}catch(error){$('statusLog').textContent=error.message}};const toolbar=document.querySelector('.toolbar'),button=document.createElement('button');button.id='visualQualityBtn';button.textContent='视觉质量';button.title='刷新 Phase 5 视觉质量工作区';button.onclick=()=>refresh(true);toolbar.insertBefore(button,$('xsheetBtn'));$('compileBtn').addEventListener('click',()=>{let attempts=0;const wait=()=>{if(sessionId())return refresh(false);if(attempts++<20)setTimeout(wait,100)};setTimeout(wait,100)})})();

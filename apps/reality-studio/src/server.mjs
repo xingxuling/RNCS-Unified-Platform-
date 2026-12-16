@@ -279,7 +279,7 @@ export async function startStudioServer({sampleProject=null,host='127.0.0.1',por
       const nativeSurgeryAsset=u.pathname.match(/^\/api\/anime-forge\/native-character-surgery\/asset\/(.+)$/);if(req.method==='GET'&&nativeSurgeryAsset){const asset=nativeCharacterSurgery.frame({name:decodeURIComponent(nativeSurgeryAsset[1])});return send(res,200,fs.readFileSync(asset.file),mime[path.extname(asset.file)]??'application/octet-stream');}
 
       if(req.method==='GET'&&u.pathname==='/api/character-genome/sample')return send(res,200,{source:characterSample,catalog:characterGenomeSessions.catalog()});
-      if(req.method==='POST'&&u.pathname==='/api/character-genome/session/new'){const b=await body(req),session=characterGenomeSessions.create(String(b.source??characterSample));return send(res,200,{ok:true,...session.inspect()});}
+      if(req.method==='POST'&&u.pathname==='/api/character-genome/session/new'){const b=await body(req),session=characterGenomeSessions.create(String(b.source??characterSample));if(b.face||b.restore)session.restore(b.restore,b.face);return send(res,200,{ok:true,...session.inspect()});}
       if(req.method==='POST'&&u.pathname==='/api/character-genome/session/inspect'){const b=await body(req);return send(res,200,{ok:true,...characterGenomeSessions.get(b.session_id).inspect()});}
       if(req.method==='POST'&&u.pathname==='/api/character-genome/session/command'){
         const b=await body(req),session=characterGenomeSessions.get(b.session_id);let result;

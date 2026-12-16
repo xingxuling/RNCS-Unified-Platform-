@@ -13,15 +13,15 @@ function environment(){
  void main(){
   float a=size.x/size.y;
   vec2 u=(v-.5)*vec2(a,1.0);
-  vec3 deep=tone<.5?vec3(.085,.174,.242):tone<1.5?vec3(.255,.136,.20):vec3(.076,.095,.226);
-  vec3 sky=tone<.5?vec3(.53,.776,.794):tone<1.5?vec3(.96,.72,.53):vec3(.42,.455,.73);
+  vec3 deep=tone<.5?vec3(.014,.068,.125):tone<1.5?vec3(.255,.136,.20):vec3(.076,.095,.226);
+  vec3 sky=tone<.5?vec3(.31,.63,.715):tone<1.5?vec3(.96,.72,.53):vec3(.42,.455,.73);
   float d=length(u+vec2(.05,.037));
-  float l=exp(-d*d*3.7);
-  vec3 c=mix(deep,sky,l*.88)+.045*(v.y+.25);
+  float l=exp(-d*d*4.6);
+  vec3 c=mix(deep,sky,l*.92)+.045*(v.y+.25);
   c+=vec3(.045,.047,.04)*sin(u.x*9.-u.y*4.)*l;
   float r=length(u);
-  c+=.087*(1.-smoothstep(.0001,.0017,abs(r-.359)))+.049*(1.-smoothstep(.0001,.0015,abs(r-.404)));
-  c+=.05*(1.-smoothstep(.00012,.0014,abs(r-.432)))*step(.75,sin(atan(u.x,u.y)*40.));
+  c+=.087*(1.-smoothstep(.0001,.0017,abs(r-.403)))+.049*(1.-smoothstep(.0001,.0015,abs(r-.456)));
+  c+=.05*(1.-smoothstep(.00012,.0014,abs(r-.495)))*step(.75,sin(atan(u.x,u.y)*40.));
   vec2 g=u*vec2(17.);
   vec2 cell=floor(g);float val=noise(cell);
   c+=.47*step(.896,val)*(1.-smoothstep(0.,.029,length(fract(g)-vec2(.1+.8*noise(cell+1.),.1+.8*noise(cell-7.)))));
@@ -86,11 +86,11 @@ export function stage(renderer){
   if(prev.bones)dispose(prev.bones)
   prev.model.dispose();actors[index]=null
  }
- function updateActor(i,look,lod,emote){
-  const key=JSON.stringify(look)+'|'+lod
+ function updateActor(i,look,lod,emote,layer){
+  const key=JSON.stringify(look)+'|'+lod+'|'+layer
   if(actors[i]?.key!==key){
     kill(i)
-    const model=Kit.makeAvatar(look,lod)
+    const model=Kit.makeAvatar(look,lod,layer)
     scene.add(model.root)
     const rig=bones(model.rig)
     if(rig)scene.add(rig)
@@ -116,13 +116,16 @@ export function stage(renderer){
   const active=Array.from({length:count},(_,i)=>{
    const prev=i===0&&s.compare===1
    const lod=i===1&&s.compare===2?s.second:s.lod
-   return {actor:updateActor(i,prev?other:look,lod,s.expression),lod}
+   return {actor:updateActor(i,prev?other:look,lod,s.expression,s.layer||0),lod}
   })
   for(let i=0;i<count;i++){
    const {actor:a,lod}=active[i]
    for(let b of actors)if(b){b.model.root.visible=b===a;if(b.bones)b.bones.visible=b===a&&s.rig}
    let {model}=a
-   model.sample(s.time,s.clip)
+   model.coupling?.set(s.linked!==false)
+   model.sample(s.time,s.clip,s.release,s.inertia)
+   const eye=model.root.userData.gaze
+   if(eye)eye.set(s.gaze===1?-5:s.gaze===2?5:s.gaze===3?s.gx:0,s.gaze===3?s.gy:0)
    model.root.rotation.y=s.yaw
    seat.visible=!model.rig.edges&&s.clip==='sit';seat.rotation.y=s.yaw
    pad.visible=true
@@ -130,10 +133,10 @@ export function stage(renderer){
    const cranium=new T.Vector3(0,1.635,0)
    if(model.rig)model.rig.head.getWorldPosition(cranium)
    const beast=!!model.rig.edges
-   const [y,vertical,horizontal]=beast?[[cranium.y+.05,.92,.96],[.84,1.46,2.1],[.66,2.36,3.58],[.25,.94,2.4],[cranium.y,.56,.63]][s.focus]:[[cranium.y-.006,.645,.675],[cranium.y-.237,.955,.77],[s.clip==='sit'?.71:.94,s.clip==='sit'?1.92:2.49,1.68],[.23,.625,.58],[cranium.y-.004,.254,.253]][s.focus]
-   const scale= Math.max(vertical,horizontal/(w/h))*s.zoom
+   const [y,vertical,horizontal]=beast?[[cranium.y+.05,.92,.96],[.84,1.46,2.1],[.66,2.36,3.58],[.25,.94,2.4],[cranium.y,.56,.63]][s.focus]:[[cranium.y-.071,.533,.60],[cranium.y-.237,.955,.77],[s.clip==='sit'?.71:.94,s.clip==='sit'?1.92:2.49,1.68],[.23,.625,.58],[cranium.y-.004,.254,.253]][s.focus]
+   const tall=s.focus===2&&!beast&&s.clip!=="sit"?1+(look.stature-50)*.002:1; const scale= Math.max(vertical*tall,horizontal/(w/h))*s.zoom
    const dist=scale/(2*Math.tan(cam.fov*Math.PI/360))
-   const target=new T.Vector3(0,y+s.panY,0)
+   const target=new T.Vector3(0,y*tall+s.panY,0)
    if(s.focus===0||s.focus===4){target.x=cranium.x;target.z=cranium.z}
    cam.aspect=w/h;cam.updateProjectionMatrix()
    cam.position.set(target.x,target.y+dist*Math.sin(s.pitch),target.z+dist*Math.cos(s.pitch))
@@ -154,5 +157,5 @@ export function stage(renderer){
   renderer.autoClear=auto
   return stats
  }
- return {render,dispose(){kill(0);kill(1);dispose(pad);dispose(seat);dispose(bg);Kit.setPortraitLight?.(0)}}
+ return {render,feedback:()=>actors[0]?.model?.coupling?.state,dispose(){kill(0);kill(1);dispose(pad);dispose(seat);dispose(bg);Kit.setPortraitLight?.(0)}}
 }

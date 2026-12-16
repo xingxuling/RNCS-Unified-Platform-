@@ -15,7 +15,7 @@ function rebuildGenome(genome,changePath,value){
   if(changePath.startsWith('state_overlays.'))return applyStateOverlay(genome,{[changePath.slice('state_overlays.'.length)]:value});
   const face=clone(genome.identity_genome.identity_parameters),body=clone(genome.morphology_genome.body_parameters);if(changePath.startsWith('face.'))face[changePath]=Number(value);else if(changePath.startsWith('body.'))body[changePath]=Number(value);
   const topology=changePath==='topology_family'?String(value):genome.topology_family;
-  return createCharacterGenome({...clone(genome),name:genome.identity_genome.name,seed:genome.lineage.seed,character_id:genome.character_id,genome_id:genome.genome_id,topology_family:topology,identity_parameters:face,body_parameters:body,appearance_loadout:clone(genome.appearance_loadout),identity_genome:{...clone(genome.identity_genome),descriptors:clone(genome.identity_genome.descriptors)},voice_binding:clone(genome.voice_binding),state_overlays:clone(genome.state_overlays)});
+  return createCharacterGenome({...clone(genome),name:genome.identity_genome.name,seed:genome.lineage.seed,character_id:genome.character_id,genome_id:genome.genome_id,topology_family:topology,identity_parameters:face,body_parameters:body,face_genome:{...genome.face_genome,parameters:face},body_genome:{...genome.body_genome,parameters:body},expression_profile:genome.expression_profile.profile_id,motion_profile:genome.motion_profile.profile_id,appearance_loadout:clone(genome.appearance_loadout),identity_genome:{...clone(genome.identity_genome),descriptors:clone(genome.identity_genome.descriptors)},voice_binding:clone(genome.voice_binding),state_overlays:clone(genome.state_overlays)});
 }
 
 export class CharacterGenomeSession{
@@ -36,6 +36,20 @@ export class CharacterGenomeSession{
   abort(){return this.compileChange(clone(this.initial_genome),'full-character')}
   commit({libraryDir,approved=false}={}){this.committed=commitCharacterAsset({workspaceDir:this.out_dir,libraryDir,approved});return{...this.committed,session_id:this.session_id}}
   exportArtifacts(){const family=this.family();return{session_id:this.session_id,out_dir:this.out_dir,character_id:family.character_id,asset_root:family.asset_root,family_root:family.family_root,files:family.manifest.files.map(item=>({path:path.join(this.out_dir,item.path),role:item.role,root:item.root}))}}
+  restore(data,face){
+    const info=this.inspect(),values={...data?.params,...face}
+    let next=this.genome
+    if(data?.topology&&data.topology!==info.topology_family)next=rebuildGenome(next,'topology_family',data.topology)
+    for(const [k,v] of Object.entries(values)){
+      const p=info.parameters[k]
+      if(!p||!Number.isFinite(v)||!(/^(face|body)\./.test(k)))continue
+      if(p.value!==v)next=rebuildGenome(next,k,Math.min(p.max,Math.max(p.min,v)))
+    }
+    for(const [group,src,base] of [['appearance_loadout',data?.appearance,info.appearance],['state_overlays',data?.overlays,info.state_overlays]]){
+      for(const [k,v] of Object.entries(src||{}))if(Object.hasOwn(base,k)&&JSON.stringify(base[k])!==JSON.stringify(v))next=rebuildGenome(next,group+'.'+k,v)
+    }
+    if(next!==this.genome)this.compileChange(next,'face.face_width',{record:false})
+  }
   animeBinding(){return{family:this.family(),visualProfile:readJson(path.join(this.out_dir,'vsr-character-profile.json')),bodyProfile:readJson(path.join(this.out_dir,'rsr-character-body-profile.json'))}}
 }
 

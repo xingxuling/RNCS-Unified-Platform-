@@ -2,14 +2,14 @@ export const families=['原生','潮鳍','枝角'],cultures=['山居','河港','
 export const scaleOf=o=>1+(o.stature-50)*.002
 export const widthOf=o=>1+(o.breadth-50)*.002
 export function dimensions(o){
- return {height:1635*scaleOf(o),span:(342+48*o.body)*widthOf(o)}
+ return {height:1635*scaleOf(o),span:(342+48*o.body)*widthOf(o)*(1+((o.shoulder??50)-50)*.0032)}
 }
 // Invert two rest-pose joint distances on a finite lattice. Body template stays locked.
 export function inverse(look,height,span){
  if(!Number.isFinite(height)||!Number.isFinite(span)||height<=0||span<=0)throw Error('Invalid dimensions')
  let best
  for(let stature=0;stature<=100;stature++)for(let breadth=0;breadth<=100;breadth++){
-  const d=dimensions({stature,breadth,body:look.body})
+  const d=dimensions({stature,breadth,body:look.body,shoulder:look.shoulder})
   const loss=(d.height-height)**2+(d.span-span)**2
   if(!best||loss<best.loss)best={loss,stature,breadth,actual:d}
  }

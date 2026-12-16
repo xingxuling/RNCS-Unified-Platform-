@@ -18,6 +18,9 @@ function scene(count,name,offset){
    list[1]=make('highrise',1,18,43,{y:1.4,rise:9,radius:1.25})
    list[2]=make('beacon',2,31,43,{y:1.5,rise:6})
    list[3]=make('inn',3,39,40,{name:'听潮驿馆',levels:offset?4:2,width:offset?11:14,depth:offset?16:12,yaw:20})
+   for(const [j,kind] of ['home','school','mall','hospital','office'].entries()){
+     list[4+j]=make(kind,4+j,-52+23*j,22,{levels:j%3+2,width:offset?11:14,depth:offset?16:12,name:['白帆公寓','潮汐学院','星湾商场','明珠医院','天穹事务所'][j]})
+   }
    list[64]=make('wheel',64,25,46,{name:'星港之眼',radius:4.6,speed:.24,y:1.65,yaw:20})
    if(offset)for(const o of list){o.x*=-1;o.z*=-1;o.style=1}
  }
