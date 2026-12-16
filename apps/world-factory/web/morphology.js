@@ -19,11 +19,11 @@
         return {span:1.7+1.6*fill+.25*Math.min(4,senses),area:.53+.84*fill+.14*senses,
             pairs:Math.min(4,Math.max(1,senses)),length:1.45+1.1*fill,hue};
     }
-    function shape(goal){
+    function shape(goal,lod=0){
         const {span,area,pairs,length,hue}=goal;
         if(![span,area,length,hue].every(Number.isFinite)||span<=.6||area<=0||length<=0||
             !Number.isInteger(pairs)||pairs<1||pairs>4)throw Error('Unsupported resident geometry constraints');
-        const rows=14,columns=8,rootX=.14,reach=span/2-rootX;
+        const rows=[14,7,3][lod],columns=[8,4,2][lod],rootX=.14,reach=span/2-rootX;
         const profile=u=>.065+Math.pow(Math.sin(Math.PI*u),.72)*(.98-.48*u);
         let integral=0;
         for(let i=0;i<rows;i++)integral+=(profile(i/rows)+profile((i+1)/rows))/(2*rows);
@@ -51,7 +51,7 @@
             }
         }
         function ellipsoid(x,y,z,rx,ry,rz,tint,detail){
-            sheet(detail,16,(u,v)=>{
+            sheet(Math.max(4,detail>>lod),[16,8,4][lod],(u,v)=>{
                 const lat=Math.PI*(u*.998+.001),lon=tau*v;
                 const dx=Math.sin(lat)*Math.cos(lon),dy=Math.sin(lat)*Math.sin(lon),dz=Math.cos(lat);
                 const shade=.79+.21*Math.cos(2*lon+8*lat);
@@ -77,21 +77,33 @@
         }
         return {frame:new Float32Array(frame),goal:{...goal},chord,triangles:frame.length/36};
     }
-    function specimen(seed,a,stock){
-        const goal=target(seed,a,stock),key=JSON.stringify(goal);
+    function specimen(seed,a,stock,lod=0){
+        const goal=target(seed,a,stock),key=lod+JSON.stringify(goal);
         let result=cache.get(key);
-        if(!result){result=shape(goal);if(cache.size>=28)cache.delete(cache.keys().next().value);cache.set(key,result);}
+        if(!result){result=shape(goal,lod);if(cache.size>=28)cache.delete(cache.keys().next().value);cache.set(key,result);}
         return result;
     }
-    function residents(land,world,time){
+    function residents(land,world,time,eye=null){
         const dynamics=world.dynamics;if(!dynamics)return [];
         return dynamics.agents.map((a,i)=>{
             const home=dynamics.stocks.find(s=>s.id===a.home);
             const sp=land.spawn,theta=sp.yaw,distance=8+i*2.25,side=(i%2?1:-1)*(1.7+Math.floor(i/2)*1.1);
-            const x=sp.x+Math.sin(theta)*distance+Math.cos(theta)*side,z=sp.z-Math.cos(theta)*distance+Math.sin(theta)*side;
+            let x=sp.x+Math.sin(theta)*distance+Math.cos(theta)*side,z=sp.z-Math.cos(theta)*distance+Math.sin(theta)*side;
+            const homeSite=land.habitat?.places.find(p=>p.stock===a.home);
+            const workSite=land.habitat?.places.find(p=>p.stock===a.lastChoice);
+            if(a.position&&land.habitat?.gates){
+                x=a.position.x;z=a.position.z;
+            }else if(homeSite){
+                const progress=workSite?.stock && workSite!==homeSite?
+                    .48*(1-Math.cos(dynamics.tick*Math.PI/8)):0;
+                const site=workSite||homeSite;
+                x=homeSite.x+(site.x-homeSite.x)*progress+2.7*Math.cos(i*2.4);
+                z=homeSite.z+(site.z-homeSite.z)*progress+2.7*Math.sin(i*2.4);
+            }
+            const lod=eye?RNCSWorldPages.residentTier(land,'agent/'+a.id,x,z,eye):0;
             const stress=Math.abs(a.need-home.quantity)/home.capacity;
             const phase=(hash(a.id)%557)/97+time*(1.9+2.2*stress)+.12*dynamics.tick;
-            return {agent:a,home,frame:specimen(land.seed,a,home).frame,x,z,y:land.floor(x,z)+1.9+.16*Math.sin(phase*.57),
+            return {agent:a,home,lod,frame:eye?specimen(land.seed,a,home,lod).frame:null,x,z,y:land.floor(x,z)+1.9+.16*Math.sin(phase*.57),
                 yaw:-theta+.57+.22*Math.sin(phase*.31),scale:1,phase,amplitude:.22+.48*stress+.17*dynamics.signals.activity};
         });
     }

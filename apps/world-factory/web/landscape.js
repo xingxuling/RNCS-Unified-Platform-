@@ -10,7 +10,7 @@
     const sub = (a, b) => a.map((x, i) => x - b[i]);
     function random(seed) { let s = seed >>> 0; return () => { s = (Math.imul(1664525, s) + 1013904223) >>> 0; return s / 4294967296; }; }
     class Mesh {
-        constructor() { this.data = []; this.instances = []; }
+        constructor() { this.pages=[]; this.data = []; this.instances = []; }
         tri(a, b, c, color, mode = 0, up = false) { let normal = unit(cross(sub(b, a), sub(c, a))); if (up && normal[1] < 0)
             normal = normal.map(v => -v); for (const p of [a, b, c])
             this.data.push(...p, ...normal, ...color, mode, 0, 0); }
@@ -270,6 +270,10 @@ void main(){
  float shelter=dot(obstruct,vec3(.34,.46,.20))*(1.-smoothstep(86.,90.,max(abs(world.x),abs(world.z))));
  ambient*=mix(vec3(1.),vec3(.53,.57,.61),shelter);
  vec3 color=base*(ambient+vec3(.91,.69,.43)*(.16+.84*lit)*(.16+.84*vis));
+ if(kind>9.5&&kind<10.5){
+    vec3 makeup=texture2D(leafTex,tex).rgb;
+    color=makeup*mix(col,color,.38);
+ }
  if(kind< -1.5){
     float facing=abs(dot(normal,eyeDir)),rim=pow(1.-facing,2.3);
     float glint=pow(max(0.,abs(dot(normal,normalize(light+eyeDir)))),28.);
@@ -279,6 +283,7 @@ void main(){
  if(kind>3.5&&kind<9.5)color+=vis*(1.-roughness)*.3*pow(max(0.,dot(normal,normalize(light+eyeDir))),mix(90.,10.,roughness))*vec3(1.,.85,.66);
  if(kind>.5&&kind<1.5){
     vec2 q=world.xz,wind=normalize(air.xy+vec2(.001,0.)+slopeField*.82);
+    wind=normalize(wind+.25*vec2(tex.y,0.));
     vec2 crosswind=vec2(-wind.y,wind.x);
     vec2 chart=vec2(dot(q,wind),dot(q,crosswind));
     vec4 ripples=texture2D(airTex,chart*vec2(.047,.024)+vec2(-t*.019,0.)+airOrigin);
@@ -289,6 +294,7 @@ void main(){
     vec2 off=deriv*.038/(.70+.006*depth);
     vec3 reflected=texture2D(reflectionTex,clamp(gl_FragCoord.xy/viewport+off,vec2(.002),vec2(.998))).rgb;
     color=mix(vec3(.047,.243,.259)*(.77+.23*vis)+f*vec3(.025,.076,.055),reflected,fres);
+    color+=vec3(.23,.32,.29)*tex.x*smoothstep(.41,.86,ripples.g);
     color+=vec3(1.,.81,.51)*pow(max(dot(reflect(-light,N),eyeDir),0.),170.)*.57*vis;
     color+=vec3(.12,.21,.20)*smoothstep(.18,.65,length(slopeField))*.25*ripples.a;
  }
@@ -353,6 +359,25 @@ void main(){
         if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('Reflection framebuffer incomplete');
         gl.bindFramebuffer(gl.FRAMEBUFFER,null);
         const frameCache=new Map();
+        // The foliage pass has finished when character faces reuse unit 3.
+        const faces=new Map();
+        function bindPortrait(canvas){
+            gl.activeTexture(gl.TEXTURE3);
+            if(!canvas){gl.bindTexture(gl.TEXTURE_2D,leafTex);return;}
+            if(faces.has(canvas)){gl.bindTexture(gl.TEXTURE_2D,faces.get(canvas));return;}
+            if(faces.size>=12){
+                const oldest=faces.keys().next().value;
+                gl.deleteTexture(faces.get(oldest));faces.delete(oldest);
+            }
+            const texture=gl.createTexture();
+            gl.bindTexture(gl.TEXTURE_2D,texture);
+            gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+            gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+            gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+            gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+            gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,canvas);
+            faces.set(canvas,texture);
+        }
         const poseAttributes=['poseB','poseC','poseD'].map(name=>gl.getAttribLocation(pr,name));
         const poseWeights=gl.getUniformLocation(pr,'poseWeights');
         const motionStats={draws:0,interpolated:0,crossfades:0,peerDraws:0,peerCrossfades:0,peakBufferBytes:0};
@@ -396,20 +421,47 @@ void main(){
         let fixed = null, count = 0, rgba, size, lastTick = -1, lastWorld=null;
         let fieldMean=0,fieldRange=0,climateSeed=null,windAngle=0,airOrigin=[0,0];
         let air=[0,0,0,0];
+        const multi=gl.getExtension('WEBGL_multi_draw');
+        const starts=new Int32Array(2048),sizes=new Int32Array(2048);
+        let clusters,levels=[],stream=null,previousEye=null;
+        const pageBuffer=gl.createBuffer(),surfaceBuffer=gl.createBuffer();
+        let surfaces;
+        function writePage(offset,vertices,bytes){
+            gl.bindBuffer(gl.ARRAY_BUFFER,pageBuffer);
+            if(bytes)gl.bufferData(gl.ARRAY_BUFFER,bytes,gl.DYNAMIC_DRAW);
+            if(vertices.length)gl.bufferSubData(gl.ARRAY_BUFFER,offset,vertices);
+        }
+        const visibility={enabled:true,lod:true,main:null,mirror:null};
         function upload(mesh) {
+            stream=null;previousEye=null;visibility.streaming=null;
             if (fixed)
                 gl.deleteBuffer(fixed);
             fixed = gl.createBuffer();
             gl.bindBuffer(gl.ARRAY_BUFFER, fixed);
             const a = new Float32Array(mesh.data);
-            gl.bufferData(gl.ARRAY_BUFFER, a, gl.STATIC_DRAW);
-            const cover=bakeContactHeights(a);
+            const pack=multi&&globalThis.RNCSLevels?RNCSLevels.pack(mesh,a):{buffer:a,items:[]};
+            levels=pack.items;
+            visibility.bytes=pack.buffer.byteLength;
+            visibility.extraBytes=pack.buffer.byteLength-a.byteLength;
+            visibility.objects=levels.length;
+            gl.bufferData(gl.ARRAY_BUFFER,pack.buffer,gl.STATIC_DRAW);
+            clusters=globalThis.RNCSVisibility?.partition(a);
+            surfaces=RNCSWorldPages.create(mesh.pages,(offset,v,bytes)=>{
+                gl.bindBuffer(gl.ARRAY_BUFFER,surfaceBuffer);
+                if(bytes)gl.bufferData(gl.ARRAY_BUFFER,bytes,gl.DYNAMIC_DRAW);
+                if(v.length)gl.bufferSubData(gl.ARRAY_BUFFER,offset,v);
+            });
+            visibility.surfaces=surfaces.stats;
+            const contact=new Float32Array(a.length+surfaces.stats.rootVertices*12);
+            contact.set(a);let offset=a.length;
+            for(const page of mesh.pages){contact.set(page.base,offset);offset+=page.base.length;}
+            const cover=bakeContactHeights(contact);
             gl.activeTexture(gl.TEXTURE7);gl.bindTexture(gl.TEXTURE_2D,contactTex);
             gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,contactSize,contactSize,0,gl.RGBA,gl.UNSIGNED_BYTE,cover);
             count = a.length / 12;
             lastTick = -1;
             shadowDirty=true;reflectedAt=-Infinity;reflectionPose=null;
-            return count / 3;
+            return (count+surfaces.stats.rootVertices)/3;
         }
         function bakeShadows() {
             gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFb);
@@ -430,6 +482,11 @@ void main(){
             gl.enableVertexAttribArray(tex);gl.vertexAttribPointer(tex,2,gl.FLOAT,false,48,40);
             gl.enableVertexAttribArray(kind);gl.vertexAttribPointer(kind,1,gl.FLOAT,false,48,36);
             gl.drawArrays(gl.TRIANGLES, 0, count);
+            gl.bindBuffer(gl.ARRAY_BUFFER,surfaceBuffer);
+            gl.vertexAttribPointer(depthPos,3,gl.FLOAT,false,48,0);
+            gl.vertexAttribPointer(tex,2,gl.FLOAT,false,48,40);
+            gl.vertexAttribPointer(kind,1,gl.FLOAT,false,48,36);
+            gl.drawArrays(gl.TRIANGLES,0,surfaces.stats.rootVertices);
             gl.disableVertexAttribArray(tex);gl.disableVertexAttribArray(kind);
             gl.disableVertexAttribArray(depthPos);
             gl.enable(gl.DITHER);
@@ -458,10 +515,20 @@ void main(){
         gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,size,size,0,gl.RGBA,gl.UNSIGNED_BYTE,rgba);
         lastTick=w.tick;lastWorld=w;
         }
-        function drawMesh(buf, len) { gl.bindBuffer(gl.ARRAY_BUFFER, buf); for (const [n, offset] of [['p', 0], ['n', 3], ['c', 6], ['mode', 9],['texCoord',10]]) {
+        function drawMesh(buf, len, ranges=null) { gl.bindBuffer(gl.ARRAY_BUFFER, buf); for (const [n, offset] of [['p', 0], ['n', 3], ['c', 6], ['mode', 9],['texCoord',10]]) {
             gl.enableVertexAttribArray(attrs[n]);
             gl.vertexAttribPointer(attrs[n], n === 'mode' ? 1 : n==='texCoord'?2:3, gl.FLOAT, false, 48, offset * 4);
-        } gl.drawArrays(gl.TRIANGLES, 0, len); }
+        }
+            if(!ranges)gl.drawArrays(gl.TRIANGLES,0,len);
+            else if(multi&&ranges.length>1&&ranges.length<=starts.length){
+                for(let i=0;i<ranges.length;i++){
+                    starts[i]=ranges[i].start;
+                    sizes[i]=ranges[i].end-ranges[i].start;
+                }
+                multi.multiDrawArraysWEBGL(gl.TRIANGLES,starts,0,sizes,0,ranges.length);
+            }
+            else for(const range of ranges)gl.drawArrays(gl.TRIANGLES,range.start,range.end-range.start);
+        }
         function draw(cam, land, w, now, dyn) {
             const pixel = renderScale * Math.min(devicePixelRatio || 1, 1.5, 1440 / Math.max(1, canvas.clientWidth));
             const width = Math.max(1, Math.round(canvas.clientWidth * pixel)), height = Math.max(1, Math.round(canvas.clientHeight * pixel));
@@ -472,6 +539,22 @@ void main(){
             }
             const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw), cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
             const f = [sy * cp, sp, -cy * cp], r = [cy, 0, sy], v = cross(r, f), lens = [.56 * width / height, .56], eye = [cam.x, cam.y, cam.z], o = land.orbital ? 1 : 0;
+            if(globalThis.RNCSStream){
+                if(!stream){
+                    stream=RNCSStream.create(land,Mesh,writePage);
+                    visibility.streaming=stream.stats;
+                }
+                const jumped=previousEye&&Math.hypot(eye[0]-previousEye[0],eye[2]-previousEye[2])>7.5;
+                if(jumped){
+                    for(const entry of levels)entry.state.fill(false);
+                    reflectedAt=-Infinity;
+                }
+                previousEye=eye;
+                stream.update(eye,jumped);
+                surfaces.update(eye,height/(2*lens[1]),jumped);
+                if(surfaces.stats.uploaded||jumped)reflectedAt=-Infinity;
+                if(stream.stats.uploaded)reflectedAt=-Infinity;
+            }
             if(w.tick!==lastTick||w!==lastWorld)uploadField(w);
             // The same normalized observables drive every generated world, including live snapshots.
             if(climateSeed!==land.seed){
@@ -518,7 +601,24 @@ void main(){
             gl.uniform1i(u.shadowTex, 1);
             gl.activeTexture(gl.TEXTURE0);
             gl.bindTexture(gl.TEXTURE_2D, fieldTex);
-            drawMesh(fixed, count);
+            const api=globalThis.RNCSVisibility;
+            const visible=visibility.enabled&&clusters?
+                api.plan(clusters,api.planes(reflect(eye),reflect(f),reflect(r),reflect(v),lens),air):null;
+            const selection=levels.length&&visibility.lod?
+                RNCSLevels.ranges(levels,visible??[{start:0,end:count}],reflect(eye),lens,+mirror,starts.length):
+                {ranges:visible,coarse:0};
+            const ranges=selection.ranges;
+            visibility[mirror?'mirror':'main']={coarse:selection.coarse,total:count/3,ranges:ranges?.length??1,calls:multi&&ranges?.length?1:(ranges?.length??1),
+                submitted:ranges?ranges.reduce((sum,q)=>sum+q.end-q.start,0)/3:count/3};
+            drawMesh(fixed,count,ranges);
+            if(stream){
+                const clip=visibility.enabled?api.planes(reflect(eye),reflect(f),reflect(r),reflect(v),lens):null;
+                const pixels=(mirror?reflectedSize:height)/ (2*lens[1]);
+                const solid=surfaces.select(clip,mirror);
+                if(solid.length)drawMesh(surfaceBuffer,0,solid);
+                const pages=stream.select(reflect(eye),clip,pixels,mirror?'mirror':'main');
+                if(pages.length)drawMesh(pageBuffer,0,pages);
+            }
             if (!mirror && dyn && dyn.data.length) {
                 if (lastDynamic !== dyn) {
                     gl.bindBuffer(gl.ARRAY_BUFFER, dynamic);
@@ -530,6 +630,7 @@ void main(){
                 drawMesh(dynamic, dynamicCount);
             }
             if(!mirror && dyn?.instances) for(const avatar of dyn.instances){
+                bindPortrait(avatar.face);
                 const pose=avatar.poseAt?.(now),frame=pose?.frame||avatar.frame,buf=bindFrame(frame);
                 if(pose){
                     for(let i=0;i<poseAttributes.length;i++){
@@ -549,6 +650,7 @@ void main(){
                 drawMesh(buf,frame.length/12);
             }
             stationaryGeometry();
+            bindPortrait(null);
             // Opaque geometry rejects covered sky fragments before running atmospheric shading.
             gl.useProgram(sk);
             view(su);
@@ -569,7 +671,7 @@ void main(){
             }
             renderPass(false);
         }
-        return { upload, draw, gl, get scale() { return renderScale; },get materialAtlasesReady(){return texturesReady;},
+        return { upload, draw, gl, visibility, get scale() { return renderScale; },get materialAtlasesReady(){return texturesReady;},
             atmosphere(){return {wind:air.slice(0,2),coverage:air[2],gust:air[3],fieldMean,fieldRange};},
             motion(){return {...motionStats};},
             setScale(v) { renderScale = clamp(v, .60, 1); }, markField: () => { lastTick = -1; } };
@@ -580,6 +682,7 @@ void main(){
         const tile=blossom?1:rng()<.19?2:0;
         m.rod([x,y-.12*s,z],[x+bend*.4,y+height*.54,z],s*.155,pineBark,6,6);
         m.rod([x+bend*.4,y+height*.54,z],[x+bend,y+height,z],s*.093,pineBark,5,6);
+        const limbs=new Mesh();
         const layers=blossom?4:6;
         for(let tier=0;tier<layers;tier++) {
             const t=tier/(layers-1),count=blossom?5:7;
@@ -591,13 +694,17 @@ void main(){
                 const length=s*(blossom?1.5+.48*Math.sin(t*Math.PI):1.74*(1-.75*t))*(.85+.34*rng());
                 const width=length*(blossom?.62:.515),rise=length*(tile===0?-.08:.40);
                 const tipX=startX+dx*length,tipZ=startZ+dz*length;
-                if(tier<3&&j%2===0)m.rod([startX,y0,startZ],[tipX,y0+rise,tipZ],.044*s,pineBark,4,6);
+                if(tier<3&&j%2===0)limbs.rod([startX,y0,startZ],[tipX,y0+rise,tipZ],.044*s,pineBark,4,6);
                 const point=(f,w,up)=>[startX+dx*length*f+u*width*w,y0+rise*f+up*width,startZ+dz*length*f+v*width*w];
                 const tone=.82+.28*rng(),col=[tone,tone*(blossom?.98:1.04),tone];
                 m.card(point(0,-1,.24),point(1,-1,-.27),point(1,1,.49),point(0,1,.98),11,tile,col);
                 if(blossom)m.card(point(.05,-.6,.88),point(1.04,-.6,.73),point(1.04,.64,-.65),point(.05,.64,-.36),11,tile,col);
             }
         }
+        // Keep trunk and animated cards resident once. Branches form an optional tail.
+        const trim=m.data.length/12;
+        m.data.push(...limbs.data);
+        return trim;
     }
     const stone = rgb('#a5a89b'), wood = rgb('#ab5038'), tile = rgb('#3e5657'), gold = rgb('#c79557');
     function pagoda(m, x, y, z, s, levels, rng) {
@@ -630,13 +737,18 @@ void main(){
             const R = 3.1 * k, top = 1.15 * k, b = base + h;
             for (let side = 0; side < 4; side++) {
                 const pos = (u, rad, dy) => { const a = side * Math.PI / 2; return [x + (u * Math.cos(a) - rad * Math.sin(a)), b + dy, z + (u * Math.sin(a) + rad * Math.cos(a))]; };
+                const eave=Array.from({length:7},(_,j)=>{
+                    const u=j/3-1;
+                    return pos(u*R,R,.46*k*Math.abs(u)**3);
+                });
+                RNCSCurve.sweep(m,eave,.075*k,gold,{steps:2,sides:5});
                 for (let j = 0; j < 6; j++) {
                     let a = -1 + j / 3, c = a + 1 / 3;
                     const edge = t => .46 * k * Math.pow(Math.abs(t), 3), mid = t => .49 * k + .16 * k * t * t;
                     let a0 = pos(a * R, R, edge(a)), b0 = pos(c * R, R, edge(c)), a1 = pos(a * R * .73, R * .73, mid(a)), b1 = pos(c * R * .73, R * .73, mid(c)), a2 = pos(a * top, top, 1.42 * k), b2 = pos(c * top, top, 1.42 * k);
                     m.quad(a0, b0, b1, a1, tile, 9, true);
                     m.quad(a1, b1, b2, a2, tint(tile, 1.08), 9, true);
-                    m.rod(a0, b0, .075 * k, gold, 4);
+
                     if (j % 2 === 0)
                         m.rod(a0, a1, .045 * k, tint(tile, 1.26), 4);
                 }
@@ -683,7 +795,11 @@ void main(){
             globalThis.RNCSRegions.bindLaw(region,world.engine,requested):region;
         const shapeRng=random(seed^0x1a6d9a17);
         const terrain = (x, z) => { let gx = clamp((x / 180 + .5) * (n - 1), 0, n - 1), gz = clamp((z / 180 + .5) * (n - 1), 0, n - 1), i = Math.floor(gx), j = Math.floor(gz), v = (a, b) => world.height[Math.min(n - 1, b) * n + Math.min(n - 1, a)]; const t = gx - i, u = gz - j; return lerp(lerp(v(i, j), v(i + 1, j), t), lerp(v(i, j + 1), v(i + 1, j + 1), t), u); };
-        const river = z => 10 + 12 * Math.sin(z * .037 + phase * .20) + 3.6 * Math.sin(z * .072 + phase * .2);
+        const channel=world.habitat?.channel;
+        const river = channel ? z=>{
+            const u=clamp((z+88)/4,0,44),i=Math.min(43,Math.floor(u));
+            return lerp(channel[i],channel[i+1],u-i);
+        } : z => 10 + 12 * Math.sin(z * .037 + phase * .20) + 3.6 * Math.sin(z * .072 + phase * .2);
         const surface = (x, z) => {
             const k = terrain(x, z), base = (k - .47) * 6.6, dx = Math.abs(x - river(z));
             if (orb) {
@@ -730,8 +846,9 @@ void main(){
                     mesh.data.push(...v,...n,...co,4,0,0);
                 }
             }
-        if (!orb)
-            mesh.quad([-91, 0, -91], [91, 0, -91], [91, 0, 91], [-91, 0, 91], rgb('#457979'), 1, true);
+        RNCSWorldPages.terrain(mesh,res,seed);
+        if(!orb)RNCSWorldPages.water(mesh,h,river);
+
         // Each band is a radial heightfield. Correlated noise carries ridges across adjacent facets.
         const ridgeBands = 3;
         for (let band=0;band<ridgeBands;band++){
@@ -773,10 +890,23 @@ void main(){
             }
         }
         const landmarks = [], protectedSites = (world.habitat?.places||[]).map(p=>({x:p.x,z:p.z,r:3.15}));
+        for(const gate of world.habitat?.gates||[])protectedSites.push({...gate,r:4.2});
+        const auto=world.habitat?.schema==='rncs.settlement/1';
+        const corridor=[];
+        if(auto){
+            const {roads,gates}=world.habitat;
+            for(const {a,b,length} of roads)for(let i=1;i<length;i+=2)
+                corridor.push({x:lerp(gates[a].x,gates[b].x,i/length),z:lerp(gates[a].z,gates[b].z,i/length),r:1.6});
+            corridor.push({x:gates[0].x-2,z:gates[0].z+7,r:5});
+            protectedSites.push(...corridor);
+        }
         let templeCount=0,stationCount=0;
         const place = (x, z, s, l, name) => {
+            if(corridor.some(p=>Math.hypot(p.x-x,p.z-z)<p.r+3.55*s))return;
+            if(world.habitat?.gates?.some(p=>Math.hypot(p.x-x,p.z-z)<4.5+3.55*s))return;
             if(world.habitat?.places.some(p=>Math.hypot(p.x-x,p.z-z)<3.15+3.55*s))return;
             const y = h(x, z); protectedSites.push({ x, z, y, s, r: 3.55 * s }); landmarks.push({ x, z, name });
+            const begin=mesh.data.length;
             // A grounded retaining course follows the actual collision surface on each side.
             const footprint=3.23*s,topY=y+.09*s;
             for(let side=0;side<4;side++){
@@ -790,7 +920,8 @@ void main(){
             if (shapeRng()<appearance.structureMix){stationCount++;
             station(mesh, x, y, z, s, rng);
         }else {templeCount++;
-            pagoda(mesh, x, y, z, s, l, rng);} };
+            pagoda(mesh, x, y, z, s, l, rng);}
+            RNCSWorldPages.building(mesh,begin); };
         const delta = (rng() - .5) * 8;
         let vegetationCount=0;
         if (!orb) {
@@ -804,16 +935,43 @@ void main(){
                 if (!protectedSites.some(p => Math.hypot(p.x - x, p.z - z) < p.r + 3))
                     place(x, z, .6 + rng() * .25, 1, '山舍');
             }
-            const z = 12 + delta * .4, rx = river(z), a = rx - 13, b = rx + 13, segments = 24, y0 = Math.max(h(a, z), .4), y1 = Math.max(h(b, z), .4), walk = t => lerp(y0, y1, t) + 2.4 * Math.sin(t * Math.PI) + .68;
+            const z = 12 + delta * .4, rx = river(z), span=channel?18:13, a = rx - span, b = rx + span, segments = 24, y0 = Math.max(h(a, z), .4), y1 = Math.max(h(b, z), .4), walk = t => lerp(y0, y1, t) + 2.4 * Math.sin(t * Math.PI) + (channel ? .09 : .68);
             for (let i = 0; i < segments; i++) {
                 let t = i / segments, u = (i + 1) / segments, x = lerp(a, b, t), xx = lerp(a, b, u), y = walk(t), yy = walk(u);
                 mesh.quad([x, y, z - 1.4], [xx, yy, z - 1.4], [xx, yy, z + 1.4], [x, y, z + 1.4], rgb('#9a8266'), 0, true);
                 for (const sign of [-1, 1]) {
-                    mesh.rod([x, y + .72, z + sign * 1.38], [xx, yy + .72, z + sign * 1.38], .075, wood, 4);
+
                     if (i % 3 === 0) {
                         mesh.box(x, y, z + sign * 1.38, .19, .99, .19, wood);
                         mesh.box(x, y + .99, z + sign * 1.38, .27, .12, .27, gold);
                     }
+                }
+            }
+            for(const sign of [-1,1]){
+                const railZ=z+sign*1.38;
+                const line=(h,offset=0)=>Array.from({length:9},(_,j)=>{
+                    const t=j/8;
+                    return [lerp(a,b,t),walk(t)+h,railZ+sign*offset];
+                });
+                RNCSCurve.sweep(mesh,line(.76),.086,wood,{steps:4,sides:8,mode:6});
+                RNCSCurve.sweep(mesh,line(.32),.046,gold,{steps:4});
+                RNCSCurve.sweep(mesh,line(-.19),.18,wood,{steps:4,sides:8,mode:6});
+                for(let j=0;j<=8;j++){
+                    const x=lerp(a,b,j/8),y=walk(j/8);
+                    if(j===8){
+                        mesh.box(x,y,railZ,.19,.99,.19,wood);
+                        mesh.box(x,y+.99,railZ,.27,.12,.27,gold);
+                    }
+                    if(j%2===0){
+                        mesh.cone(x,y+1.11,railZ,.13,.15,.30,8,rgb('#ffc47b'),0,2);
+                        mesh.cone(x,y+1.41,railZ,.23,.045,.14,8,tile);
+                    }
+                    if(j===8)continue;
+                    const scallop=Array.from({length:5},(_,h)=>{
+                        const t=(j+h/4)/8;
+                        return [lerp(a,b,t),walk(t)+.72-.37*Math.sin(Math.PI*h/4),railZ];
+                    });
+                    RNCSCurve.sweep(mesh,scallop,.032,gold,{steps:2,sides:5});
                 }
             }
             landmarks.push({ x: rx, z, name: '过云桥' });
@@ -863,7 +1021,9 @@ void main(){
             else if (v < vegetation*.98+.21) {
                 vegetationCount++;
                 const blossom = v < .16, s = .56 + rng() * (blossom ? .69 : .9);
-                tree(mesh, x, y, z, s, rng, blossom);
+                const start=mesh.data.length/12;
+                const trim=tree(mesh, x, y, z, s, rng, blossom);
+                globalThis.RNCSLevels?.register(mesh,start,[],.11,trim);
             }
             else
                 mesh.lump(x, y + .28, z, .7 + rng() * 1.2, .43 + rng() * .7, .74 + rng(), tint(mount, .84 + rng() * .22), rng, 5);
@@ -894,12 +1054,12 @@ void main(){
             for(let i=0;i<segments;i++){
                 const a=i/segments,b=(i+1)/segments;
                 if(Math.min(point(a,0)[1],point(b,0)[1])>=.25){
-                    mesh.quad(point(a,-1),point(b,-1),point(b,1),point(a,1),orb?rgb('#a19380'):rgb('#b5a58a'),3,true);
+                    RNCSWorldPages.road(mesh,point(a,-1),point(b,-1),point(b,1),point(a,1),orb?rgb('#a19380'):rgb('#b5a58a'),3);
                 }
             }
         };
-        const spawn = { x: 39 + delta * .25, z: 43, yaw: -.71, pitch: -.095 };
-        if (!orb && bridge) {
+        const spawn = auto?{x:world.habitat.gates[0].x-2,z:world.habitat.gates[0].z+7,yaw:-.18,pitch:-.12}:channel?{x:world.habitat.gates[0].x-1,z:49,yaw:.12,pitch:-.13}:{ x: 39 + delta * .25, z: 43, yaw: -.71, pitch: -.095 };
+        if (!orb && bridge && !channel) {
             for (let i = 0; i < 5; i++) {
                 let u = (i + .35) / 5, x = lerp(spawn.x, bridge.b, u) + 1.3, z = lerp(spawn.z, bridge.z, u), y = h(x, z);
                 if (y < .25)
@@ -911,7 +1071,11 @@ void main(){
             }
         }
         if (bridge) {
-            trail(spawn.x, spawn.z, bridge.b + 1, bridge.z);
+            if(channel){
+                const first=world.habitat.gates[0],last=world.habitat.gates.at(-1);
+                trail(spawn.x,spawn.z,first.x,first.z);
+                trail(last.x,last.z,bridge.b,bridge.z);
+            }else trail(spawn.x, spawn.z, bridge.b + 1, bridge.z);
             trail(bridge.a - 1, bridge.z, -18 + delta, -13);
         }
         else
@@ -926,6 +1090,12 @@ void main(){
     }
     function entity(m, x, y, z, scale, phase, orb, ecology, level, options={}) {
         const s = scale, walk = Math.sin(phase), dark = orb ? rgb('#405767') : rgb('#584858');
+        if(!options.peer&&options.tier>=1){
+            const n=options.tier===1?7:4;
+            m.cone(x,y,z,.32*s,.19*s,1.34*s,n,orb?rgb('#9db7c1'):rgb('#8f5550'),0,6);
+            m.ellipsoid(x,y+1.52*s,z,.21*s,.26*s,.21*s,rgb('#e7c9a4'),n,3);
+            return;
+        }
         if (ecology) {
             const coat = orb ? rgb('#a9b1af') : rgb('#a9865e');
             m.ellipsoid(x,y+.77*s,z,.25*s,.31*s,.53*s,coat);

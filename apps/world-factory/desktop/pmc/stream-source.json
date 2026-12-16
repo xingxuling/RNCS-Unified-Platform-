@@ -1,0 +1,19 @@
+{
+  "massSHA256": "0cb75f9de1175efcdb312ac80a4b8d644b52e95d788d0457a04f505afbbba166",
+  "build": 61469031,
+  "nativeCases": 110,
+  "files": {
+    "Plugins/PCG/Source/PCG/Private/Helpers/PCGHelpers.cpp": "8bfc001d8334f1fb81d37fa93590841a629906e14eec9b0c0c2566e6f041e218",
+    "Plugins/PCG/Source/PCG/Private/Elements/PCGSurfaceSampler.cpp": "d8ba6f8369ed0ab24998814a5ebad44427233467e5690ab53385f731c0a88bca",
+    "Source/Runtime/Core/Public/Math/RandomStream.h": "1f58ef9e87a5d43e52f1eda62799517457c5b9fc3bf15dd412b31bb52c539a7b",
+    "Source/Runtime/Engine/Public/WorldPartition/RuntimeSpatialHash/RuntimeSpatialHashGridHelper.h": "3ae6f0e965d28982f5e12f3030f191b0416c796f8aabf8552860ee7eab6f4a46",
+    "Shaders/Private/Nanite/NaniteClusterCulling.usf": "d9474321f8feb80e5d995004dce45ffe4ff75e030f8413dc7bbaf3b0102cc13b"
+  },
+  "rules": [
+    "reckon accept(p0 : Number, p1 : Number) -> Truth = (p0 < p1)",
+    "reckon inside(p0 : Number, p1 : Number) -> Truth = choose((p0 < 0), false, (p0 < p1))",
+    "reckon visit(p0 : Number, p1 : Number, p2 : Number, p3 : Number) -> Truth = choose((p0 <= p2), (p1 >= p3), false)",
+    "reckon tier(p0 : Number, p1 : Number, p2 : Number, p3 : Number, p4 : Number) -> Number = choose((p0 >= p2), 2, choose((p0 >= p1), choose((p3 == 2), choose((p0 >= p4), 2, 1), 1), 0))",
+    "reckon fits(p0 : Number, p1 : Number, p2 : Number) -> Truth = ((p0 + p1) <= p2)"
+  ]
+}

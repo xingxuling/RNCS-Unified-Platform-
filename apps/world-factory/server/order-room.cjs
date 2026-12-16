@@ -10,7 +10,9 @@ function createOrderRoom(manifest, saved, knownPlayers) {
     const model=planner(stocks.map(s=>s.capacity),contract.word,contract);
     let sim=createDynamics({manifest}), attempt=1, round=0, status='playing', pending=null, history=[],previous=null;
     const quantities=()=>sim.publicState().stocks.map(s=>s.quantity);
-    const choices=()=>model.choices(quantities(),round);
+    const risk=contract.resilience;
+    const left=()=> (risk?.budget??0)-history.filter(turn=>turn.failed).length;
+    const choices=()=>model.choices(quantities(),round,left());
     const nextActions=()=>status==='playing'?choices():status==='stranded'?[{id:-1,edge:null,after:contract.initial,remaining:contract.proof.minInterventions}]:[];
     const corrupt=()=>{throw Error('阶方程世界存档与实际轨迹不一致');};
     const votersOk=ids=>Array.isArray(ids)&&new Set(ids).size===ids.length&&ids.every(id=>validId(id)&&knownPlayers.has(id));
@@ -21,16 +23,18 @@ function createOrderRoom(manifest, saved, knownPlayers) {
         }
         const before=quantities();
         const candidate=createDynamics({manifest},sim.save());
-        candidate.advanceOrder(choice.edge,actors[0]);
+        const ordinal=1+history.filter(turn=>turn.choice!==0).length;
+        const failed=!!(choice.edge&&risk?.failAttempts.includes(ordinal));
+        candidate.advanceOrder(failed?null:choice.edge,actors[0]);
         const after=candidate.publicState().stocks.map(x=>x.quantity);
-        if(!equal(after,choice.after)) throw Error('权威世界转移与阶方程不一致');
+        if(!equal(after,failed?choice.cancelled:choice.after)) throw Error('权威世界转移与阶方程不一致');
         sim=candidate;round++;
-        const cost=model.layers[round][model.d.encode(after)];
+        const cost=model.costs[0][round][model.d.encode(after)];
         status=cost===infinity?'stranded':round===contract.horizon?'fulfilled':'playing';
         const required=contract.milestones.find(m=>m.at===round);
         const residual=required?Math.max(...after.map((q,i)=>Math.max(0,required.stock[i][0]-q,q-required.stock[i][1]))):null;
         if(residual>0&&status!=='stranded')throw Error('正向实测与阶方程验收冲突');
-        history.push({round,choice:choice.id,actors:[...actors],before,after,residual,status}); pending=null;
+        history.push({round,choice:choice.id,actors:[...actors],before,after,residual,status,...(risk?{failed}:{})}); pending=null;
     }
     if(saved!==undefined && saved!==null) {
         if(saved.schema!=='rncs.world-order-save/1'||!Number.isSafeInteger(saved.attempt)||saved.attempt<1||
@@ -74,11 +78,12 @@ function createOrderRoom(manifest, saved, knownPlayers) {
         if(voters.length<contract.quorum){pending={choice:choice.id,actors:voters};return {ok:true,changed:true,message:'提案已登记，等待其他玩家签名。'};}
         commit(choice,voters);
         return {ok:true,changed:true,message:choice.id===-1?'已开启新一轮世界目标。':
+            history.at(-1)?.failed?'调配中断，世界已自然演化。请按新库存重新规划。':
             status==='fulfilled'?'所有时刻的世界目标已达成。':status==='stranded'?'本次演化已无法达到目标。':'世界规律已推进一轮。'};
     }
     function view() {
-        const stock=quantities(), cost=model.layers[round][model.d.encode(stock)];
-        return {attempt,round,status,title:contract.title,horizon:contract.horizon,quorum:contract.quorum,
+        const stock=quantities(), cost=model.costs[left()][round][model.d.encode(stock)];
+        return {...(risk?{outagesLeft:left()}:{}),attempt,round,status,title:contract.title,horizon:contract.horizon,quorum:contract.quorum,
             remaining:cost===infinity?null:cost,milestones:contract.milestones,stock,pending:structuredClone(pending),
             previous:structuredClone(previous),history:structuredClone(history),choices:nextActions(),passage:{...contract.passage,open:status==='fulfilled'}};
     }

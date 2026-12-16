@@ -1,0 +1,11 @@
+{
+  "blender": "v4.3.0 fill_mesh_topology, C# test adapter",
+  "fragmentSHA256": "7f88eeaf831cb6efd84ff9af4ac8b717e679e67f64529f65fb1a959f19cfb785",
+  "threeSHA256": "f0b6b119f9ca4d179c1e74299c7971b3a2fa9ac658b8d4460792fb4becf0e449",
+  "nativeCases": 54,
+  "reckons": [
+    "reckon wrap(p0 : Number, p1 : Number) -> Number = choose((p0 == (p1 - 1)), 0, (p0 + 1))",
+    "reckon span(p0 : Number, p1 : Number) -> Number = choose((p0 == (p1 - 1)), (p1 - 2), p0)",
+    "reckon delta(p0 : Number, p1 : Number) -> Number = (p1 - p0)"
+  ]
+}

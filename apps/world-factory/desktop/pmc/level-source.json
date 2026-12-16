@@ -1,0 +1,9 @@
+{
+  "build": 61469031,
+  "nativeCases": 82,
+  "sourceHashes": [
+    "7bc2e596081454eec6053b53931d5b7809d35c2bb9b23fa90edd80c687d8ecda",
+    "f624c8e1e94259ca812115b14dd0009285c4c1c732c1a06746c960f4e0700a7d"
+  ],
+  "rule": "reckon pmc_result0(p0 : Number, p1 : Number, p2 : Number, p3 : Truth) -> Truth = choose(p3, (p0 < p2), (p0 < p1))"
+}

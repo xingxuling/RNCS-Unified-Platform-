@@ -17,6 +17,12 @@
     function forecast(){
         if(!state?.order)return;
         const c=state.order.choices.find(v=>v.id===Number(sel.value));
+        if(c&&c.worst!==undefined){
+            const miss=c.cancelled?' 中断后 '+c.cancelled.join(' / ')+'。':'';
+            $('order-forecast-result').textContent='正常推进后 '+c.after.join(' / ')+'。'+miss+
+                (c.worst===null?' 此选择无法保证按期达标。':' 若后续按最优方案，含本轮最多需调配 '+c.worst+' 次。');
+            return;
+        }
         $('order-forecast-result').textContent=c?'下一轮库存　'+c.after.join(' / ')+'。'+(c.remaining===null?'沿此分支无法达成全部目标。':'此后最少还需 '+c.remaining+' 次调配。'):'';
     }
     function display(view,force=false){
@@ -60,7 +66,17 @@
             failed?'当前状态已离开后续目标的逆像。同行者可以共同开启下一次尝试。':
             pending?'已签名 '+pending.actors.length+' / '+o.quorum+'。其他玩家可核对本轮提案并签署。':
             '选择如何调配，或让世界自行演化。每轮需要 '+o.quorum+' 位不同玩家共同签署。';
-        const selection=sel.value;sel.replaceChildren(...o.choices.map(c=>{const opt=element('option',edgeName(c,ids));opt.value=String(c.id);return opt;}));
+        const resilient=o.outagesLeft!==undefined;
+        if(resilient&&active){
+            $('order-instruction').textContent=(o.history.at(-1)?.failed?'上轮调配中断，已重新推演。':'')+
+                '还可能中断 '+o.outagesLeft+' 次。'+(o.remaining===null?'当前已无法保证达标，仍可尝试。':'推荐方案最多还需调配 '+o.remaining+' 次。')+
+                $('order-instruction').textContent;
+            $('order-forecast').open=true;
+        }
+        const turnKey=JSON.stringify([view.manifest.id,o.attempt,o.round]);
+        const selection=resilient&&sel.dataset.turn!==turnKey?String(o.choices.find(c=>c.recommended)?.id??0):sel.value;
+        sel.dataset.turn=turnKey;
+        sel.replaceChildren(...o.choices.map(c=>{const opt=element('option',(c.recommended?'推荐 · ':'')+edgeName(c,ids));opt.value=String(c.id);return opt;}));
         if(pending)sel.value=String(pending.choice);
         else if(o.choices.some(c=>String(c.id)===selection))sel.value=selection;
         sel.disabled=!!pending||busy;

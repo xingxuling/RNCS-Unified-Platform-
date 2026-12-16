@@ -29,9 +29,10 @@ internal sealed class WorldFactory : Form {
         var document=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(File.ReadAllText(input,Encoding.UTF8));
         return document!=null && document.ContainsKey("goal") && document.ContainsKey("world");
     }
-    static ProcessStartInfo Generation(string directory,string input,string target,bool synthesize) {
+    readonly Button repair=new Button();
+    static ProcessStartInfo Generation(string directory,string input,string target,bool synthesize,bool adjust=false) {
         string script=synthesize?Path.Combine(directory,"synthesis","synthesize.cjs"):Path.Combine(directory,"factory","cli.cjs");
-        return new ProcessStartInfo(Path.Combine(directory,"runtime","node.exe"),Q(script)+(synthesize?" ":" generate ")+Q(input)+" "+Q(target)){
+        return new ProcessStartInfo(Path.Combine(directory,"runtime","node.exe"),Q(script)+(synthesize?" ":adjust?" repair-order ":" generate ")+Q(input)+" "+Q(target)){
           WorkingDirectory=directory,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,
           RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8};
     }
@@ -53,7 +54,7 @@ internal sealed class WorldFactory : Form {
         b.Margin=new Padding(0,3,7,3);b.Click+=click;
     }
     WorldFactory() {
-        Text="RNCS 世界工坊 0.5.0";MinimumSize=new Size(840,580);Size=new Size(1020,730);
+        Text="RNCS 世界工坊 0.13.0";MinimumSize=new Size(840,580);Size=new Size(1020,730);
         Font=new Font("Microsoft YaHei UI",10);BackColor=bg;ForeColor=ink;StartPosition=FormStartPosition.CenterScreen;
         var shell=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(23),ColumnCount=2,RowCount=1};
         shell.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,56));shell.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,44));Controls.Add(shell);
@@ -69,6 +70,7 @@ internal sealed class WorldFactory : Form {
         var load=new Button();SetupButton(load,"打开规格",LoadSpec);actions.Controls.Add(load);
         var save=new Button();SetupButton(save,"另存规格",SaveSpec);actions.Controls.Add(save);
         SetupButton(create,"生成独立世界",Generate);actions.Controls.Add(create);
+        SetupButton(repair,"最小顺延并生成",Generate);actions.Controls.Add(repair);
         var right=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=8,Padding=new Padding(14,0,0,0)};
         for(int i=0;i<7;i++)right.RowStyles.Add(new RowStyle(SizeType.AutoSize));right.RowStyles.Add(new RowStyle(SizeType.Percent,100));shell.Controls.Add(right,1,0);
         DrawLabel(right,"世界房间",0,true);DrawLabel(right,"生成后可开服，或带走整个输出文件夹。",1,false);
@@ -87,7 +89,7 @@ internal sealed class WorldFactory : Form {
         if(File.Exists(synthesisExample))templateFiles.Add("从资源目标合成新规则",synthesisExample);
         templates.SelectedIndexChanged+=delegate{try{if(templates.SelectedItem!=null)editor.Text=File.ReadAllText(templateFiles[(string)templates.SelectedItem],Encoding.UTF8).Replace("\r\n","\n").Replace("\n","\r\n");}catch(Exception ex){Log(ex.Message);}};
         foreach(string label in templateFiles.Keys)templates.Items.Add(label);
-        if(templates.Items.Contains("00-connected-world.json"))templates.SelectedItem="00-connected-world.json";
+        if(templates.Items.Contains("00-auto.json"))templates.SelectedItem="00-auto.json";
         else if(templates.Items.Count>0)templates.SelectedIndex=0;
         FormClosing+=delegate(object sender,FormClosingEventArgs e){
           if(host!=null&&!host.HasExited&&!closing){e.Cancel=true;closing=true;StopRoom(this,EventArgs.Empty);}
@@ -106,17 +108,18 @@ internal sealed class WorldFactory : Form {
     }
     async void Generate(object sender,EventArgs e){
         if(host!=null&&!host.HasExited){Log("请先保存并关闭当前房间。");return;}
-        string input=null;create.Enabled=false;start.Enabled=false;
+        bool adjust=sender==repair;string input=null;repair.Enabled=false;create.Enabled=false;start.Enabled=false;
         try{
           Directory.CreateDirectory(projectHome);input=Path.Combine(Path.GetTempPath(),"rncs-goals-"+Guid.NewGuid().ToString("N")+".json");
           File.WriteAllText(input,editor.Text,new UTF8Encoding(false));
           string target=Path.Combine(projectHome,DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N").Substring(0,6));
           bool synthesize=IsSynthesis(input);
+          if(adjust&&synthesize)throw new Exception("请使用含有阶目标的世界规格。");
           string reply=null;Log(synthesize?"正在从库存与体验约束合成生产规则…":"正在求解世界规格并生成可独立开服的文件夹…");
-          int exit=await System.Threading.Tasks.Task.Run(()=>Run(Generation(root,input,target,synthesize),out reply));
+          int exit=await System.Threading.Tasks.Task.Run(()=>Run(Generation(root,input,target,synthesize,adjust),out reply));
           if(exit!=0)throw new Exception(reply);generated=target;
           var result=json.Deserialize<Dictionary<string,object>>(reply);
-          string recipes="";
+          string recipes=adjust?"。各目标统一顺延 "+result["shift"]+" 轮，原规格保持不变。":"";
           if(synthesize){
             var certificate=(Dictionary<string,object>)result["certificate"];
             recipes="\r\n合成 "+certificate["links"]+" 条规则，"+certificate["runtimeSteps"]+" 步达到目标，材料成本 "+certificate["minimumRuntimeCost"]+"。";
@@ -127,7 +130,7 @@ internal sealed class WorldFactory : Form {
           if(transport=="exact")transport="精确解";
           if(transport=="approximate")transport="近似解";
           Log("世界已生成 "+result["world"]+recipes+"\r\n输运反演为"+transport+"，协作目标误差 "+residual+"。\r\n输出目录 "+Path.GetFileName(target));
-        }catch(Exception ex){Log(ex.Message);}finally{if(input!=null&&File.Exists(input))File.Delete(input);create.Enabled=true;start.Enabled=generated!=null;}
+        }catch(Exception ex){Log(ex.Message);}finally{if(input!=null&&File.Exists(input))File.Delete(input);repair.Enabled=true;create.Enabled=true;start.Enabled=generated!=null;}
     }
     void StartRoom(object sender,EventArgs e){
         if(generated==null)return;

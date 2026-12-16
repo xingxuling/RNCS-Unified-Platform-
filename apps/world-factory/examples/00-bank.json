@@ -1,0 +1,484 @@
+{
+  "name": "河岸驿路",
+  "seed": 4719,
+  "palette": "cultivation",
+  "appearance": {
+    "skyTint": [
+      1.03,
+      0.96,
+      0.91
+    ],
+    "groundTint": [
+      0.83,
+      1.04,
+      0.88
+    ],
+    "haze": 0.49,
+    "structureMix": 0.12
+  },
+  "goals": {
+    "transport": [
+      0.6,
+      0.975,
+      0.5,
+      0
+    ],
+    "cooperation": {
+      "participants": 2,
+      "synchrony": 0,
+      "propagation": 1,
+      "persistence": 0.8
+    },
+    "landscape": {
+      "relief": 0.31,
+      "vegetation": 0.38,
+      "settlement": 0.92
+    },
+    "production": {
+      "resources": [
+        "河砂",
+        "滤层",
+        "净水",
+        "储液"
+      ],
+      "initial": [
+        4,
+        0,
+        0,
+        0
+      ],
+      "target": [
+        0,
+        0,
+        1,
+        3
+      ],
+      "links": [
+        {
+          "from": "河砂",
+          "to": "滤层",
+          "cost": 1,
+          "action": "筛选"
+        },
+        {
+          "from": "滤层",
+          "to": "净水",
+          "cost": 2,
+          "action": "沉降"
+        },
+        {
+          "from": "净水",
+          "to": "储液",
+          "cost": 1,
+          "action": "收存"
+        },
+        {
+          "from": "河砂",
+          "to": "储液",
+          "cost": 7,
+          "action": "直接提取"
+        }
+      ]
+    },
+    "dynamics": {
+      "stocks": [
+        {
+          "id": "upstream",
+          "capacity": 4,
+          "initial": 4
+        },
+        {
+          "id": "weir",
+          "capacity": 3,
+          "initial": 0
+        },
+        {
+          "id": "garden",
+          "capacity": 4,
+          "initial": 0
+        },
+        {
+          "id": "store",
+          "capacity": 3,
+          "initial": 0
+        }
+      ],
+      "observations": {
+        "rows": [
+          {
+            "before": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "after": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "steps": 1
+          },
+          {
+            "before": [
+              0,
+              0,
+              4,
+              3
+            ],
+            "after": [
+              0,
+              0,
+              4,
+              3
+            ],
+            "steps": 1
+          },
+          {
+            "before": [
+              0,
+              1,
+              4,
+              2
+            ],
+            "after": [
+              0,
+              0,
+              4,
+              3
+            ],
+            "steps": 1
+          },
+          {
+            "before": [
+              0,
+              2,
+              4,
+              1
+            ],
+            "after": [
+              0,
+              1,
+              4,
+              2
+            ],
+            "steps": 1
+          },
+          {
+            "before": [
+              0,
+              3,
+              4,
+              0
+            ],
+            "after": [
+              0,
+              2,
+              4,
+              1
+            ],
+            "steps": 1
+          },
+          {
+            "before": [
+              1,
+              0,
+              3,
+              3
+            ],
+            "after": [
+              0,
+              0,
+              4,
+              3
+            ],
+            "steps": 1
+          },
+          {
+            "before": [
+              1,
+              1,
+              3,
+              2
+            ],
+            "after": [
+              0,
+              0,
+              4,
+              3
+            ],
+            "steps": 1
+          },
+          {
+            "before": [
+              1,
+              2,
+              3,
+              1
+            ],
+            "after": [
+              0,
+              1,
+              4,
+              2
+            ],
+            "steps": 1
+          },
+          {
+            "before": [
+              1,
+              3,
+              3,
+              0
+            ],
+            "after": [
+              1,
+              1,
+              4,
+              1
+            ],
+            "steps": 1
+          },
+          {
+            "before": [
+              2,
+              0,
+              2,
+              3
+            ],
+            "after": [
+              0,
+              1,
+              3,
+              3
+            ],
+            "steps": 1
+          },
+          {
+            "before": [
+              2,
+              1,
+              2,
+              2
+            ],
+            "after": [
+              0,
+              1,
+              3,
+              3
+            ],
+            "steps": 1
+          },
+          {
+            "before": [
+              2,
+              2,
+              2,
+              1
+            ],
+            "after": [
+              1,
+              1,
+              3,
+              2
+            ],
+            "steps": 1
+          },
+          {
+            "before": [
+              2,
+              3,
+              2,
+              0
+            ],
+            "after": [
+              2,
+              1,
+              3,
+              1
+            ],
+            "steps": 1
+          },
+          {
+            "before": [
+              3,
+              0,
+              1,
+              3
+            ],
+            "after": [
+              1,
+              1,
+              2,
+              3
+            ],
+            "steps": 1
+          },
+          {
+            "before": [
+              3,
+              1,
+              1,
+              2
+            ],
+            "after": [
+              1,
+              1,
+              2,
+              3
+            ],
+            "steps": 1
+          },
+          {
+            "before": [
+              3,
+              2,
+              1,
+              1
+            ],
+            "after": [
+              2,
+              1,
+              2,
+              2
+            ],
+            "steps": 1
+          },
+          {
+            "before": [
+              3,
+              3,
+              1,
+              0
+            ],
+            "after": [
+              3,
+              1,
+              2,
+              1
+            ],
+            "steps": 1
+          },
+          {
+            "before": [
+              4,
+              0,
+              0,
+              3
+            ],
+            "after": [
+              2,
+              1,
+              1,
+              3
+            ],
+            "steps": 1
+          },
+          {
+            "before": [
+              4,
+              1,
+              0,
+              2
+            ],
+            "after": [
+              2,
+              1,
+              1,
+              3
+            ],
+            "steps": 1
+          },
+          {
+            "before": [
+              4,
+              2,
+              0,
+              1
+            ],
+            "after": [
+              3,
+              1,
+              1,
+              2
+            ],
+            "steps": 1
+          },
+          {
+            "before": [
+              4,
+              3,
+              0,
+              0
+            ],
+            "after": [
+              4,
+              1,
+              1,
+              1
+            ],
+            "steps": 1
+          },
+          {
+            "before": [
+              4,
+              3,
+              4,
+              3
+            ],
+            "after": [
+              4,
+              3,
+              4,
+              3
+            ],
+            "steps": 1
+          }
+        ],
+        "maxTransfers": 3,
+        "maxUnits": 2,
+        "budget": 18000,
+        "maxAbsoluteError": 0
+      },
+      "agents": [
+        {
+          "id": "泉守",
+          "home": "upstream",
+          "need": 2,
+          "every": 2,
+          "sense": [
+            "weir",
+            "garden",
+            "store"
+          ]
+        },
+        {
+          "id": "堰守",
+          "home": "weir",
+          "need": 2,
+          "every": 3,
+          "sense": [
+            "upstream",
+            "garden",
+            "store"
+          ]
+        },
+        {
+          "id": "园守",
+          "home": "garden",
+          "need": 2,
+          "every": 4,
+          "sense": [
+            "upstream",
+            "weir",
+            "store"
+          ]
+        }
+      ]
+    },
+    "bank": {
+      "closed": -1
+    }
+  }
+}

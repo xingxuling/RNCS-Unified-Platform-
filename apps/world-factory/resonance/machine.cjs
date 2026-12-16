@@ -50,6 +50,21 @@ function pulse(p,s,r,dir){
     const border=sign>0?r.hi-s.stock[r.to]:s.stock[r.to]-r.lo;
     return {sign,units:transfer(p,s,a,b,Math.min(r.units,Math.max(0,border))),a,b};
 }
+function traffic(p,s){
+    return p.stocks.map((_,k)=>s.agents.reduce((n,a)=>n+(a.policy.outcomes['site:'+k]?.attempts||0),0));
+}
+function walk(p,s,model,agent,record){
+    const trip=agent.trip, path=p.bank.routes[model.home][trip.k];
+    if(++trip.step<2*(path.length-1))return;
+    delete agent.trip;
+    complete(p,s,model,agent,record,trip.k,trip.inward);
+}
+function location(p,model,agent){
+    const t=agent.trip;
+    if(!t)return p.bank.gates[model.home];
+    const path=p.bank.routes[model.home][t.k];
+    return path[Math.min(t.step,2*(path.length-1)-t.step)];
+}
 function runAgent(p,s,model,agent,record){
     const deficit=model.need-s.stock[model.home];
     if(deficit===0)return;
@@ -63,10 +78,19 @@ function runAgent(p,s,model,agent,record){
         const bin=Math.min(3,Math.floor(4*accessible/max));
         const type='site:'+k,visits=agent.policy.outcomes[type]?.attempts??0;
         const experienceAtSite=agent.relations.reduce((total,r)=>total+(r.sites[k]||0),0);
-        const score=bin*24+32*estimateSite(agent.policy,k)+14/(1+visits)+6*Math.tanh(experienceAtSite/3);
+        const route=p.bank?.routes[model.home][k];
+        if(p.bank&&(!route||k===model.home))continue;
+        const cost=p.bank?(route.length-1)*2/(1+.1*Math.min(8,traffic(p,s)[k])):0;
+        const score=bin*24-cost+32*estimateSite(agent.policy,k)+14/(1+visits)+6*Math.tanh(experienceAtSite/3);
         if(score>best){best=score;selected=i;}
     }
-    const k=model.sense[selected],a=inward?k:model.home,b=inward?model.home:k;
+    if(selected<0)return;
+    const k=model.sense[selected];
+    if(p.bank){agent.trip={k,step:0,inward};return;}
+    complete(p,s,model,agent,record,k,inward);
+}
+function complete(p,s,model,agent,record,k,inward){
+    const a=inward?k:model.home,b=inward?model.home:k;
     const units=transfer(p,s,a,b,1);
     recordSiteOutcome(agent.policy,k,units>0);
     agent.lastChoice=p.stocks[k].id;agent.actions++;
@@ -91,14 +115,15 @@ function advance(p,s,record=true){
         if(units){r.firings++;r.transferred+=units;experience(p,s,r.approvals,r.from,r.to,units);
             if(record)journal(s,'authored-flow',r.id,p.stocks[r.from].id,p.stocks[r.to].id,units,'玩家编写的世界规则已生效');}
     }
-    for(let i=0;i<p.agents.length;i++)if(s.tick%p.agents[i].every===0)runAgent(p,s,p.agents[i],s.agents[i],record);
+    for(let i=0;i<p.agents.length;i++)if(p.bank&&s.agents[i].trip)walk(p,s,p.agents[i],s.agents[i],record);
+    else if(s.tick%p.agents[i].every===0)runAgent(p,s,p.agents[i],s.agents[i],record);
     s.polarity=Math.sign(s.stock[focus]-previous);
 }
 
 function createDynamics({manifest},saved){
     const bundle=manifest?.dynamics;
     if(bundle?.schema!=='rncs.stock-flow/1')throw Error('A compiled dynamics manifest is required');
-    const p=bundle.program,ids=p.stocks.map(s=>s.id),find=id=>ids.indexOf(id),s=saved?clone(saved.state):initial(p);
+    const p=manifest.habitat?.routes?{...bundle.program,bank:manifest.habitat}:bundle.program,ids=p.stocks.map(s=>s.id),find=id=>ids.indexOf(id),s=saved?clone(saved.state):initial(p);
     const validNode=i=>integer(i,0,ids.length-1),validActor=id=>typeof id==='string'&&id.trim().length>0&&id.length<=128;
     const validGuardian=g=>g===null||g&&validNode(g.stock)&&integer(g.atLeast,0,p.stocks[g.stock].capacity);
     if(saved){
@@ -119,6 +144,12 @@ function createDynamics({manifest},saved){
             r.approvals.some(id=>!s.players.some(v=>v.id===id))))invalid();
         for(let i=0;i<s.agents.length;i++){
             const a=s.agents[i];if(!a||typeof a!=='object')invalid();
+            if(a.trip!==undefined){
+                const t=a.trip,model=p.agents[i];
+                if(!p.bank||!t||!model.sense.includes(t.k)||model.home===t.k||typeof t.inward!=='boolean')invalid();
+                const path=p.bank.routes[model.home][t.k];
+                if(!path||!integer(t.step,0,2*path.length-3)||t.step>s.tick)invalid();
+            }
             a.relations??=[];
             if(!Array.isArray(a.relations)||a.relations.length>8||new Set(a.relations.map(r=>r?.actor)).size!==a.relations.length||
                 a.relations.some(r=>!r||!s.players.some(v=>v.id===r.actor)||!integer(r.first,0,s.tick)||!integer(r.last,r.first,s.tick)||
@@ -178,7 +209,8 @@ function createDynamics({manifest},saved){
         const tension=clamp(2*Math.sqrt(sum(fill.map(v=>(v-density)**2))/fill.length),0,1);
         const signals={activity:clamp(s.activity/Math.max(1,p.total*.25),0,1),scarcity,tension,phase:focus,polarity:s.polarity};
         return {id:bundle.id,tick:s.tick,stocks:p.stocks.map((v,i)=>({id:v.id,quantity:s.stock[i],capacity:v.capacity})),
-            agents:p.agents.map((a,i)=>({id:a.id,home:ids[a.home],need:a.need,lastChoice:s.agents[i].lastChoice,actions:s.agents[i].actions,
+            ...(p.bank?{traffic:traffic(p,s)}:{}),
+            agents:p.agents.map((a,i)=>({...(p.bank?{position:{...location(p,a,s.agents[i])},returning:!!s.agents[i].trip&&s.agents[i].trip.step>=p.bank.routes[a.home][s.agents[i].trip.k].length-1,destination:s.agents[i].trip?ids[s.agents[i].trip.k]:null}:{}),id:a.id,home:ids[a.home],need:a.need,lastChoice:s.agents[i].lastChoice,actions:s.agents[i].actions,
                 relations:s.agents[i].relations.map(r=>({actor:r.actor,first:r.first,last:r.last,balance:r.balance,encounters:r.visits,lastImpact:r.lastImpact})),
                 memory:a.sense.map(k=>({stock:ids[k],estimate:estimateSite(s.agents[i].policy,k),visits:s.agents[i].policy.outcomes['site:'+k]?.attempts??0}))})),
             players:s.players.map(v=>({...v,observed:v.observed.map(o=>({...o,stock:ids[o.stock]}))})),
