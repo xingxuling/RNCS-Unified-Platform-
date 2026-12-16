@@ -29,3 +29,8 @@ dialog{padding:22px 24px;width:min(90vw,490px)}dialog::backdrop{background:#0209
 @media(max-height:820px){:root{font-size:13px}body{grid-template-rows:41px 45px 1fr 24px}.row{min-height:26px}.row button:first-child{padding:4px 6px}.group{gap:10px;padding:11px 13px}h3{height:36px}.identity{padding:11px 14px}#layers{display:none}#shelf{padding:9px}main{grid-template-rows:minmax(0,1fr) 148px}}
 @media(max-width:1160px){:root{--rail:193px;--prop:242px}.tabs button{padding:0 7px}.tools button{padding:5px}.run button{padding:6px 12px}.group{padding:10px}.group .flex>label{width:44px}.group .flex{gap:4px}.group .xyz{padding:5px 3px}#shelf{gap:5px}.logo{margin-right:3px}#hint,#id{display:none}}
 @media(max-width:950px){.tabs button svg,#title,.tools .sep,.tools button:last-child{display:none}.tabs{gap:0}.tabs button{padding:0 5px}.run button{padding:6px 8px}body{min-width:820px;overflow-x:auto}}
+
+#scrub{margin:6px 0 4px;border-radius:7px;padding:4px 12px 4px 3px;background:#1a2736;border:1px solid #30455a}
+#scrub output{width:120px;flex:none;text-align:right;font:12px Consolas,monospace;color:var(--t)}
+#diagram>svg{height:calc(100% - 85px)}#diagram .flex svg{width:17px;height:17px;min-height:0}
+#diagram g[data-node]:hover rect:first-child{stroke:#ffcf7c;stroke-width:2}

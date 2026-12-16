@@ -47,3 +47,38 @@ jobs:
           path: |
             ${{ runner.temp }}/packages/*.zip
             ${{ runner.temp }}/packages/SHA256SUMS.txt
+  release:
+    needs: windows
+    if: github.repository == 'xingxuling/RNCS-Unified-Platform-' && github.event_name == 'push' && github.event.head_commit.message == 'Publish RNCS Studio 0.1.0-alpha.1 preview'
+    permissions:
+      contents: write
+      actions: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: RNCS-Studio-Windows-x64
+          path: output
+      - uses: actions/download-artifact@v4
+        with:
+          name: RNCS-Screenshots
+          path: output
+      - name: Publish tested prerelease
+        working-directory: output
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          sha256sum --check SHA256SUMS.txt
+          gh release create rncs-studio-v0.1.0-alpha.1 *.zip SHA256SUMS.txt RNCS-*.png \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title 'RNCS Studio 0.1.0-alpha.1 · Windows x64 创作预览版' \
+            --notes '## Windows 创作预览
+          下载 RNCS-Studio-0.1.0-alpha.1-Windows-x64.zip，完整解压到可写的本地 NTFS 目录，运行 RNCS-Studio.exe。使用 Edge 或 Chrome，需 WebGL 2。免安装 Node.js。可从托盘菜单退出。未签名的预发布版本。
+          
+          - 在川原聚落中编辑 8 类布景，调整环境、生成参数及居民造型，保存工程并导出独立世界。
+          - 内置 Reality Studio 工作台入口和 World Body 候选验证。空间体采用独立平面与简化包围盒，旧工作台为单向投影或独立会话。
+          - 当前限定一个聚落模板。尚未验证跨设备多人、完整网格碰撞和所有旧工具链。详情见包内 START-HERE.md。
+          
+          这是编辑器的独立预览版本号，仓库内核沿用现有版本。'
+          gh release view rncs-studio-v0.1.0-alpha.1 --repo "$GITHUB_REPOSITORY" --json url,assets,isPrerelease,tagName --jq '{url,isPrerelease,tagName,files:[.assets[]|{name,size,digest}]}'

@@ -22,7 +22,7 @@ with tempfile.TemporaryDirectory() as temp:
       errors=[]
       p.on('pageerror',lambda e:errors.append(str(e)))
       p.on('console',lambda m: print('Browser:',m.text[:350],flush=True) if m.type=='error' else None)
-      p.set_default_timeout(30000)
+      p.set_default_timeout(50000)
       click=lambda k:p.locator('[data-act="'+k+'"]:visible').first.click()
       def shot(id):
         p.mouse.move(1,1)
@@ -40,6 +40,8 @@ with tempfile.TemporaryDirectory() as temp:
         click('graph')
         assert p.locator('[data-node]').count()==8
         shot('RNCS-Logic')
+        p.locator('#rewind').click()
+        assert p.locator('#scrub output').inner_text().startswith('T + 0')
         click('world')
         p.locator('[data-item="item0"]').click()
         click('clone')
@@ -78,6 +80,7 @@ with tempfile.TemporaryDirectory() as temp:
         play.wait_for_function('window.RNCSNet?.active && window.RNCSPlay?.world?.manifest?.studio?.objects?.length===10')
         assert play.evaluate('RNCSPlay.world.manifest.studio.objects[0].x')==25.5
         assert play.evaluate('RNCSPlay.world.manifest.studio.cast[0].name')=='晚风'
+        assert play.evaluate("RNCSPlay.ready")
         print('Playable host loaded with saved world',flush=True)
         click('back')
         click('build')

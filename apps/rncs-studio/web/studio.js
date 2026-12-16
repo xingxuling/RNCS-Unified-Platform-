@@ -63,7 +63,7 @@ function rebuild(){
 }
 function install(data){
  const m=data.manifest
- roster=data.roster
+ roster=data.roster;trace=data.trace
  const area=RNCSRegions.describe(m.seed,m.theme,0,0,m)
  world=RNCSRoot.createWorld(RNCSRoot.generate({seed:area.seed,theme:m.theme,size:32,target:m.law,constraints:m.constraints}).engine)
  Object.assign(world,{manifest:m,habitat:m.habitat,dynamics:data.dynamics})
@@ -116,7 +116,7 @@ function ray(x,y){
  }
 }
 function overlay(){
- let html='';points=[]
+ let html='';points=[];$('#needle').setAttribute('transform','rotate('+(-cam.yaw*180/Math.PI)+' 32 32)')
  if(layers.聚落路网&&land.habitat?.gates){
   const gates=land.habitat.gates.map(o=>project(o.x,land.floor(o.x,o.z)+.35,o.z))
   for(const {a,b,closed} of land.habitat.roads)if(!closed&&gates[a][2]>0&&gates[b][2]>0)html+='<path d="M'+gates[a].slice(0,2)+'L'+gates[b].slice(0,2)+'" stroke="#6dfff5" stroke-width="2" stroke-dasharray="6 4"/>'
@@ -126,10 +126,11 @@ function overlay(){
   if(d<.2)continue
   points.push({id:o.id,x:u,y:v,d,r:clamp(1.4*o.scale*canvas.clientHeight/d,14,95)})
   if(!layers.编辑辅助)continue
-  if(o.id!==selected){html+='<circle data-dot="'+o.id+'" cx="'+u+'" cy="'+v+'" r="4" fill="#f5ffff" stroke="#112b3f" stroke-width="1.5"/>';continue}
+  if(o.id!==selected){html+='<circle data-dot="'+o.id+'" cx="'+u+'" cy="'+v+'" r="3.4" fill="#f5ffffbb" stroke="#112b3f99" stroke-width="1.1"/>';continue}
   const radius=({hall:4,tower:4,gate:3,bridge:5.6,lamp:1}[o.kind]||2.1)*o.scale
   const ring=Array.from({length:65},(_,i)=>project(x+radius*Math.cos(i*Math.PI/32),y+.25,z+radius*Math.sin(i*Math.PI/32)))
   if(ring.every(q=>q[2]>.1))html+='<polyline points="'+ring.map(q=>q.slice(0,2)).join(' ')+'" stroke="#ffd171" stroke-width="2" fill="#ffc2451c"/>'
+  if(drag?.started)html+='<circle cx="'+u+'" cy="'+v+'" r="26" fill="#4ae7cd20" stroke="#97fff2" stroke-dasharray="4 3"/><text x="'+u+'" y="'+(v+47)+'" font-size="13" text-anchor="middle" paint-order="stroke" stroke="#0a2138" stroke-width="4" fill="#fff">'+(mode==='rotate'?o.yaw+'°':mode==='resize'?o.scale+'×':o.x+'  /  '+o.y+'  /  '+o.z)+'</text>'
   const center=project(x,y+2*o.scale,z)
   if(mode==='move')for(const [axis,col,pos] of [['x','#ff665e',[x+1,y+2*o.scale,z]],['y','#8ff49a',[x,y+2*o.scale+1,z]],['z','#64adff',[x,y+2*o.scale,z+1]]]){
    const q=project(...pos),angle=Math.atan2(q[1]-center[1],q[0]-center[0])*180/Math.PI
@@ -207,7 +208,7 @@ function thumbnail(c,kind){
    depth+=z*.94+verts[j+1]*.34
    minX=Math.min(x,minX);minY=Math.min(y,minY);maxX=Math.max(x,maxX);maxY=Math.max(y,maxY);p.push([x,y])
   }
-  const light=.81+.55*Math.max(0,-.46*verts[i+3]+.77*verts[i+4]+.4*verts[i+5])
+  const light=verts[i+9]===11?.62+.46*(.5+.5*Math.cos(Math.floor(i/72)*2.4)):.81+.55*Math.max(0,-.46*verts[i+3]+.77*verts[i+4]+.4*verts[i+5])
   const rgb=verts[i+9]===11?kind==='pine'?[.26,.57,.42]:[1,.61,.66]:verts.slice(i+6,i+9)
   faces.push({p,depth,color:'rgb('+rgb.map(v=>Math.min(255,v*light*276)).join(',')+')'})
  }
@@ -237,15 +238,32 @@ function place(kind,point,source){
  record();Object.assign(o,spot);list().push(o);layers.场景物件=true;collapsed.clear();$('#filter').value=''
  setView('world');choose(o.id);rebuild()
 }
+let trace=[],cursor=24
 function graph(){
+ const h=world.manifest.habitat
+ $('#diagram').innerHTML='<div class="flex"><h2>聚落运行图</h2><span class="grow"></span><small>库存节点　'+h.places.length+'　 /　道路　'+h.roads.length+'　 /　点击节点定位</small></div><div id="scrub" class="flex"><button id="rewind" title="回到初始时刻">'+icon('undo')+'</button><input aria-label="模拟时间" type="range" min="0" max="'+(trace.length-1)+'" value="'+cursor+'"><output></output></div><svg viewBox="0 0 650 488"></svg>'
+ $('#scrub input').oninput=e=>{cursor=+e.target.value;updateGraph()}
+ $('#rewind').onclick=()=>{cursor=0;$('#scrub input').value=0;updateGraph()}
+ updateGraph()
+}
+function updateGraph(){
  const h=world.manifest.habitat,program=world.manifest.dynamics.program
- const nodes=h.places.map((o,i)=>({x:96+(i%2)*340,y:68+Math.floor(i/2)*123,title:program.stocks[i].id}))
- $('#diagram').innerHTML='<h2>聚落运行图</h2><small>库存节点　'+nodes.length+'　 /　道路　'+h.roads.length+'　 /　点击节点定位</small><svg viewBox="0 0 532 515">'+h.roads.map(r=>'<path stroke="'+(r.closed?'#845153':'#458c93')+'" stroke-width="2" fill="none" d="M'+nodes[r.a].x+' '+nodes[r.a].y+' L'+nodes[r.b].x+' '+nodes[r.b].y+'"/>').join('')+nodes.map(({x,y,title},i)=>'<g transform="translate('+x+','+y+')" data-node="'+i+'" style="cursor:pointer"><rect x="-83" y="-32" width="166" height="64" rx="9" fill="#1d303e" stroke="#4bafa3"/><text fill="#aaffec" text-anchor="middle" y="-4" font-size="15">'+esc(title)+'</text><text fill="#b2cadb" text-anchor="middle" y="17" font-size="12">初始 '+program.stocks[i].initial+'　/　容量 '+program.stocks[i].capacity+'</text></g>').join('')+'</svg>'
+ const {stock,tick,routes}=trace[cursor], nodes=h.places.map((o,i)=>({x:130+(i%2)*390,y:60+Math.floor(i/2)*122,title:program.stocks[i].id}))
+ $('#scrub output').textContent='T + '+tick+'　 /　192'
+ $('#diagram>svg').innerHTML=h.roads.map(r=>{
+  const a=nodes[r.a],b=nodes[r.b],active=routes.some(([,s,t])=>s===a.title&&t===b.title||s===b.title&&t===a.title)
+  return '<path stroke="'+(r.closed?'#845153':active?'#75eed2':'#495f76')+'" stroke-width="'+(active?3:2)+'" d="M'+a.x+' '+a.y+' L'+b.x+' '+b.y+'"/>'
+ }).join('')+nodes.map(({x,y,title},i)=>{
+  const qty=stock[i],cap=program.stocks[i].capacity,clr=qty?'#76e3ce':'#abc1d6'
+  return '<g transform="translate('+x+','+y+')" data-node="'+i+'" style="cursor:pointer"><rect x="-100" y="-39" width="200" height="78" rx="9" fill="#1b2a3b" stroke="'+(qty?'#499784':'#3c516a')+'"/><text fill="'+clr+'" x="-81" y="-10" font-size="16">'+esc(title)+'</text><text fill="#b2cadb" text-anchor="end" x="81" y="-10" font-size="13">'+qty+' / '+cap+'</text><rect x="-81" y="11" width="162" height="6" rx="3" fill="#0e1825"/><rect x="-81" y="11" width="'+(qty*162/cap)+'" height="6" rx="3" fill="#50d9c2"/></g>'
+ }).join('')
+ $('#properties').innerHTML='<div class="identity">'+icon('net')+'<div><strong>居民行程</strong><br><small>离线推演　/　时刻 '+tick+'</small></div></div><div class="group">'+routes.map(([who,home,to])=>'<div class="flex">'+icon('person')+esc(who)+'<span class="grow"></span><small>'+esc(home)+(to?' → '+esc(to):'　停留')+'</small></div>').join('')+'</div><div class="group"><strong>物资分布</strong><small>站内库存　'+stock.reduce((a,b)=>a+b,0)+'<br>有库存站点　'+stock.filter(Boolean).length+' / '+stock.length+'</small><small>拖动时间轴观察道路与库存。绿色连线标记有居民在途的直连站点。推演不会修改游戏存档。</small>'+button('verify','box','验证世界体')+'</div>'
 }
 function setView(next){
+ if(next==='world')$('#view').textContent=fly.tilt>1.22?'俯视':'透视'
  view=next;$('#diagram').hidden=view!=='graph'
  for(const v of ['world','graph'])$('[data-act="'+v+'"]').classList.toggle('on',v===view)
- if(view==='graph'){graph()}else draw()
+ if(view==='graph'){graph()}else{properties();draw()}
 }
 
 const menu=$('#popup')
@@ -299,7 +317,7 @@ async function action(act,el){
   case 'more':return popup(el,[['','创作'],['project','环境与协作参数','land'],['people','角色工坊','person'],['graph','聚落运行图','net'],['','Reality Studio 1.6'],...Object.entries(classic).map(([k,[t,,i]])=>[k,t,i]),['','工程'],['verify','World Body 验证','box'],['build','构建可运行世界','external']])
   case 'new':if(!dirty||confirm('替换当前修改？')){await recompile(C(demo));choose(list()[0]?.id);await action('reset')}break
   case 'open':$('#open').click();break
-  case 'project':choose('');break
+  case 'project':setView('world');choose('');break
   case 'world':setView('world');break
   case 'focus':if(o)jump(o.x,o.z,Math.min(50,15*o.scale),o.y+2.6*o.scale);break
   case 'camera':return popup(el,[['reset','默认透视','camera'],['above','聚落俯视','land'],['focus','聚焦选中物件','focus']])
@@ -363,7 +381,7 @@ document.addEventListener('click',e=>{
  if(!b||busy)return
  const d=b.dataset
  if(d.act)return run(()=>action(d.act,b))
- if(d.item)choose(d.item)
+ if(d.item){setView('world');choose(d.item)}
  if(d.fold){if(collapsed.has(d.fold))collapsed.delete(d.fold);else collapsed.add(d.fold);tree()}
  if(d.node!=null){const p=world.manifest.habitat.places[+d.node];jump(p.x,p.z)}
  if(d.eye){const o=list().find(o=>o.id===d.eye);record();o.visible=!o.visible;rebuild();tree()}

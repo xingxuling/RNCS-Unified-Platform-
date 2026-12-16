@@ -1149,7 +1149,11 @@ void main(){
     function authored(mesh,p,ground=0) {
         if (!p.visible) return;
         const i0=mesh.data.length, rng=random(1741);
-        if(p.kind==='hall'||p.kind==='tower') pagoda(mesh,0,0,0,1,p.levels,rng);
+        if(p.kind==='hall'||p.kind==='tower'){
+            for(const x of [-2.9,2.9])for(const z of [-2.9,2.9])
+                mesh.cone(x,-2.8,z,.22,.22,2.55,8,wood,0,6);
+            pagoda(mesh,0,0,0,1,p.levels,rng);
+        }
         if(p.kind==='pine'||p.kind==='sakura') tree(mesh,0,0,0,1,rng,p.kind==='sakura');
         if(p.kind==='station')station(mesh,0,0,0,1,rng);
         if(p.kind==='gate'){
