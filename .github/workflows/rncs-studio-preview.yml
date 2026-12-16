@@ -19,3 +19,10 @@ jobs:
       - name: Check World Factory baseline
         working-directory: apps/world-factory
         run: npm test
+      - name: Compile native Studio workspaces
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE) { exit 1 }
+          npm run build:world
+      - name: Check legacy Studio and World Body
+        run: node apps/rncs-studio/tests/bridge.mjs
