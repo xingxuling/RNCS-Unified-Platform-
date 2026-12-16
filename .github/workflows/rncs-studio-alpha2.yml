@@ -1,0 +1,97 @@
+name: RNCS Studio 0.1.0-alpha.2 release
+on:
+  push:
+    branches: [codex/rncs-studio-alpha2-release]
+permissions:
+  contents: read
+jobs:
+  windows:
+    if: github.repository == 'xingxuling/RNCS-Unified-Platform-' && github.event.head_commit.message == 'Package and publish RNCS Studio R9 alpha.2'
+    runs-on: windows-latest
+    timeout-minutes: 14
+    env:
+      PYTHONUTF8: '1'
+      SOURCE: '1ad25a08f02d59955d2903cf3085b3cd6be43a4e'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 1ad25a08f02d59955d2903cf3085b3cd6be43a4e
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Build pinned Studio workspaces
+        run: |
+          if ((git rev-parse HEAD) -ne $env:SOURCE) { throw "Wrong revision" }
+          npm ci --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE) { exit 1 }
+          npm run build:world
+      - name: Package, extract and test both Windows entrypoints
+        run: |
+          import subprocess,sys,os
+          from pathlib import Path
+          for f in ['pack.py','README.md']:
+              p=Path('apps/rncs-studio')/f
+              p.write_text(p.read_text('utf8').replace('0.1.0-alpha.1','0.1.0-alpha.2'),'utf8')
+          subprocess.run([sys.executable,'apps/rncs-studio/pack.py',str(Path(os.environ['RUNNER_TEMP'])/'out')],check=True)
+        shell: python
+      - name: Verify release contents
+        shell: python
+        run: |
+          from pathlib import Path
+          import hashlib,zipfile,os,shutil
+          out=Path(os.environ['RUNNER_TEMP'])/'out'
+          z=out/'RNCS-Studio-0.1.0-alpha.2-Windows-x64.zip'
+          h=out/'RNCS-Atelier-R9.html'
+          shutil.copyfile('apps/world-factory/web/characters.html',h)
+          with zipfile.ZipFile(z) as a:
+              assert not any('/RNCS-Projects/' in n or '/node_modules/' in n or '/.git/' in n for n in a.namelist())
+              assert a.read(z.stem+'/apps/world-factory/web/characters.html')==h.read_bytes()
+              assert hashlib.sha256(a.read(z.stem+'/apps/rncs-studio/web/atelier.html').replace(b'\r\n',b'\n')).hexdigest()=='574305eb8131884888ff986466da00ab2444d6fa343bf3c8737d6f9a7000589d'
+              assert hashlib.sha256(h.read_bytes().replace(b'\r\n',b'\n')).hexdigest()=='d9cec3ba0d5069101614bf46cf448d56147667f6e0d982bf5d5586f940566be9'
+          (out/'SHA256SUMS.txt').write_bytes(''.join(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.name+'\n' for p in (z,h)).encode())
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rncs-studio-r9
+          retention-days: 2
+          path: |
+            ${{ runner.temp }}/out/*.zip
+            ${{ runner.temp }}/out/*.html
+            ${{ runner.temp }}/out/SHA256SUMS.txt
+  publish:
+    needs: windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: rncs-studio-r9
+      - name: Verify and publish alpha.2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          sha256sum -c SHA256SUMS.txt
+          cat > notes.md <<'EOF'
+          ## RNCS Studio · 角色工坊 R9
+          **Windows x64** 下载 RNCS-Studio-0.1.0-alpha.2-Windows-x64.zip，完整解压到可写的本地 NTFS 短路径，双击 RNCS-Studio.exe。需要支持 WebGL 2 的 Edge 或 Chrome，内含 Node.js。程序未签名。升级前请导出旧工程，建议另建目录解压。
+          
+          **独立预览** 下载 RNCS-Atelier-R9.html 后在浏览器打开，可离线试用角色工坊。独立页与桌面工程分开保存。
+          
+          - 在角色定制 → 体相 → 动作检视选择奔跑，点击急停回弹。可定格查看停后 0、80、200、500 毫秒的肌肉、皮肤、发束与衣料响应。
+          - 新增骨相、体型、神态与气色编辑，整合资产创生、角色基因、动画与世界实体绑定。
+          - 新增五类可进入的室内场景与居民互动。
+          
+          本版采用局部阻尼弹簧，未实现完整布料和发丝碰撞，附加动态未烘焙进 GLB。下载校验值见 SHA256SUMS.txt。基于 #140，编辑器版本号独立于 RNCS 内核。
+          EOF
+          tag=rncs-studio-v0.1.0-alpha.2
+          gh release create "$tag" *.zip *.html SHA256SUMS.txt --target 1ad25a08f02d59955d2903cf3085b3cd6be43a4e --prerelease --title "RNCS Studio 0.1.0-alpha.2 · 角色工坊 R9 · Windows x64" --notes-file notes.md
+          gh release view "$tag" --json assets,isDraft,isPrerelease,url
+          mkdir verify
+          gh release download "$tag" -D verify
+          cd verify
+          sha256sum -c SHA256SUMS.txt
