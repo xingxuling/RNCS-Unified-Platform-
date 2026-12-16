@@ -24,7 +24,7 @@ def pack():
             if f.is_file() and f.suffix.lower() in ('.mjs','.js','.json','.cjs','.txt','.md','') or f.name in ('src','dist','web','schemas','examples','assets','data','resources','runtime','lib','contracts','providers','definitions','packages','native','policies','templates'):
                 copy(f,app/pkg/f.name)
     (app/'workspaces.json').write_text(json.dumps(workspaces))
-    for key in ('apps/rncs-studio','apps/world-factory','LICENSE','README.md','package.json'):
+    for key in ('apps/rncs-studio','apps/world-factory','examples/studio-authored-network-world-v03','LICENSE','README.md','package.json'):
         copy(root/key,app/key)
     copy(studio/'portable.mjs',app/'portable.mjs')
     copy(studio/'README.md',app/'START-HERE.md')

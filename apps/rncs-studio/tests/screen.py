@@ -60,8 +60,11 @@ with tempfile.TemporaryDirectory() as temp:
         view.locator('.roster').select_option('4')
         p.wait_for_timeout(1800)
         shot('RNCS-Cast')
+        view.locator('#name').fill('晚风')
+        view.locator('[data-at=apply]').first.click()
         p.on('dialog',lambda d:d.accept())
         click('back')
+        p.wait_for_function('!busy && spec.studio.cast.length===1')
         click('more')
         click('scene')
         view.locator('#sceneCanvas').wait_for(state='attached')
@@ -78,6 +81,7 @@ with tempfile.TemporaryDirectory() as temp:
         assert '构建完成' in p.locator('dialog h2').inner_text()
         built=next(Path(temp).glob('Builds/*/compiled/world.json'))
         assert json.loads(built.read_bytes())['studio']['objects'][0]['x']==25.5
+        assert json.loads(built.read_bytes())['studio']['cast'][0]['name']=='晚风'
         assert not errors,errors
       except:
         print('Errors:',errors,'body:',p.locator('body').inner_text()[-450:],flush=True)
