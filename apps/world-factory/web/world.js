@@ -101,7 +101,7 @@
         land = RNCSLandscape.build(world,seed,theme,args.region,args.manifest?.scene,args.manifest?.appearance);
         land.habitat=args.manifest?.habitat||null;
         if(land.habitat)RNCSHabitat.build(land.habitat,land);
-        inns=(!args.region||args.region.key==='0,0')?(args.manifest?.studio?.objects||[]).filter(o=>o.visible&&o.kind==='inn'):[];
+        inns=(!args.region||args.region.key==='0,0')?(args.manifest?.studio?.objects||[]).filter(o=>o.visible&&RNCSInn.supports(o.kind)):[];
         animatedProps=[];
         if(!args.region||args.region.key==='0,0')for(const item of args.manifest?.studio?.objects||[])
             if(item.kind==='wheel'&&item.speed&&item.visible)animatedProps.push(item);
@@ -458,7 +458,7 @@
         if(!ready||manual.open||paused||!inns.length)return;
         if(net.active){note('室内漫游只支持单人模式');return;}
         const door=RNCSInn.nearest(inns,cam);
-        if(!door){note('请走到驿馆正门附近，再按 V');return;}
+        if(!door){note('请走到可进入建筑的正门附近，再按 V');return;}
         keys.clear();drag=null;
         RNCSInn.open(door,world,()=>{then=performance.now();canvas.focus()},true);
     }

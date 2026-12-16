@@ -92,3 +92,11 @@ $$('[data-device]').forEach(b=>b.onclick=()=>{uiDevice=b.dataset.device;project.
 const keys={};window.addEventListener('keydown',e=>{keys[e.code]=true;if(['ArrowLeft','ArrowRight','Space'].includes(e.code))e.preventDefault()});window.addEventListener('keyup',e=>keys[e.code]=false);window.addEventListener('beforeunload',()=>{stopRun();gpuViewport.destroy()});
 detect().catch(e=>{document.body.innerHTML=`<pre style="padding:30px;color:#fecaca">Reality Studio v1.6 启动失败\n${esc(e.stack||e.message)}</pre>`});
 })();
+
+if(parent!==window&&document.referrer){
+ const hostOrigin=new URL(document.referrer).origin
+ window.addEventListener('message',e=>{
+  if(e.source!==parent||e.origin!==hostOrigin||e.data?.type!=='rncs.read.scene'||!window.RealityStudioApp?.isServer())return
+  parent.postMessage({nonce:e.data.nonce,project:window.RealityStudioApp.getProject()},hostOrigin)
+ })
+}

@@ -10,6 +10,9 @@
    beacon:['灯塔','滨水',{rise:range('塔高',3,20,.1,8)}],
    highrise:['星塔','建筑',{rise:range('楼高',4,30,.1,12),radius:range('半径',.6,4,.1,1.6)}]
  }
+ for(const [kind,label] of Object.entries({home:'住宅',school:'学校',mall:'商场',hospital:'医院',office:'办公楼'})){
+   types[kind]=[label,'建筑',types.inn[2]]
+ }
  function fields(kind){
    if(!Object.hasOwn(types,kind))throw Error('Studio 数据无效 · 资产')
    return types[kind][2]||{}
@@ -26,7 +29,7 @@
  function bounds(o){
    const {radius:r,rise:h}=normalize(o.kind,o)
    switch(o.kind){
-     case 'inn':return [Math.hypot(o.width??14,o.depth??12)/2+1.3,o.levels*4.6+1.5]
+     case 'home':case 'school':case 'mall':case 'hospital':case 'office':case 'inn':return [Math.hypot(o.width??14,o.depth??12)/2+1.3,o.levels*4.6+1.5]
      case 'island':return [r+.1,h+.1]
      case 'wheel':return [r+.6,2*r+1.6]
      case 'beacon':return [1.5,h+1.6]

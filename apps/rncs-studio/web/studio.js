@@ -173,14 +173,14 @@ function properties(){
  const o=current(),data=o||spec,landscape=spec.goals.landscape
  let html='<div class="identity">'+icon(o?type(o.kind):'world')+'<div><input data-field="name" aria-label="名称" maxlength="32" value="'+esc(data.name)+'"><small>'+(o?kinds[o.kind]+'　/　'+o.id:'世界规格　/　'+spec.seed)+'</small></div></div>'
  if(o){
-  if(o.kind==='inn')html+=button('visit','house','进入驿馆　·　第一人称')
+  if(RNCSInn.supports(o.kind))html+=button('visit','house','进入'+kinds[o.kind]+'　·　第一人称')
   html+='<div class="group"><strong>'+icon('move')+'变换</strong><div class="flex"><label>位置</label><div class="axis">'+['x','y','z'].map((k,i)=>'<span class="xyz"><b style="color:'+['#f58d84','#8cdeab','#81b6ff'][i]+'">'+k.toUpperCase()+'</b>'+input(k,o[k],i===1?-5:-86,i===1?25:86,.1)+'</span>').join('')+'</div></div>'
   html+=slider('yaw',o.yaw,'旋转 °',-180,180,1)+slider('scale',o.scale,'缩放',.25,3,.01)+'</div>'
   html+='<div class="group"><strong>'+icon('layers')+'生成规则</strong><div class="switch">'+['根','元','阶'].map((v,i)=>'<button class="'+(tab===i?'on':'')+'" data-tab="'+i+'">'+v+'</button>').join('')+'</div>'
   if(tab===0){
    html+='<div class="flex"><label>类型</label><select data-field="kind">'+Object.entries(kinds).map(([k,n])=>'<option value="'+k+'" '+(o.kind===k?'selected':'')+'>'+n+'</option>').join('')+'</select></div>'
    for(const [key,f] of Object.entries(assets.fields(o.kind)))html+=slider(key,o[key]??f.value,f.label,f.min,f.max,f.step)
-   if(['tower','hall','inn'].includes(o.kind))html+=slider('levels',o.levels,'层数',1,5,1)
+   if(['tower','hall'].includes(o.kind)||RNCSInn.supports(o.kind))html+=slider('levels',o.levels,'层数',1,5,1)
   }
   if(tab!==2)html+='<div class="flex"><label>色调</label><select data-field="style">'+['原生','青岚','秋暮'].map((k,i)=>'<option value="'+i+'" '+(o.style===i?'selected':'')+'>'+k+'</option>').join('')+'</select></div><div class="flex">'+['#b76c45','#50858b','#cb8e49'].map((v,i)=>'<button class="toggle '+(o.style===i?'on':'')+'" style="flex:1;flex-direction:column;font-size:11px" data-style="'+i+'"><span style="display:block;width:100%;height:34px;border-radius:4px;background:repeating-linear-gradient('+(i*45+15)+'deg,#13212833 0 2px,transparent 2px 5px),linear-gradient(130deg,'+v+',#26374a)"></span>'+['原生','青岚','秋暮'][i]+'</button>').join('')+'</div>'
   if(tab===1)html+='<small>当前网格　'+meshOf(o).data.length/36+' 三角面<br>本地尺寸按米计，色调作用于顶点色。</small>'
@@ -319,8 +319,8 @@ async function back(){
 }
 const jump=(x,z,d=19,y=2)=>{Object.assign(fly,{x,z,d,y,tilt:.31});setView('world')}
 async function action(act,el){
- if(act==='tour'){const inn=list().find(o=>o.kind==='inn'&&o.visible);if(!inn)return toast('请先添加可见驿馆');choose(inn.id);await action('focus');return action('visit')}
- if(act==='visit'&&current()?.kind==='inn'){RNCSInn.open(current(),world,draw);return}
+ if(act==='tour'){const inn=list().find(o=>o.kind===($('#destination')?.value||'inn')&&o.visible);if(!inn)return toast('请先添加对应的可见建筑');choose(inn.id);await action('focus');return action('visit')}
+ if(act==='visit'&&RNCSInn.supports(current()?.kind)){RNCSInn.open(current(),world,draw);return}
  const o=current()
  if(globalThis.RNCSOffline&&act==='sample'){
    if(dirty&&!confirm('切换示例将放弃未保存的更改，继续吗？'))return

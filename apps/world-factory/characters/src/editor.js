@@ -1,3 +1,4 @@
+import {presets} from './avatar'
 import * as T from 'three'
 import {openWorkshop} from './studio/workshop'
 import {read,save,checked} from './profile'
@@ -20,6 +21,8 @@ function open(i){
  active?.dispose()
  const cast=agents.map((a,j)=>({...read(world,a.id,a.root),id:j,role:a.home}))
  const id=agents[i].id,db={...read(world,id,agents[i].root),origin:agents[i].root,profiles}
+ if(i===0&&window.parent===window&&db.name===id&&!localStorage.getItem('rncs.character.1/'+encodeURIComponent(world)+'/'+encodeURIComponent(id)))Object.assign(db,{name:'星港·青岚',look:{...presets[1].look}})
+ if(i===1&&window.parent===window&&db.name===id&&!localStorage.getItem('rncs.character.1/'+encodeURIComponent(world)+'/'+encodeURIComponent(id)))Object.assign(db,{name:'杜衡界',look:{...presets.find(p=>p.name==='杜衡界').look}})
  active=openWorkshop({host,db,renderer,toast,cast,
   close:()=>host.querySelector('select.roster').focus(),
   save:()=>{try{localStorage.setItem('rncs.atelier.slots',JSON.stringify(profiles));return true}catch{return false}},
@@ -33,12 +36,18 @@ function open(i){
  select.setAttribute('aria-label','切换居民')
  agents.forEach((v,j)=>select.add(new Option(v.id+' · '+v.home,j)))
  select.value=i;select.onchange=()=>{
-  const changed=JSON.stringify(active.state.look)!==JSON.stringify(db.look)||$('name').value!==db.name
+  const changed=Object.keys(db.look).some(k=>active.state.look[k]!==db.look[k])||$('name').value!==db.name
   if(changed&&!confirm('切换将放弃未保存的修改，继续吗？')){select.value=i;return}
   open(+select.value)
  }
- host.querySelector('.as-brand button').remove()
- host.querySelector('.as-brand').append(select)
+ const brand=host.querySelector('.as-brand'),bar=host.querySelector('.as-identity')
+ brand.innerHTML='<em>✦</em><b>RNCS　角色工坊</b><button id="homeBtn">←　'+(parent===window?'切换居民':'返回世界')+'</button>'
+ $('homeBtn').onclick=()=>{if(parent===window)select.focus();else parent.document.querySelector('[data-act="back"]').click()}
+ const identity=document.createElement('div');identity.className='who';identity.append($('name'),select);$('asView').append(identity)
+ bar.insertAdjacentHTML('afterbegin','<button data-at="undo" title="撤销">↶</button><button data-at="redo" title="重做">↷</button>')
+ active.action('focus:0')
+ if(db.look.form)active.action('focus:2')
+
 }
 open(0)
 function frame(t){active.render(Math.min(.08,(t-previous)/1000));previous=t;requestAnimationFrame(frame)}

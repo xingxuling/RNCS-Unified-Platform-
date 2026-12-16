@@ -87,4 +87,4 @@ function attach(resident,world,land){
  else if(a.destination)resident.poseAt=t=>({frame,placement,streams:[steps[0],steps[1],steps[0]],weights:[0,(1+Math.sin(t*5.236))*.5,1]})
  return resident
 }
-window.RNCSCharacters={attach,resolve}
+window.RNCSCharacters={attach,resolve,profile:(w,id,m)=>read(w,id,roots(m,id))}

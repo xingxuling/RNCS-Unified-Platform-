@@ -52,7 +52,37 @@
     function drawMesh(){const canvas=$('mesh'),rect=canvas.getBoundingClientRect(),dpr=Math.min(2,devicePixelRatio||1);canvas.width=Math.max(1,Math.round(rect.width*dpr));canvas.height=Math.max(1,Math.round(rect.height*dpr));const ctx=canvas.getContext('2d'),mesh=state.data?.preview_mesh;if(!mesh)return;ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,rect.width,rect.height);ctx.fillStyle='#dfe6e9';ctx.fillRect(0,0,rect.width,rect.height);const close=state.view==='closeup',scale=Math.min(rect.width/(close?1.0:1.25),rect.height/(close?.46:2.02)),centerY=close?1.62:.91,cos=Math.cos(state.angle),sin=Math.sin(state.angle),points=[];for(let i=0;i<mesh.positions.length;i+=3){const x=mesh.positions[i],y=mesh.positions[i+1],z=mesh.positions[i+2],rx=x*cos-z*sin,rz=x*sin+z*cos,perspective=1/(1+rz*.16);points.push([rect.width/2+rx*scale*perspective,rect.height/2-(y-centerY)*scale*perspective,rz,mesh.parts[i/3],mesh.regions?.[i/3]??'',y])}const triangles=[];for(let i=0;i<mesh.indices.length;i+=3){const a=points[mesh.indices[i]],b=points[mesh.indices[i+1]],c=points[mesh.indices[i+2]];triangles.push({a,b,c,z:(a[2]+b[2]+c[2])/3,part:a[3],region:a[4],height:(a[5]+b[5]+c[5])/3})}triangles.sort((a,b)=>b.z-a.z);const palette=mesh.palette,colorFor=t=>{if(t.part==='hair')return hex(palette.hair);if(t.part==='costume')return t.region==='emblem'?hex(palette.emblem):t.region.includes('tail')?hex(palette.secondary):hex(palette.base);if(t.part==='face'){if(t.region.startsWith('eye'))return hex(palette.eye);if(t.region.startsWith('brow'))return hex(palette.hair);if(t.region==='mouth')return '#713f4b';return hex(palette.skin)}if(t.region==='hands'||t.region==='neck')return hex(palette.skin);if(t.region==='feet')return hex(palette.base);if(t.region==='limb')return t.height<.72?hex(palette.secondary):hex(palette.base);return hex(palette.secondary)};for(const t of triangles){ctx.beginPath();ctx.moveTo(t.a[0],t.a[1]);ctx.lineTo(t.b[0],t.b[1]);ctx.lineTo(t.c[0],t.c[1]);ctx.closePath();ctx.fillStyle=colorFor(t);ctx.fill();ctx.strokeStyle='#26323a66';ctx.lineWidth=.55;ctx.stroke()}if(state.turning){state.angle=(state.angle+.008)%(Math.PI*2);requestAnimationFrame(drawMesh)}}
     async function init(){try{setBusy(true,'正在编译蓝天临角色基因');const sample=await fetch('/api/character-genome/sample').then(r=>r.json());state.catalog=sample.catalog;const data=await api('/api/character-genome/session/new',{source:sample.source});state.sessionId=data.session_id;update(data);status({status:'Reference Provider candidate ready'},'good')}catch(error){status(error,'bad')}finally{setBusy(false)}}
     $('categories').innerHTML=categories.map((item,index)=>`<button class="${index===0?'active':''}" data-category="${item}">${item}</button>`).join('');document.querySelectorAll('[data-category]').forEach(button=>button.onclick=()=>{state.category=button.dataset.category;document.querySelectorAll('[data-category]').forEach(item=>item.classList.toggle('active',item===button));renderControls()});document.querySelectorAll('[data-view]').forEach(button=>button.onclick=()=>{state.view=button.dataset.view;document.querySelectorAll('[data-view]').forEach(item=>item.classList.toggle('active',item===button));renderView()});
-    $('undo').onclick=()=>command('undo');$('redo').onclick=()=>command('redo');$('random').onclick=()=>command('random');$('snapshot').onclick=async()=>{state.snapshotId=`studio-${Date.now()}`;await command('snapshot',{id:state.snapshotId})};$('compare').onclick=()=>command('compare',{snapshot_id:state.snapshotId});$('rollback').onclick=()=>command('rollback',{snapshot_id:state.snapshotId});$('abort').onclick=()=>command('abort');$('export').onclick=()=>command('export');$('refresh').onclick=refresh;$('symmetry').onchange=()=>command('symmetry',{enabled:$('symmetry').checked});$('copySeed').onclick=()=>navigator.clipboard?.writeText($('seed').value);$('commit').onclick=()=>{if(confirm('提交当前已验证角色资产到 RNCS Character Library？'))command('commit',{approved:true})};$('sendAnime').onclick=()=>{const id=prompt('Anime Forge Session ID');if(id)api('/api/character-genome/send-to-anime',{session_id:state.sessionId,anime_session_id:id}).then(value=>status(value,'good')).catch(error=>status(error,'bad'))};window.addEventListener('resize',()=>{if(!$('mesh').hidden)drawMesh()});init();
+    $('undo').onclick=()=>command('undo');$('redo').onclick=()=>command('redo');$('random').onclick=()=>command('random');$('snapshot').onclick=async()=>{state.snapshotId=`studio-${Date.now()}`;await command('snapshot',{id:state.snapshotId})};$('compare').onclick=()=>command('compare',{snapshot_id:state.snapshotId});$('rollback').onclick=()=>command('rollback',{snapshot_id:state.snapshotId});$('abort').onclick=()=>command('abort');$('export').onclick=()=>command('export');$('refresh').onclick=refresh;$('symmetry').onchange=()=>command('symmetry',{enabled:$('symmetry').checked});$('copySeed').onclick=()=>navigator.clipboard?.writeText($('seed').value);$('commit').onclick=()=>{if(confirm('提交当前已验证角色资产到 RNCS Character Library？'))command('commit',{approved:true})};$('sendAnime').onclick=()=>{const id=prompt('Anime Forge Session ID');if(id)api('/api/character-genome/send-to-anime',{session_id:state.sessionId,anime_session_id:id}).then(value=>status(value,'good')).catch(error=>status(error,'bad'))};window.addEventListener('resize',()=>{if(!$('mesh').hidden)drawMesh()});
+function bindChannel(start,save){
+ if(parent===window||!document.referrer||!location.hash.startsWith('#entity-'))return start(null)
+ const origin=new URL(document.referrer).origin,token=location.hash.slice(1)
+ let ready=false
+ addEventListener('message',async e=>{
+  if(e.origin!==origin||e.source!==parent||e.data?.token!==token)return
+  const send=data=>parent.postMessage({token,...data},origin)
+  try{
+   if(e.data.op==='init'){
+    await start(e.data.value);ready=true;send({op:'ready'})
+   }else if(e.data.op==='save'&&ready)send({op:'result',value:await save()})
+  }catch(err){send({op:'error',message:String(err.message||err)})}
+ })
+ parent.postMessage({op:'request',token},origin)
+}
+async function loadGene(v){
+ const sample=await fetch('/api/character-genome/sample').then(r=>r.json())
+ const result=await api('/api/character-genome/session/new',{source:sample.source,restore:v.link.genome||null,face:v.face})
+ return {sample,result}
+}
+bindChannel(async v=>{
+ if(!v)return init()
+ setBusy(true,'正在加载世界居民')
+ try{const {sample,result}=await loadGene(v);state.catalog=sample.catalog;state.sessionId=result.session_id;update(result)}finally{setBusy(false)}
+},async()=>{
+ if(state.busy||!state.data)throw Error('请等待基因编译完成')
+ const d=state.data
+ return {params:Object.fromEntries(Object.entries(d.parameters).map(([k,x])=>[k,x.value])),topology:d.topology_family,appearance:d.appearance,overlays:d.state_overlays,root:d.genome_root,family:d.family_root}
+})
+
   </script>
 </body>
 </html>
