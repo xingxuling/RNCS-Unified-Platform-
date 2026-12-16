@@ -539,7 +539,7 @@ void main(){
             }
             const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw), cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
             const f = [sy * cp, sp, -cy * cp], r = [cy, 0, sy], v = cross(r, f), lens = [.56 * width / height, .56], eye = [cam.x, cam.y, cam.z], o = land.orbital ? 1 : 0;
-            if(globalThis.RNCSStream){
+            if(globalThis.RNCSStream&&!land.interior){
                 if(!stream){
                     stream=RNCSStream.create(land,Mesh,writePage);
                     visibility.streaming=stream.stats;
@@ -1145,5 +1145,102 @@ void main(){
         else
             m.cone(x, y + 1.56 * s, z, .20 * s, .15 * s, .22 * s, 7, rgb('#72bfc0'), 0, 2);
     }
-    globalThis.RNCSLandscape = { build, createRenderer, Mesh, entity, ring, rgb, clamp, HALF };
+    // The editor, thumbnail renderer and playable client share the same vertex generator.
+    function authored(mesh,p,ground=0,seconds=0) {
+        if (!p.visible) return;
+        const i0=mesh.data.length, rng=random(1741);
+        if(p.kind==='hall'||p.kind==='tower'){
+            for(const x of [-2.9,2.9])for(const z of [-2.9,2.9])
+                mesh.cone(x,-2.8,z,.22,.22,2.55,8,wood,0,6);
+            pagoda(mesh,0,0,0,1,p.levels,rng);
+        }
+        if(p.kind==='pine'||p.kind==='sakura') tree(mesh,0,0,0,1,rng,p.kind==='sakura');
+        if(p.kind==='station')station(mesh,0,0,0,1,rng);
+        if(p.kind==='gate'){
+            for(const side of [-1,1]){
+                mesh.cone(side*2,-.35,0,.34,.34,.85,8,stone);
+                mesh.cone(side*2,.46,0,.22,.18,4.25,10,wood);
+                mesh.box(side*2,4.4,0,.86,.24,.78,gold);
+                mesh.cone(side*3,4.84,0,.2,.05,.36,6,gold);
+            }
+            mesh.box(0,3.45,0,5.6,.28,.35,wood);
+            mesh.box(0,4.4,0,6,.32,.42,wood);
+            mesh.box(0,3.68,0,1,.82,.38,tile);
+            mesh.box(0,3.8,.21,.65,.56,.04,gold);
+            for(let i=-8;i<8;i++){
+                const pt=j=>[j*.44,4.72+.48*(j/8)**4,0];
+                mesh.rod(pt(i),pt(i+1),.24,tile,8);
+            }
+        }
+        if(p.kind==='bridge'){
+            for(let j=-10;j<=10;j++){
+                const y=1.25-.011*j*j;
+                mesh.box(0,y-.3,j*.55,3,.33,.58,wood,6);
+                for(const s of [-1,1]){
+                    if(j%2===0)mesh.box(s*1.4,-1,j*.55,.14,1.98+y,.14,wood);
+                    if(j<10)for(const h of [.44,.91])mesh.rod([s*1.4,y+h,j*.55],[s*1.4,1.25-.011*(j+1)**2+h,(j+1)*.55],.065,wood,5);
+                }
+            }
+        }
+        if(p.kind==='lamp'){
+            mesh.cone(0,-.12,0,.55,.44,.43,6,stone);
+            mesh.cone(0,.31,0,.24,.17,1.2,6,stone);
+            mesh.box(0,1.5,0,1,.14,1,tile);
+            mesh.box(0,1.64,0,.69,.69,.69,rgb('#ffbf61'),2);
+            for(const x of [-.38,.38])for(const z of [-.38,.38])mesh.box(x,1.62,z,.09,.75,.09,wood);
+            mesh.cone(0,2.34,0,1,.14,.56,4,tile,Math.PI/4);
+            mesh.cone(0,2.9,0,.18,.02,.39,6,gold);
+        }
+        const ivory=[1.38,1.4,1.32],azure=rgb('#33dcea'),navy=rgb('#1e4b70'),amber=rgb('#ffd080');
+        if(p.kind==='inn')globalThis.RNCSInn.shell(mesh,p);
+        if(p.kind==='island'){
+            const r=p.radius??6,h=p.rise??1.5;
+            mesh.cone(0,0,0,r*.91,r,h*.76,40,navy);
+            mesh.cone(0,h*.76,0,r,r,h*.1,40,azure,0,2);
+            mesh.cone(0,h*.86,0,r,r,h*.14,40,ivory);
+            mesh.cone(0,h,0,r*.89,r*.89,.045,40,rgb('#65ab71'));
+            mesh.cone(0,h+.045,0,r*.65,r*.65,.035,40,ivory);
+        }
+        if(p.kind==='highrise'||p.kind==='beacon'){
+            const light=p.kind==='beacon',h=p.rise??(light?8:12),r=light?1.12:p.radius??1.6;
+            mesh.cone(0,0,0,r,r*.7,h,10,light?ivory:navy);
+            for(let j=1;j<h;j+=light?3:1.3){
+                const a=r*(1.03-.3*j/h);
+                mesh.cone(0,j,0,a,a,light?.58:.08,10,light?rgb('#c54738'):azure,0,light?0:2);
+            }
+            for(let i=0;!light&&i<5;i++){
+                const x=r*Math.cos(i*1.257),z=r*Math.sin(i*1.257);
+                mesh.rod([x,0,z],[x*.71,h,z*.71],.055,ivory);
+            }
+            mesh.cone(0,h,0,r*.86,r*.86,.72,10,light?amber:azure,0,2);
+            mesh.cone(0,h+.72,0,r,0,light?.84:1.27,10,light?rgb('#ad4037'):ivory);
+        }
+        if(p.kind==='wheel'){
+            const r=p.radius??4,cy=r+1,H=(a,d,z=0)=>[Math.cos(a)*d,cy+Math.sin(a)*d,z];
+            for(const s of [-1,1]){
+                for(const k of [-1,1])mesh.rod([k*r*.64,0,s*.64],[0,cy,s*.37],.105,ivory);
+                for(let i=0;i<48;i++){
+                    const a=i*Math.PI/24,b=a+Math.PI/24;
+                    mesh.rod(H(a,r,.27*s),H(b,r,.27*s),.064,s<0?azure:amber,4,2);
+                }
+            }
+            mesh.rod([0,cy,-.52],[0,cy,.52],.24,amber,10,2);
+            for(let i=0;i<16;i++){
+                const a=i*Math.PI/8+seconds*(p.speed??.18),v=H(a,r);
+                mesh.rod(H(a,0),v,.025,ivory,3);
+                const w=Math.min(.49,r*.29);
+                mesh.box(v[0],v[1]-w,0,w,w,.46,i%2?azure:amber,2);
+                mesh.box(v[0],v[1]-w*.78,0,w*1.04,w*.55,.48,navy);
+            }
+        }
+        const a=p.yaw*Math.PI/180,c=Math.cos(a),s=Math.sin(a),b=mesh.data,k=p.scale;
+        const tint=[[1,1,1],[.72,1.06,1.24],[1.26,.83,.59]][p.style];
+        for(let i=i0;i<b.length;i+=12){
+            const x=b[i],z=b[i+2],nx=b[i+3],nz=b[i+5];
+            b[i]=p.x+k*(c*x+s*z);b[i+1]=ground+p.y+k*b[i+1];b[i+2]=p.z+k*(c*z-s*x);
+            b[i+3]=c*nx+s*nz;b[i+5]=c*nz-s*nx;
+            for(let j=0;j<3;j++)b[i+6+j]*=tint[j];
+        }
+    }
+    globalThis.RNCSLandscape = { authored, build, createRenderer, Mesh, entity, ring, rgb, clamp, HALF };
 })();
