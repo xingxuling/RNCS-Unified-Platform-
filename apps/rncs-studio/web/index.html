@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RNCS Studio · 道风</title><link rel="stylesheet" href="/studio.css"></head>
+<body>
+<header>
+ <strong class="logo"><svg width="38" height="30" viewBox="0 0 38 30"><path fill="#52ebd0" d="M1 24 17 3l6 8-4 5-2-4-7 9 9-3-4 5Z"/><path fill="#7dacff" d="M14 27 28 8l10 15-11-5-6 7Z"/></svg>RNCS <span>Studio</span></strong>
+ <button data-act="file">文件 <i data-i="down"></i></button><button data-act="more">工作区 <i data-i="down"></i></button>
+ <button id="title" data-act="project"></button>
+ <div class="grow"></div><button title="撤销 Ctrl+Z" data-act="undo"><i data-i="undo"></i></button><button title="重做 Ctrl+Y" data-act="redo"><i data-i="redo"></i></button>
+ <b class="sep"></b><button data-act="save" title="保存到本机 Ctrl+S"><i data-i="save"></i>保存</button>
+ <button data-act="help" title="快捷键"><i data-i="help"></i></button>
+</header>
+<nav>
+ <section class="tools"><button data-act="select" title="选择 Q"><i data-i="arrow"></i></button><button class="on" data-act="move" title="移动 W"><i data-i="move"></i></button><button data-act="rotate" title="旋转 E"><i data-i="rotate"></i></button><button data-act="resize" title="缩放 R"><i data-i="resize"></i></button>
+ <b class="sep"></b><button data-act="focus" title="聚焦物件 F"><i data-i="focus"></i></button></section>
+ <section class="tabs"><button data-act="world" class="on"><i data-i="world"></i>世界工坊</button><button data-act="people"><i data-i="person"></i>角色工坊</button><button data-act="graph"><i data-i="net"></i>逻辑图</button><button data-act="more"><i data-i="grid"></i>更多</button></section>
+ <section class="run"><button data-act="play"><i data-i="play"></i>运行</button><button data-act="build"><i data-i="box"></i>构建</button></section>
+</nav>
+<main>
+ <aside><h3><i data-i="list"></i>世界大纲<span class="grow"></span><button data-act="add" title="添加物件"><i data-i="plus"></i></button></h3>
+ <section class="search"><i data-i="search"></i><input id="filter" placeholder="搜索物件或类型" autocomplete="off"></section>
+ <div id="tree"></div><div id="layers"><h3><i data-i="layers"></i>视图图层</h3><div id="layerList"></div></div>
+ </aside>
+ <div id="scene"><canvas id="world"></canvas><svg id="hud"></svg>
+ <div class="corner"><button data-act="camera"><i data-i="camera"></i><span id="view">透视</span><i data-i="down"></i></button><button data-act="light"><i data-i="sun"></i><span id="lighting">日照</span></button></div>
+ <button class="north" data-act="reset" title="复位视角"><svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="22" stroke="#ffffff77" fill="#0a152959"/><g id="needle"><path d="M32 12 39 40 32 35 25 40Z" fill="#90ffe8"/><path d="M32 50 39 40 32 35 25 40Z" fill="#f4ffff"/></g><text x="32" y="9" text-anchor="middle" fill="white" font-size="10">N</text></svg></button>
+ <div id="hint">左键环绕　·　右键平移　·　滚轮缩放　·　F 聚焦</div>
+ <div id="diagram" hidden></div><div id="wait">正在编译世界…</div></div>
+ <aside id="right"><h3><i data-i="sliders"></i>属性检查器<span class="grow"></span><button data-act="clone" title="复制"><i data-i="copy"></i></button><button data-act="delete" title="删除"><i data-i="trash"></i></button></h3>
+ <div id="properties"></div></aside>
+ <div id="library"><div class="bar"><button data-act="assets" class="on"><i data-i="folder"></i>资产浏览器</button><button data-act="console"><i data-i="console"></i>控制台</button><span class="grow"></span><small id="libnote">双击放置　·　拖入场景</small></div>
+ <section id="shelf"></section><div id="log" hidden></div></div>
+</main>
+<footer><span class="led"></span><span id="status">载入中</span><b class="sep"></b><span id="stat"></span><div class="grow"></div><span id="id"></span><b class="sep"></b>RNCS Studio　0.1 α</footer>
+<section id="pane" hidden><div><button data-act="back"><i data-i="back"></i>返回世界</button><b class="sep"></b><strong id="paneTitle"></strong><div class="grow"></div><button data-act="external">独立窗口 <i data-i="external"></i></button></div><iframe title="工作台" allow="fullscreen"></iframe></section>
+<div id="popup" hidden></div><dialog><h2></h2><article></article><div class="buttons"></div></dialog>
+<input type="file" id="open" accept=".json" hidden><div id="toast" hidden></div>
+<script src="/wf/kernel.js"></script>
+<script src="/wf/geometry_inverse.js"></script>
+<script src="/wf/regions.js"></script>
+<script src="/wf/art/atlas.js"></script>
+<script src="/wf/visibility-gates.js"></script>
+<script src="/wf/visibility.js"></script>
+<script src="/wf/curve-gates.js"></script>
+<script src="/wf/level-gate.js"></script>
+<script src="/wf/levels.js"></script>
+<script src="/wf/sweep.js"></script>
+<script src="/wf/stream-gates.js"></script>
+<script src="/wf/stream.js"></script>
+<script src="/wf/world-pages.js"></script>
+<script src="/wf/landscape.js"></script>
+<script src="/wf/habitat.js"></script>
+<script src="/wf/morphology.js"></script>
+<script src="/wf/characters.js"></script>
+<script src="/studio.js"></script></body></html>
