@@ -30,6 +30,8 @@ function compileTo(spec,output,{includeRuntime=true}={}) {
   fs.mkdirSync(path.dirname(out),{recursive:true});
   const stage=fs.mkdtempSync(path.join(path.dirname(out),'.rncs-build-'));
   try {
+    // Keep UMD web modules require()-able when deployed under an ESM parent.
+    fs.writeFileSync(path.join(stage,'package.json'),JSON.stringify({private:true,type:'commonjs'})+'\n');
     for(const folder of ['web','server','gameplay'])copyFamily(stage,folder,file=>!path.basename(file).startsWith('verify-'));
     copyFamily(stage,'resonance',file=>['dynamics.cjs','machine.cjs','resident-policy.cjs','observations.cjs'].includes(path.basename(file)));
     copyFamily(stage,'factory',file=>/\.cjs$/.test(file)&&path.basename(file)!=='self-check.cjs');
@@ -38,6 +40,13 @@ function compileTo(spec,output,{includeRuntime=true}={}) {
     const roster=require('./character-roots.cjs').roster(m)
     const safeRoster=JSON.stringify(roster).replaceAll('<','\\u003c');
     fs.writeFileSync(editor,fs.readFileSync(editor,'utf8').replace(/(<script type="application\/json" id="roster">).*?(<\/script>)/,(_,a,b)=>a+safeRoster+b));
+    if(m.studio?.cast.length){
+      const defaults=JSON.stringify({world:m.id,cast:m.studio.cast}).replaceAll('<','\\u003c');
+      const script='<script>(()=>{const {world,cast}='+defaults+';for(const p of cast)try{const k="rncs.character.1/"+encodeURIComponent(world)+"/"+encodeURIComponent(p.id);if(localStorage.getItem(k)===null)localStorage.setItem(k,JSON.stringify({...p,world}))}catch{}})()</script>';
+      for(const page of [editor,path.join(stage,'web','index.html')]){
+        fs.writeFileSync(page,fs.readFileSync(page,'utf8').replace(/<head[^>]*>/i,h=>h+script));
+      }
+    }
     const common={};
     for(const p of files(stage))common[path.relative(stage,p).split(path.sep).join('/')]=digest(p);
     const runtime=path.join(project,'runtime','node.exe');

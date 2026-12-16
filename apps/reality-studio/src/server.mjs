@@ -53,7 +53,7 @@ function loadSampleUnified(){
   return ensureUIInputProject(JSON.parse(fs.readFileSync(path.join(root,'examples','冰境试炼.unified-project.json'),'utf8')));
 }
 
-export async function startStudioServer({host='127.0.0.1',port=17608,dataDir=path.join(root,'output/server'),ffmpegPath=process.env.FFMPEG_PATH??'ffmpeg',ffprobePath=process.env.FFPROBE_PATH??'ffprobe',nativeCharacterSurgeryEvidenceDir=path.resolve(root,'../../evidence/anime-forge-phase6-1-morphogenesis-surgery-v0.1'),geometricTruthEvidenceDir=path.resolve(root,'../../evidence/anime-forge-phase6-3-geometric-truth-v0.1')}={}){
+export async function startStudioServer({sampleProject=null,host='127.0.0.1',port=17608,dataDir=path.join(root,'output/server'),ffmpegPath=process.env.FFMPEG_PATH??'ffmpeg',ffprobePath=process.env.FFPROBE_PATH??'ffprobe',nativeCharacterSurgeryEvidenceDir=path.resolve(root,'../../evidence/anime-forge-phase6-1-morphogenesis-surgery-v0.1'),geometricTruthEvidenceDir=path.resolve(root,'../../evidence/anime-forge-phase6-3-geometric-truth-v0.1')}={}){
   const runtime=await new StudioRuntime({dataDir}).init();
   const behaviorSessions=new BehaviorSessionRegistry();
   const unifiedSessions=new UnifiedSessionRegistry();
@@ -119,7 +119,7 @@ export async function startStudioServer({host='127.0.0.1',port=17608,dataDir=pat
         const b=await body(req);return send(res,200,behaviorSessions.get(b.session_id).exportArtifacts());
       }
 
-      if(req.method==='GET'&&u.pathname==='/api/unified/sample')return send(res,200,loadSampleUnified());
+      if(req.method==='GET'&&u.pathname==='/api/unified/sample')return send(res,200,sampleProject?.()??loadSampleUnified());
       if(req.method==='POST'&&u.pathname==='/api/unified/validate'){const b=await body(req);return send(res,200,validateUnifiedProject(b.project??b));}
       if(req.method==='POST'&&u.pathname==='/api/unified/session/new'){const b=await body(req);return send(res,200,unifiedSessions.create(b.project??loadSampleUnified()).inspect());}
       if(req.method==='POST'&&u.pathname==='/api/unified/session/inspect'){const b=await body(req);return send(res,200,unifiedSessions.get(b.session_id).inspect());}

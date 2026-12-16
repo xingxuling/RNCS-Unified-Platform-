@@ -19,7 +19,7 @@ function goalSpec({seed=4717,theme='cultivation'}={}) {
     landscape:{relief:.54,vegetation:orbital?.24:.72,settlement:.52}}};
 }
 function settings(spec) {
-  keys(spec,['name','seed','palette','goals','appearance','limits'],'规格');
+  keys(spec,['name','seed','palette','goals','appearance','limits','studio'],'规格');
   const {name,seed,palette,goals}=spec;
   check(typeof name==='string'&&name.trim().length>0&&name.length<=72,'世界名长度须为 1–72');
   check(Number.isSafeInteger(seed)&&seed>=0&&seed<=0xffffffff,'种子超出 32 位无符号范围');
@@ -106,6 +106,7 @@ function compile(spec) {
     manifest.dynamics={schema:'rncs.stock-flow/1',id:'DY-'+hash([program,habitat]).slice(0,24),program,
       evidence:{sites:habitat.places.length,roads:habitat.roads.length,residents:program.agents.length}};
   }
+  if(spec.studio!==undefined)manifest.studio=manifest.source.studio=require('./studio-scene.cjs')(spec.studio,manifest);
   manifest.id='MW-'+hash(manifest).slice(0,24);
   return manifest;
 }

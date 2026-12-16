@@ -4,6 +4,7 @@
     'use strict';
     const $ = id => document.getElementById(id), canvas = $('scene'), map = $('map'), ctx = map.getContext('2d'), manual = $('manual');
     const errors = [], keys = new Set(), names = ['sample', 'experiment', 'cast', 'refine', 'anchor'];
+    let animatedProps=[],inns=[];
     let renderer, world, land, atelier, eco, cam, seed, theme, spread = '', inverse;
     let ready = false, paused = false, activeTime = 0, lag = 0, then = 0, lastFrameAt = 0, frameTimes = [], frameCount = 0, meshTriangles = 0, loadMs = 0, actionCount = 0, lastMap = -1, lastDynamic = -1, dynamic, log = [], rings = [], interactions = [];
     let resolutionMode = 'auto', scaleWindow = [], scaleHistory = [], lastScaleChange = 0;
@@ -100,6 +101,11 @@
         land = RNCSLandscape.build(world,seed,theme,args.region,args.manifest?.scene,args.manifest?.appearance);
         land.habitat=args.manifest?.habitat||null;
         if(land.habitat)RNCSHabitat.build(land.habitat,land);
+        inns=(!args.region||args.region.key==='0,0')?(args.manifest?.studio?.objects||[]).filter(o=>o.visible&&o.kind==='inn'):[];
+        animatedProps=[];
+        if(!args.region||args.region.key==='0,0')for(const item of args.manifest?.studio?.objects||[])
+            if(item.kind==='wheel'&&item.speed&&item.visible)animatedProps.push(item);
+            else RNCSLandscape.authored(land.mesh,item,land.floor(item.x,item.z));
         mapBase = null;
         meshTriangles = renderer.upload(land.mesh);
         land.mesh = null;
@@ -418,6 +424,7 @@
             RNCSHabitat.activity(m,land,world.dynamics);
         }
         net.draw(m,land,t);
+        for(const item of animatedProps)RNCSLandscape.authored(m,item,land.floor(item.x,item.z),t);
         return m;
     }
     function panel() {
@@ -447,7 +454,16 @@
         manual.showModal();
         keys.clear();
     } }
+    function visitInn(){
+        if(!ready||manual.open||paused||!inns.length)return;
+        if(net.active){note('室内漫游只支持单人模式');return;}
+        const door=RNCSInn.nearest(inns,cam);
+        if(!door){note('请走到驿馆正门附近，再按 V');return;}
+        keys.clear();drag=null;
+        RNCSInn.open(door,world,()=>{then=performance.now();canvas.focus()},true);
+    }
     function frame(stamp) {
+        if(RNCSInn.active()){then=stamp;requestAnimationFrame(frame);return;}
         if (!ready) {
             requestAnimationFrame(frame);
             return;
@@ -551,7 +567,7 @@
         return;
     } if (manual.open)
         return; if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(e.code))
-        e.preventDefault(); keys.add(e.code); if (!e.repeat && e.code === 'KeyF')
+        e.preventDefault(); if(e.code==='KeyV'&&!e.repeat){visitInn();return;} keys.add(e.code); if (!e.repeat && e.code === 'KeyF')
         inspect(); if(!e.repeat&&e.code==='Digit6'&&net.active)net.action('attune'); if (!e.repeat && /^Digit[1-5]$/.test(e.code))
         act(names[Number(e.code.at(-1)) - 1]); });
     window.addEventListener('keyup', e => keys.delete(e.code));
