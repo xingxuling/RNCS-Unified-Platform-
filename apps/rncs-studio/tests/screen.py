@@ -61,10 +61,11 @@ with tempfile.TemporaryDirectory() as temp:
         p.wait_for_timeout(1800)
         shot('RNCS-Cast')
         view.locator('#name').fill('晚风')
-        view.locator('[data-at=apply]').first.click()
+        view.locator('[data-do=apply]').first.click()
         p.on('dialog',lambda d:d.accept())
         click('back')
-        p.wait_for_function('!busy && spec.studio.cast.length===1')
+        p.wait_for_function('!busy && (spec.studio.cast.length===1 || document.querySelector("dialog").open)')
+        assert p.evaluate('spec.studio.cast.length')==1
         click('more')
         click('scene')
         view.locator('#sceneCanvas').wait_for(state='attached')
@@ -73,7 +74,11 @@ with tempfile.TemporaryDirectory() as temp:
         click('back')
         click('play')
         view.locator('canvas').first.wait_for(state='attached')
-        print('Playable host loaded',flush=True)
+        play=p.frames[-1]
+        play.wait_for_function('window.RNCSNet?.active && window.RNCSPlay?.world?.manifest?.studio?.objects?.length===10')
+        assert play.evaluate('RNCSPlay.world.manifest.studio.objects[0].x')==25.5
+        assert play.evaluate('RNCSPlay.world.manifest.studio.cast[0].name')=='晚风'
+        print('Playable host loaded with saved world',flush=True)
         click('back')
         click('build')
         p.locator('dialog[open]').wait_for()

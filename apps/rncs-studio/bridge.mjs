@@ -21,6 +21,6 @@ export function projectScene(manifest,base){
  if(checked.ok===false)throw Error('Unified validation: '+JSON.stringify(checked).slice(0,480))
  const bundle=compileStudioWorldBodyCandidate(sealed)
  const receipt=verifyStudioWorldBodyCandidate(bundle)
- if(receipt.ok===false)throw Error('World Body verification failed')
+ if(receipt===false||receipt.ok===false)throw Error('World Body verification failed')
  return {project:sealed,worldBody:bundle.manifest.worldBodyRoot,count:items.length,receipt}
 }

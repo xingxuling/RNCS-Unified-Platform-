@@ -95,7 +95,7 @@ export async function start({port=0,home=path.join(dir,'../../RNCS-Projects'),de
      if(run){
       if(preview)await preview.close()
       preview=await host.startHost({port:0,spec:file,data:path.join(target,'saves'),web:path.join(target,'web')})
-      return json({url:preview.url,id:m.id})
+      return json({url:preview.url+'/?join=1',id:m.id})
      }
      const projected=projectScene(m)
      write(path.join(target,'Studio.unified-project.json'),projected.project)
