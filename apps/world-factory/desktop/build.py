@@ -10,7 +10,7 @@ import tempfile
 
 APP = Path(__file__).resolve().parents[1]
 SOURCE_DIRS = (
-    "designs", "examples", "factory", "gameplay", "motion", "quotient",
+    "designs", "characters", "examples", "factory", "gameplay", "motion", "quotient",
     "resonance", "server", "synthesis", "vendor", "web",
 )
 
@@ -39,7 +39,7 @@ def build(output: Path, node_path: Path) -> None:
         stage = Path(temp) / output.name
         stage.mkdir()
         for folder in SOURCE_DIRS:
-            shutil.copytree(APP / folder, stage / folder)
+            shutil.copytree(APP / folder, stage / folder, ignore=shutil.ignore_patterns("node_modules","__pycache__"))
         for name in ("README.md", "package.json"):
             shutil.copy2(APP / name, stage / name)
 

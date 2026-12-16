@@ -1,4 +1,46 @@
-# RNCS 多人世界工坊 0.5.0
+# RNCS 多人世界工坊 0.13.0
+
+角色工坊 0.3.0 新增「形态」。选择四足或六足灵兽，调整体型、步幅与毛色，在动作排练中查看步态。保存后返回世界。旧外观默认沿用人形。
+
+新建川原聚落后从角色工坊进入「根系」，选择族群、地域和职业。可输入静止骨架的两个目标尺寸反求比例。角色 GLB 自带可回读的造型参数，详情见 characters/README.md。
+
+## 0.11.0 本机角色工坊
+
+使用 00-auto.json 或 00-bank.json 生成独立世界，启动房间并加入。点击顶部「角色工坊」，选择居民，调节外观后点「保存角色」。切回世界可见新造型。外观保存在当前浏览器和站点下，同一房间的其他设备不会自动收到修改。形象库支持 JSON 和 GLB 导出。离线单页与房间不共享存储，可用 JSON 迁移。详见角色工坊说明。
+
+## 0.10.0 川原聚落
+
+默认 00-auto.json 川原聚落。在桌面编辑器中修改 goals.settlement.resources（8 到 48 的整数），生成独立世界、启动房间、进入世界。保持 seed 不变可比较同一高度场。资源影响建站数量、仓容、初始物资、居民和道路。切换到 00-bank.json 可复验固定四站封路。详见 factory/SETTLEMENT.md。
+
+## 0.9.0 河岸驿路
+
+选择 00-bank.json，沿路可看到三名居民出发、往返。每完成两次访问，目的地增加一层塔饰和一个种植盆，最多四组。生成前可将 goals.bank.closed 从 -1 改成 0、1、2，分别关闭从出生端起的第一、二、三段。原有定时调度和玩家规则仍独立执行。详细说明见 factory/BANK.md。
+
+## 0.8.0 河谷与居民
+
+选择 00-living-valley.json。打开 RNCS-World-Factory.exe，点击「生成独立世界」「启动房间」「进入世界」。在水源、堰口、花园之间移动，查看居民的库存决策。地形、建筑、道路、河面共用区域几何页预算，居民按距离调节模型精度。详见源码 desktop/pmc/WORLD.md。
+
+## 0.7.0 植被与晶簇分区生成
+
+默认世界的过云桥两岸有新增植物，轨道世界生成晶簇。玩家移动时，工坊在当前 180 米区域内按位置更新细节页。暂未加载的簇显示简化形态。该层为装饰物，不改变碰撞或服务器库存。
+
+生成后可用 `node factory/cli.cjs verify-stream 输出目录/compiled/world.json` 复算中心区细节页，与 compiled/stream-acceptance.json 对比。便携版使用 runtime/node.exe 代替 node。浏览器的 RNCSPlay.diagnostics().streaming 包含当前分区、已驻留页、待加载页、回收数和绘制统计。详见源码 desktop/pmc/STREAM.md。
+
+## 0.6.3 屏幕空间细节切换
+
+树木、飞檐与桥栏随相机投影大小切换细节。支持 WEBGL_multi_draw 时自动启用。近处保留完整网格，远处减少曲线采样与截面边数、跳过细枝。阴影、行走高度与存档逻辑保持原有规则。运行无需 UE。复验说明位于源码的 desktop/pmc/LEVELS.md。
+
+## 双汛期保供
+
+在 Windows 解压后打开 RNCS-World-Factory.exe，选择 00-storm.json。依次点击「生成独立世界」「启动房间」「进入世界」。第二位玩家使用另一个浏览器配置文件加入同一地址。打开世界目标，两人签署同一项选择。第五轮三地均分，第十轮山井蓄水。可以先按推荐路线走，再试试延迟调配。
+
+根约束是各地容量、连通关系和总库存守恒。元操作包括主动调配和自然流转。阶目标指定各时刻的库存范围。中断只取消本次主动调配，自然流转照常推进，已尝试的调配仍计入代价。
+
+在 goals.order.resilience 里，budget 表示最多允许的中断次数（1 到 4 且不超过回合数）。failAttempts 给出严格升序的演练编号，按调配尝试计数，等待不计数。默认 [1,3]。求解器仅使用预算，逐步比较成功与中断两种结果，选取最坏情况下尝试数最少的方案。房间按演练编号执行，读档从双签历史重算。故意偏离推荐可能失去保证，只有连无中断路径也不存在时才判定失败。
+
+把两个里程碑改到第 1、6 轮，点击「最小顺延并生成」。工坊按顺序尝试统一顺延 0、1、2… 轮，保留相邻目标间隔，最迟第 24 轮。只处理初态无可行轨迹的情况。这个例子最早能在第 3、8 轮实现。原规格不会被修改。
+
+命令行可使用 `node factory/cli.cjs repair-order input.json output/repaired`。生成目录的 compiled/order-acceptance.json 记录独立正向验算及演练路径，compiled/world.json 的 order.proof.resilience 记录各预算的代价和分层摘要。该保证只适用于所定义的离散调配模型。
 
 ## 从仓库运行
 
@@ -18,7 +60,7 @@ node factory/open-world.cjs output/connected-world
 在仓库根目录使用 Windows x64、Python 3.11、Node.js 24 和 .NET Framework C# 编译器。
 
 ```powershell
-python apps/world-factory/desktop/build.py dist/RNCS-World-Factory-0.5.0
+python apps/world-factory/desktop/build.py dist/RNCS-World-Factory-0.6.0
 ```
 
 命令会在新目录内编译桌面程序并随包带上本机的 Node.js。使用 `--node` 可指定另一份 Node.js 24 可执行文件。双击目录里的 `RNCS-World-Factory.exe` 即可开始。

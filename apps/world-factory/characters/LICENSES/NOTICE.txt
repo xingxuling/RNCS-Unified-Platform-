@@ -1,0 +1,7 @@
+海梦星城 0.2 · TaoWind
+GameBrain and Memory World Tree reference implementations
+@taowind/gamebrain-formal-theory and @taowind/worldtree-formal-theory 0.1.0-alpha.1.
+Apache License, Version 2.0. For use in this game their Node crypto import
+was replaced with a local synchronous SHA-256 implementation in digest.mjs.
+Other game modules, assets and bundled components retain their own terms.
+See factory/upstream/web/RNCS-LICENSE.txt and LICENSES/three.txt.

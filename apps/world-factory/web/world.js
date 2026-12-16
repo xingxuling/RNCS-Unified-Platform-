@@ -238,8 +238,9 @@
         for(const resident of RNCSMorphology.residents(land,world,0)){
             const distance=Math.hypot(resident.x-cam.x,resident.z-cam.z);
             if(distance>5)continue;
+            globalThis.RNCSCharacters?.attach(resident,world,land);
             const a=resident.agent;
-            const message=a.id+' 照看 '+a.home+'，目标 '+a.need+'，现有 '+resident.home.quantity+
+            const message=(resident.name||a.id)+' 照看 '+a.home+'，目标 '+a.need+'，现有 '+resident.home.quantity+
                 (a.lastChoice?'。上一次前往 '+a.lastChoice:'。正在观察周围')+'。按 J 可以查看共同经历。';
             note(message);return {kind:'resident',id:a.id,distance,message};
         }
@@ -336,7 +337,9 @@
         if(land.habitat){
             const xy=v=>(v+90)*n/180;ctx.strokeStyle='#c9d1af';ctx.lineWidth=1;
             for(const r of land.habitat.roads){
-                const a=land.habitat.places[r.a],b=land.habitat.places[r.b];ctx.beginPath();ctx.moveTo(xy(a.x),xy(a.z));ctx.lineTo(xy(b.x),xy(b.z));ctx.stroke();
+                if(r.closed)continue;
+                const stops=land.habitat.gates||land.habitat.places;
+                const a=stops[r.a],b=stops[r.b];ctx.beginPath();ctx.moveTo(xy(a.x),xy(a.z));ctx.lineTo(xy(b.x),xy(b.z));ctx.stroke();
             }
             for(const p of land.habitat.places){
                 const x=xy(p.x),z=xy(p.z);ctx.fillStyle='#f4e5a8';ctx.fillRect(x-1.5,z-1.5,3,3);
@@ -371,7 +374,8 @@
         let actorIndex = 0;
         for (const a of s.actors) {
             const [x, z] = position(a.x, a.y), f = world.field[a.y * world.size + a.x];
-            entity(m, x, land.floor(x, z), z, 1.15, t * (2.2 + f) + a.id, orb, false, a.known,{seconds:t,cadence:2.2+f});
+            const tier=RNCSWorldPages.residentTier(land,"actor/"+a.id,x,z,cam);
+            entity(m, x, land.floor(x, z), z, 1.15, t * (2.2 + f) + a.id, orb, false, a.known,{tier,seconds:t,cadence:2.2+f});
             actorIndex++;
         }
         for (const a of eco.state.organisms) {
@@ -406,12 +410,12 @@
                 m.cone(x, Math.max(y, land.floor(x, z) + .18) + .32 * age, z, .072 * (2 - age), 0, .32 + (1.8 - age) * .22, 4, color, 0, 2);
             }
         }
-        m.instances.push(...RNCSMorphology.residents(land,world,t));
+        const residents=RNCSMorphology.residents(land,world,t,cam);
+        if(globalThis.RNCSCharacters)for(const r of residents)RNCSCharacters.attach(r,world,land);
+        land.residentView=residents.map(r=>({id:r.agent.id,name:r.name,characterLOD:r.characterLOD,x:r.x,z:r.z,lod:r.lod,triangles:r.frame.length/36}));
+        m.instances.push(...residents);
         if(land.habitat&&world.dynamics){
-            for(const [i,p] of land.habitat.places.entries()){
-                const stock=world.dynamics.stocks[i],height=1.45*stock.quantity/stock.capacity;
-                if(height>.005)m.cone(p.x,Math.max(.18,land.floor(p.x,p.z))+.2,p.z,.63,.61,height,12,rgb('#6c9e9d'),0,2);
-            }
+            RNCSHabitat.activity(m,land,world.dynamics);
         }
         net.draw(m,land,t);
         return m;
@@ -513,7 +517,7 @@
         requestAnimationFrame(frame);
     }
     function diagnostics() { if (!ready)
-        return { ready: false, errors: errors.slice() }; const a = frameTimes.slice().sort((a, b) => a - b), mean = a.reduce((x, y) => x + y, 0) / Math.max(1, a.length); return { ready, seed, theme, spread, tick: world.tick, engineId: world.engine.id, world: RNCSRoot.observe(world), camera: { ...cam }, cell: cell(cam.x, cam.z), practice: practiceStatus(), multiplayer:net.diagnostics(), ecology: { day: eco.state.day, organisms: eco.state.organisms.length, claims: eco.context.encyclopedia.size }, motion:renderer.motion(), geometry: land.geometry, triangleCount: meshTriangles, resolutionMode, renderScale: renderer.scale, scaleHistory: scaleHistory.slice(), loadMs, interactions: interactions.slice(), actionCount, storageAvailable, storeProblem, errors: errors.slice(), frameCount, frameSamples: a.length, meanFrameMs: mean, p95FrameMs: a[Math.min(a.length - 1, Math.floor(a.length * .95))] || 0, fps: mean ? 1000 / mean : 0, backing: [canvas.width, canvas.height], lastFrameAt }; }
+        return { ready: false, errors: errors.slice() }; const a = frameTimes.slice().sort((a, b) => a - b), mean = a.reduce((x, y) => x + y, 0) / Math.max(1, a.length); return { ready, seed, theme, spread, tick: world.tick, engineId: world.engine.id, world: RNCSRoot.observe(world), camera: { ...cam }, cell: cell(cam.x, cam.z), practice: practiceStatus(), multiplayer:net.diagnostics(), ecology: { day: eco.state.day, organisms: eco.state.organisms.length, claims: eco.context.encyclopedia.size }, motion:renderer.motion(), geometry: land.geometry, triangleCount: meshTriangles, resolutionMode, renderScale: renderer.scale, streaming:renderer.visibility.streaming,surfaces:renderer.visibility.surfaces,residents:land.residentView,scaleHistory: scaleHistory.slice(), loadMs, interactions: interactions.slice(), actionCount, storageAvailable, storeProblem, errors: errors.slice(), frameCount, frameSamples: a.length, meanFrameMs: mean, p95FrameMs: a[Math.min(a.length - 1, Math.floor(a.length * .95))] || 0, fps: mean ? 1000 / mean : 0, backing: [canvas.width, canvas.height], lastFrameAt }; }
     window.RNCSPlay = { get ready() { return ready; }, get world() { return world; }, get engine() { return world?.engine; }, get camera() { return cam; }, get tick() { return world?.tick; }, get seed() { return seed; }, get practice() { return atelier; }, get ecology() { return eco; }, get errors() { return errors.slice(); }, get interactions() { return interactions.slice(); }, get land() { return land; }, get inverse() { return inverse; }, diagnostics, generate, act, inspect, exportWorld, save, snapshot, setResolution(mode) { resolutionMode = mode === 'full' ? 'full' : 'auto'; renderer.setScale(1); scaleWindow = []; lastScaleChange = performance.now(); $('resolution').value = resolutionMode; }, step(count = 1) { if (!Number.isSafeInteger(count) || count < 1 || count > 100000)
             throw RangeError('steps'); return tick(count); }, setPaused(v) { paused = !!v; return paused; }, get paused() { return paused; } };
     for (const el of document.querySelectorAll('[data-act]'))

@@ -1,0 +1,10 @@
+{
+  "three": "0.180.0",
+  "frustumSHA256": "2332e8d732aace16957af57f82733969416827a4cfad8d5bea338fee9f082077",
+  "compilerSHA256": "2798b016fe510a20e6e6bafa18a9f3e77f23a150eb298331a4fa2addb7eeb397",
+  "nativeCases": 34,
+  "reckons": [
+    "reckon support(p0 : Number, p1 : Number, p2 : Number) -> Number = choose((p0 > 0), p1, p2)",
+    "reckon reject(p0 : Number) -> Truth = (p0 < 0)"
+  ]
+}

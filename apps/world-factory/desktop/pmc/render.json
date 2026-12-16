@@ -1,0 +1,136 @@
+{
+  "world": "MW-21101c56d678cea76ca34245",
+  "backend": "Chrome SwiftShader",
+  "width": 480,
+  "height": 270,
+  "rows": [
+    {
+      "i": 0,
+      "changed": 0,
+      "coarse": 0,
+      "total": 104248,
+      "ranges": 24,
+      "calls": 1,
+      "submitted": 86488,
+      "mirror": {
+        "coarse": 0,
+        "total": 104248,
+        "ranges": 24,
+        "calls": 1,
+        "submitted": 86584
+      }
+    },
+    {
+      "i": 1,
+      "changed": 0,
+      "coarse": 0,
+      "total": 104248,
+      "ranges": 24,
+      "calls": 1,
+      "submitted": 63064,
+      "mirror": {
+        "coarse": 0,
+        "total": 104248,
+        "ranges": 24,
+        "calls": 1,
+        "submitted": 67384
+      }
+    },
+    {
+      "i": 2,
+      "changed": 0,
+      "coarse": 0,
+      "total": 104248,
+      "ranges": 24,
+      "calls": 1,
+      "submitted": 55776,
+      "mirror": {
+        "coarse": 0,
+        "total": 104248,
+        "ranges": 24,
+        "calls": 1,
+        "submitted": 54624
+      }
+    },
+    {
+      "i": 3,
+      "changed": 0,
+      "coarse": 0,
+      "total": 104248,
+      "ranges": 24,
+      "calls": 1,
+      "submitted": 47904,
+      "mirror": {
+        "coarse": 0,
+        "total": 104248,
+        "ranges": 24,
+        "calls": 1,
+        "submitted": 49248
+      }
+    },
+    {
+      "i": 4,
+      "changed": 0,
+      "coarse": 0,
+      "total": 104248,
+      "ranges": 24,
+      "calls": 1,
+      "submitted": 51168,
+      "mirror": {
+        "coarse": 0,
+        "total": 104248,
+        "ranges": 24,
+        "calls": 1,
+        "submitted": 49536
+      }
+    },
+    {
+      "i": 5,
+      "changed": 0,
+      "coarse": 0,
+      "total": 104248,
+      "ranges": 24,
+      "calls": 1,
+      "submitted": 55008,
+      "mirror": {
+        "coarse": 0,
+        "total": 104248,
+        "ranges": 24,
+        "calls": 1,
+        "submitted": 55680
+      }
+    },
+    {
+      "i": 6,
+      "changed": 0,
+      "coarse": 0,
+      "total": 104248,
+      "ranges": 24,
+      "calls": 1,
+      "submitted": 84952,
+      "mirror": {
+        "coarse": 0,
+        "total": 104248,
+        "ranges": 24,
+        "calls": 1,
+        "submitted": 86296
+      }
+    },
+    {
+      "i": 7,
+      "changed": 0,
+      "coarse": 0,
+      "total": 104248,
+      "ranges": 24,
+      "calls": 1,
+      "submitted": 89944,
+      "mirror": {
+        "coarse": 0,
+        "total": 104248,
+        "ranges": 24,
+        "calls": 1,
+        "submitted": 90232
+      }
+    }
+  ]
+}

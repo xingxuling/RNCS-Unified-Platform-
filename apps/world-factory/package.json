@@ -1,10 +1,10 @@
 {
   "name": "rncs-multiplayer-world-factory",
-  "version": "0.5.0",
+  "version": "0.13.0",
   "private": true,
   "type": "commonjs",
   "scripts": {
-    "test": "node factory/self-check.cjs",
+    "test": "node factory/self-check.cjs && node factory/resilience-check.cjs && node factory/levels-check.cjs && node factory/stream-check.cjs && node factory/world-check.cjs && node factory/bank-check.cjs && node factory/settlement-check.cjs && node characters/algebra-check.mjs",
     "world:synthesize": "node synthesis/synthesize.cjs"
   }
 }

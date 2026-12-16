@@ -34,6 +34,10 @@ function compileTo(spec,output,{includeRuntime=true}={}) {
     copyFamily(stage,'resonance',file=>['dynamics.cjs','machine.cjs','resident-policy.cjs','observations.cjs'].includes(path.basename(file)));
     copyFamily(stage,'factory',file=>/\.cjs$/.test(file)&&path.basename(file)!=='self-check.cjs');
     copyFamily(stage,'vendor');
+    const editor=path.join(stage,'web','characters.html');
+    const roster=require('./character-roots.cjs').roster(m)
+    const safeRoster=JSON.stringify(roster).replaceAll('<','\\u003c');
+    fs.writeFileSync(editor,fs.readFileSync(editor,'utf8').replace(/(<script type="application\/json" id="roster">).*?(<\/script>)/,(_,a,b)=>a+safeRoster+b));
     const common={};
     for(const p of files(stage))common[path.relative(stage,p).split(path.sep).join('/')]=digest(p);
     const runtime=path.join(project,'runtime','node.exe');
@@ -47,6 +51,7 @@ function compileTo(spec,output,{includeRuntime=true}={}) {
     fs.writeFileSync(path.join(bin,'center-field.cjs'),kernel.emitSource(field.engine)+'\nmodule.exports=stepField;\n');
     const forecast=require('../web/field-compute.js');
     const initial=kernel.createWorld(field.engine);
+    json(path.join(bin,'stream-acceptance.json'),require('./stream-proof.cjs').proof(m,center,initial));
     fs.writeFileSync(path.join(bin,'center-field.wasm'),forecast.emitWasm(field.engine));
     fs.writeFileSync(path.join(bin,'center-field.wgsl'),forecast.emitWGSL(field.engine));
     const cell=forecast.rclCell(field.engine,initial.field,0,0);
@@ -91,7 +96,19 @@ function compileTo(spec,output,{includeRuntime=true}={}) {
 }
 function cli(args) {
   const [op,src,out]=args;
+  if(op==='repair-order'&&src&&out){
+    const result=require('./repair-order.cjs').repair(read(src));
+    return {...compileTo(result.spec,out,{includeRuntime:!args.includes('--no-runtime')}),
+      shift:result.shift,rejected:result.rejected};
+  }
   if(op==='generate'&&src&&out)return compileTo(read(src),out,{includeRuntime:!args.includes('--no-runtime')});
+  if(op==='verify-stream'&&src){
+    const m=validate(read(src)),area=regions.describe(m.seed,m.theme,0,0,m);
+    const field=kernel.generate({seed:area.seed,theme:m.theme,size:32,target:m.law,constraints:m.constraints});
+    const actual=require('./stream-proof.cjs').proof(m,area,kernel.createWorld(field.engine));
+    require('node:assert/strict').deepEqual(actual,read(path.join(path.dirname(src),'stream-acceptance.json')));
+    return {world:m.id,verifiedPages:actual.pages.length,points:actual.points,bytes:actual.plan.bytes};
+  }
   if(op==='verify'&&src)return {valid:true,id:validate(read(src)).id};
   if(op==='solve-cycle'&&src)return require('./cycle.cjs').solveRouting(read(src));
   if(op==='verify-cycle'&&src)return require('./cycle.cjs').verifyRouting(validate(read(src)));
@@ -104,7 +121,7 @@ function cli(args) {
     return require('./verify-order.cjs').verifyOrder(m);
   }
   if(op==='template'&&src){fs.writeFileSync(src,JSON.stringify(goalSpec({theme:out||'cultivation'}),null,2),'utf8');return {file:src};}
-  throw Error('node factory/cli.cjs generate <goals.json> <new-folder> [--no-runtime] | verify <world.json> | template <goals.json> [palette]');
+  throw Error('node factory/cli.cjs generate <goals.json> <new-folder> [--no-runtime] | repair-order <goals.json> <new-folder> | verify <world.json> | template <goals.json> [palette]');
 }
 if(require.main===module)try{console.log(JSON.stringify(cli(process.argv.slice(2))));}catch(e){console.error(e.message);process.exitCode=1;}
 module.exports={compileTo,cli};

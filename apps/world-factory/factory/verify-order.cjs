@@ -32,15 +32,28 @@ function verifyOrder(manifest) {
     }
     const match=(s,r)=>!r||s.every((x,i)=>r[i][0]<=x&&x<=r[i][1]);
     const stages=new Map(g.milestones.map(m=>[m.at,m.stock]));
-    const layers=Array.from({length:g.horizon+1},()=>new Uint8Array(size).fill(255));
-    for(let t=g.horizon;t>=0;t--)for(const state of points) {
-        if(!match(state.x,stages.get(t)))continue;
-        if(t===g.horizon){layers[t][state.i]=0;continue;}
-        let best=255;
-        for(const child of state.out)best=Math.min(best,child.paid+layers[t+1][child.dest]);
-        layers[t][state.i]=best;
+    const budget=g.resilience?.budget??0;
+    const costs=[];
+    for(let b=0;b<=budget;b++){
+        const layers=Array.from({length:g.horizon+1},()=>new Uint8Array(size).fill(255));
+        for(let t=g.horizon;t>=0;t--)for(const state of points) {
+            if(!match(state.x,stages.get(t)))continue;
+            if(t===g.horizon){layers[t][state.i]=0;continue;}
+            let best=255;
+            for(const child of state.out){
+                const miss=child.paid&&b?costs[b-1][t+1][state.out[0].dest]:0;
+                best=Math.min(best,child.paid+Math.max(miss,layers[t+1][child.dest]));
+            }
+            layers[t][state.i]=best;
+        }
+        costs.push(layers);
     }
+    const layers=costs[budget];
     const hash=x=>createHash('sha256').update(x).digest('hex');
+    if(budget){
+        assert.deepEqual(costs.map(rows=>rows.map(hash)),g.proof.resilience.costSHA256);
+        assert.deepEqual(costs.map(rows=>rows[0][index(g.initial)]),g.proof.resilience.attemptsByBudget);
+    }
     const hashes=layers.map(hash),counts=layers.map(x=>points.filter(s=>x[s.i]<255).length);
     assert.deepEqual(hashes,g.proof.costSHA256);assert.deepEqual(counts,g.proof.layerCounts);
     const origin=points.filter(s=>match(s.x,g.origin)&&layers[0][s.i]<255);
@@ -50,16 +63,23 @@ function verifyOrder(manifest) {
     const hardest=Math.max(...origin.map(s=>layers[0][s.i]));
     const ties=origin.filter(s=>layers[0][s.i]===hardest);
     assert.deepEqual(ties[manifest.seed%ties.length].x,g.initial);
+    let left=budget,attempts=0;
     let cur=index(g.initial);const witness=[],byId=new Map(points.map(s=>[s.i,s]));
     for(let t=0;t<g.horizon;t++) {
-        const node=byId.get(cur),child=node.out.find(v=>v.paid+layers[t+1][v.dest]===layers[t][cur]);
-        assert.ok(child);cur=child.dest;const actual=byId.get(cur).x;
+        const node=byId.get(cur),child=node.out.find(v=>{
+            const miss=v.paid&&left?costs[left-1][t+1][node.out[0].dest]:0;
+            return v.paid+Math.max(miss,costs[left][t+1][v.dest])===costs[left][t][cur];
+        });
+        assert.ok(child);
+        const failed=!!(child.paid&&g.resilience?.failAttempts.includes(++attempts));
+        if(failed)left--;
+        cur=failed?node.out[0].dest:child.dest;const actual=byId.get(cur).x;
         assert.ok(match(actual,stages.get(t+1)));
-        witness.push({round:t+1,choice:child.choice,edge:choices[child.choice],after:actual});
+        witness.push({round:t+1,choice:child.choice,edge:failed?null:choices[child.choice],after:actual,...(budget?{failed,proposed:choices[child.choice]}:{})});
     }
     return {schema:'rncs.world-order-acceptance/1',world:manifest.id,
-        criterion:'Every exact forward minimum-cost layer agrees with the inverse image; every milestone is met on the witness.',
+        criterion:budget?'Forward minimax matches inverse layers for every outage budget. Witness follows the configured schedule.':'Every exact forward minimum-cost layer agrees with the inverse image; every milestone is met on the witness.',
         fullProduct:size,conservedStates:points.length,legalStateActionPairs:transitions,
-        layers:layers.length,layerCounts:counts,checkedCostEntries:size*layers.length,costSHA256:hashes,minimumInterventions:min,witness};
+        layers:layers.length,layerCounts:counts,checkedCostEntries:size*layers.length*(budget+1),...(budget?{budgetsChecked:budget+1}:{}),costSHA256:hashes,minimumInterventions:min,witness};
 }
 module.exports={verifyOrder};

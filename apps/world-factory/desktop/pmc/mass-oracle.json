@@ -1,0 +1,15 @@
+{
+  "loopSHA256": "2ebdc739f04f88920a23c4be9c9a3dffa06444f12566768e79fa93affde71a87",
+  "samples": 16388,
+  "distanceSquared": [
+    0,
+    4096
+  ],
+  "previous": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "mismatch": 0
+}

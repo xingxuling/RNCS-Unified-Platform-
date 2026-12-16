@@ -55,18 +55,38 @@
         const m=land.mesh,ground=(x,z)=>Math.max(.18,land.floor(x,z)),rgb=globalThis.RNCSLandscape.rgb;
         const paving=rgb('#a3a99d'),beam=rgb('#806552'),rim=rgb('#cfb67c'),roof=rgb('#506f71');
         for(const edge of h.roads){
-            const a=h.places[edge.a],b=h.places[edge.b],dx=b.x-a.x,dz=b.z-a.z,len=Math.hypot(dx,dz);
+            if(edge.closed)continue;
+            const stops=h.gates||h.places;
+            const a=stops[edge.a],b=stops[edge.b],dx=b.x-a.x,dz=b.z-a.z,len=Math.hypot(dx,dz);
             const px=-dz/len,pz=dx/len,count=Math.ceil(len/2);
             function point(i,side){const t=i/count,offset=side*(.64+.12*Math.log1p(edge.forward+edge.reverse));
                 const x=a.x+dx*t+px*offset,z=a.z+dz*t+pz*offset;return [x,ground(x,z)+.11,z];}
-            for(let i=0;i<count;i++)m.quad(point(i,-1),point(i,1),point(i+1,1),point(i+1,-1),paving,7,true);
+            for(let i=0;i<count;i++)RNCSWorldPages.road(m,point(i,-1),point(i,1),point(i+1,1),point(i+1,-1),paving,7);
         }
+        const auto=h.schema==='rncs.settlement/1';
         for(let i=0;i<h.places.length;i++){
             const p=h.places[i],exits=h.roads.filter(e=>e.a===i||e.b===i).length;
+            if(auto){
+                const gate=h.gates[i];
+                const point=(t,w)=>{
+                    const x=gate.x+(p.x-gate.x)*t,z=p.z+w;
+                    return [x,ground(x,z)+.12,z];
+                };
+                RNCSWorldPages.road(m,point(0,-.56),point(0,.56),point(.72,.56),point(.72,-.56),paving,7);
+                m.cone(gate.x,ground(gate.x,p.z)-.08,p.z,1.15,1.08,.22,10,rim,0,7);
+            }
+            const begin=m.data.length;
             const radius=1.38+.16*Math.log2(1+p.capacity),height=3.65+.26*exits;
             const sides=Math.max(5,exits+3),y=ground(p.x,p.z);
             const polar=(a,r,dy)=>[p.x+Math.cos(a)*r,y+dy,p.z+Math.sin(a)*r];
             m.cone(p.x,y-.11,p.z,radius*1.18,radius*1.13,.30,sides,paving,.3,7);
+            if(auto){
+                m.cone(p.x,y-1.45,p.z,radius*1.21,radius*1.18,1.35,sides,beam,.3,7);
+                if(exits>=3){
+                    m.cone(p.x,y+height-.75,p.z,radius*1.45,radius*.92,.55,sides,roof,.3,9);
+                    m.cone(p.x,y+height-.81,p.z,radius*1.46,radius*1.46,.07,sides,rim,.3,7);
+                }
+            }
             for(let j=0;j<sides;j++){
                 const a=tau*j/sides+.3,b=tau*(j+1)/sides+.3,mid=(a+b)/2;
                 const foot=polar(a,radius,.19),tip=polar(a,radius*.90,height);
@@ -82,7 +102,23 @@
                 m.rod(e0,trough,.043,rim,5);m.rod(trough,e1,.043,rim,5);
                 m.rod(crown,e0,.037,beam,5);
             }
+            RNCSWorldPages.building(m,begin);
         }
     }
-    return {plan,nearest,build};
+    function activity(m,land,dynamics){
+            const rgb=globalThis.RNCSLandscape.rgb;
+            for(const [i,p] of land.habitat.places.entries()){
+                const visits=dynamics.traffic?.[i]||0;
+                for(let j=0;j<Math.min(4,Math.floor(visits/2));j++){
+                    const x=p.x+(land.habitat.gates[i].x>p.x?-2.9:2.9),z=p.z-1.5+j,y=land.floor(x,z);
+                    m.cone(x,y,z,.41,.36,.55,6,rgb('#9c6740'),0,7);
+                    m.cone(x,y+.55,z,.48,.06,.45,6,rgb('#70ad59'),0,7);
+                    m.cone(p.x,Math.max(.18,land.floor(p.x,p.z))+4.36+.26*land.habitat.roads.filter(r=>r.a===i||r.b===i).length+j*.18,p.z,.65,.50,.18,8,rgb('#d7ab52'),0,7);
+                }
+                const stock=dynamics.stocks[i],height=1.45*stock.quantity/stock.capacity;
+                if(height>.005)m.cone(p.x,Math.max(.18,land.floor(p.x,p.z))+.2,p.z,.63,.61,height,12,rgb('#6c9e9d'),0,2);
+            }
+
+    }
+    return {plan,nearest,build,activity};
 }));

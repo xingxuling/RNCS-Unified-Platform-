@@ -1,0 +1,254 @@
+{
+  "world": "MW-21101c56d678cea76ca34245",
+  "backend": "Chrome SwiftShader",
+  "bytes": 15657984,
+  "extraBytes": 646272,
+  "objects": 264,
+  "rows": [
+    {
+      "i": 0,
+      "changed": 984,
+      "big": 43,
+      "mae": 0.03617798353909465,
+      "before": {
+        "coarse": 0,
+        "total": 104248,
+        "ranges": 24,
+        "calls": 1,
+        "submitted": 86488
+      },
+      "after": {
+        "coarse": 157,
+        "total": 104248,
+        "ranges": 235,
+        "calls": 1,
+        "submitted": 73788
+      },
+      "mirror": {
+        "coarse": 162,
+        "total": 104248,
+        "ranges": 242,
+        "calls": 1,
+        "submitted": 73496
+      }
+    },
+    {
+      "i": 1,
+      "changed": 172,
+      "big": 5,
+      "mae": 0.007885802469135802,
+      "before": {
+        "coarse": 0,
+        "total": 104248,
+        "ranges": 24,
+        "calls": 1,
+        "submitted": 63064
+      },
+      "after": {
+        "coarse": 67,
+        "total": 104248,
+        "ranges": 92,
+        "calls": 1,
+        "submitted": 57038
+      },
+      "mirror": {
+        "coarse": 84,
+        "total": 104248,
+        "ranges": 123,
+        "calls": 1,
+        "submitted": 60058
+      }
+    },
+    {
+      "i": 2,
+      "changed": 34,
+      "big": 1,
+      "mae": 0.0015817901234567902,
+      "before": {
+        "coarse": 0,
+        "total": 104248,
+        "ranges": 24,
+        "calls": 1,
+        "submitted": 55776
+      },
+      "after": {
+        "coarse": 57,
+        "total": 104248,
+        "ranges": 81,
+        "calls": 1,
+        "submitted": 50640
+      },
+      "mirror": {
+        "coarse": 50,
+        "total": 104248,
+        "ranges": 74,
+        "calls": 1,
+        "submitted": 50112
+      }
+    },
+    {
+      "i": 3,
+      "changed": 0,
+      "big": 0,
+      "mae": 0,
+      "before": {
+        "coarse": 0,
+        "total": 104248,
+        "ranges": 24,
+        "calls": 1,
+        "submitted": 47904
+      },
+      "after": {
+        "coarse": 45,
+        "total": 104248,
+        "ranges": 69,
+        "calls": 1,
+        "submitted": 43920
+      },
+      "mirror": {
+        "coarse": 49,
+        "total": 104248,
+        "ranges": 73,
+        "calls": 1,
+        "submitted": 44928
+      }
+    },
+    {
+      "i": 4,
+      "changed": 0,
+      "big": 0,
+      "mae": 0,
+      "before": {
+        "coarse": 0,
+        "total": 104248,
+        "ranges": 24,
+        "calls": 1,
+        "submitted": 51168
+      },
+      "after": {
+        "coarse": 60,
+        "total": 104248,
+        "ranges": 84,
+        "calls": 1,
+        "submitted": 45888
+      },
+      "mirror": {
+        "coarse": 60,
+        "total": 104248,
+        "ranges": 84,
+        "calls": 1,
+        "submitted": 44256
+      }
+    },
+    {
+      "i": 5,
+      "changed": 139,
+      "big": 5,
+      "mae": 0.006586934156378601,
+      "before": {
+        "coarse": 0,
+        "total": 104248,
+        "ranges": 24,
+        "calls": 1,
+        "submitted": 55008
+      },
+      "after": {
+        "coarse": 74,
+        "total": 104248,
+        "ranges": 98,
+        "calls": 1,
+        "submitted": 48456
+      },
+      "mirror": {
+        "coarse": 73,
+        "total": 104248,
+        "ranges": 97,
+        "calls": 1,
+        "submitted": 49248
+      }
+    },
+    {
+      "i": 6,
+      "changed": 555,
+      "big": 18,
+      "mae": 0.017728909465020575,
+      "before": {
+        "coarse": 0,
+        "total": 104248,
+        "ranges": 24,
+        "calls": 1,
+        "submitted": 84952
+      },
+      "after": {
+        "coarse": 138,
+        "total": 104248,
+        "ranges": 199,
+        "calls": 1,
+        "submitted": 73238
+      },
+      "mirror": {
+        "coarse": 142,
+        "total": 104248,
+        "ranges": 204,
+        "calls": 1,
+        "submitted": 74292
+      }
+    },
+    {
+      "i": 7,
+      "changed": 1009,
+      "big": 33,
+      "mae": 0.032757201646090535,
+      "before": {
+        "coarse": 0,
+        "total": 104248,
+        "ranges": 24,
+        "calls": 1,
+        "submitted": 89944
+      },
+      "after": {
+        "coarse": 172,
+        "total": 104248,
+        "ranges": 264,
+        "calls": 1,
+        "submitted": 76136
+      },
+      "mirror": {
+        "coarse": 175,
+        "total": 104248,
+        "ranges": 267,
+        "calls": 1,
+        "submitted": 76184
+      }
+    },
+    {
+      "i": 8,
+      "changed": 545,
+      "big": 20,
+      "mae": 0.01856224279835391,
+      "before": {
+        "coarse": 0,
+        "total": 104248,
+        "ranges": 24,
+        "calls": 1,
+        "submitted": 88024
+      },
+      "after": {
+        "coarse": 155,
+        "total": 104248,
+        "ranges": 227,
+        "calls": 1,
+        "submitted": 75132
+      },
+      "mirror": {
+        "coarse": 155,
+        "total": 104248,
+        "ranges": 227,
+        "calls": 1,
+        "submitted": 74936
+      }
+    }
+  ],
+  "width": 480,
+  "height": 270
+}

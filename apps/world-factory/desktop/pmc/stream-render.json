@@ -1,0 +1,602 @@
+[
+  {
+    "frames": 7,
+    "hash": 825515758,
+    "changed": 0,
+    "lods": [
+      1,
+      1,
+      0,
+      1,
+      1
+    ],
+    "surfaces": {
+      "layout": {
+        "root": 3106080,
+        "bytes": 8387712,
+        "budget": 8388608,
+        "transfer": 786432,
+        "pools": [
+          {
+            "kind": "terrain",
+            "size": 13824,
+            "count": 289,
+            "slots": 149
+          },
+          {
+            "kind": "building",
+            "size": 698688,
+            "count": 18,
+            "slots": 3
+          },
+          {
+            "kind": "road",
+            "size": 864,
+            "count": 115,
+            "slots": 115
+          },
+          {
+            "kind": "river",
+            "size": 10368,
+            "count": 144,
+            "slots": 99
+          }
+        ]
+      },
+      "loads": 40,
+      "evictions": 0,
+      "rootVertices": 64710,
+      "terrain": {
+        "wanted": 13,
+        "capacity": 149,
+        "limited": 0,
+        "resident": 13
+      },
+      "building": {
+        "wanted": 3,
+        "capacity": 3,
+        "limited": 3,
+        "resident": 3
+      },
+      "road": {
+        "wanted": 12,
+        "capacity": 115,
+        "limited": 0,
+        "resident": 12
+      },
+      "river": {
+        "wanted": 12,
+        "capacity": 99,
+        "limited": 0,
+        "resident": 12
+      },
+      "pending": 0,
+      "uploaded": 0,
+      "uploadedBytes": 0,
+      "mirror": {
+        "terrain": {
+          "root": 191,
+          "fine": 6
+        },
+        "building": {
+          "root": 15,
+          "fine": 3
+        },
+        "road": {
+          "root": 103,
+          "fine": 1
+        },
+        "river": {
+          "root": 0,
+          "fine": 0
+        }
+      },
+      "main": {
+        "terrain": {
+          "root": 190,
+          "fine": 6
+        },
+        "building": {
+          "root": 15,
+          "fine": 3
+        },
+        "road": {
+          "root": 103,
+          "fine": 11
+        },
+        "river": {
+          "root": 94,
+          "fine": 7
+        }
+      }
+    },
+    "points": 603,
+    "clusters": 356,
+    "plan": {
+      "radius": 2,
+      "slots": 25,
+      "load": 3,
+      "pageBytes": 28512,
+      "bytes": 973296,
+      "settle": 9,
+      "rootBytes": 260496,
+      "budget": 2097152,
+      "perFrame": 166000,
+      "frames": 9
+    },
+    "bytes": 973296,
+    "loads": 19,
+    "evictions": 0,
+    "cell": [
+      9,
+      10
+    ],
+    "uploaded": 1,
+    "resident": 19,
+    "pending": 0,
+    "mirror": {
+      "fine": 7,
+      "coarse": 195,
+      "waiting": 1,
+      "triangles": 1185,
+      "ranges": 18
+    },
+    "main": {
+      "fine": 2,
+      "coarse": 198,
+      "waiting": 0,
+      "triangles": 1089,
+      "ranges": 15
+    }
+  },
+  {
+    "frames": 7,
+    "hash": 1184917305,
+    "changed": 129599,
+    "lods": [
+      2,
+      2,
+      2,
+      2,
+      2
+    ],
+    "surfaces": {
+      "layout": {
+        "root": 3106080,
+        "bytes": 8387712,
+        "budget": 8388608,
+        "transfer": 786432,
+        "pools": [
+          {
+            "kind": "terrain",
+            "size": 13824,
+            "count": 289,
+            "slots": 149
+          },
+          {
+            "kind": "building",
+            "size": 698688,
+            "count": 18,
+            "slots": 3
+          },
+          {
+            "kind": "road",
+            "size": 864,
+            "count": 115,
+            "slots": 115
+          },
+          {
+            "kind": "river",
+            "size": 10368,
+            "count": 144,
+            "slots": 99
+          }
+        ]
+      },
+      "loads": 64,
+      "evictions": 40,
+      "rootVertices": 64710,
+      "terrain": {
+        "wanted": 12,
+        "capacity": 149,
+        "limited": 0,
+        "resident": 12
+      },
+      "building": {
+        "wanted": 1,
+        "capacity": 3,
+        "limited": 0,
+        "resident": 1
+      },
+      "road": {
+        "wanted": 0,
+        "capacity": 115,
+        "limited": 0,
+        "resident": 0
+      },
+      "river": {
+        "wanted": 11,
+        "capacity": 99,
+        "limited": 0,
+        "resident": 11
+      },
+      "pending": 0,
+      "uploaded": 0,
+      "uploadedBytes": 0,
+      "mirror": {
+        "terrain": {
+          "root": 11,
+          "fine": 3
+        },
+        "building": {
+          "root": 0,
+          "fine": 0
+        },
+        "road": {
+          "root": 0,
+          "fine": 0
+        },
+        "river": {
+          "root": 0,
+          "fine": 0
+        }
+      },
+      "main": {
+        "terrain": {
+          "root": 11,
+          "fine": 5
+        },
+        "building": {
+          "root": 0,
+          "fine": 0
+        },
+        "road": {
+          "root": 0,
+          "fine": 0
+        },
+        "river": {
+          "root": 4,
+          "fine": 6
+        }
+      }
+    },
+    "points": 603,
+    "clusters": 356,
+    "plan": {
+      "radius": 2,
+      "slots": 25,
+      "load": 3,
+      "pageBytes": 28512,
+      "bytes": 973296,
+      "settle": 9,
+      "rootBytes": 260496,
+      "budget": 2097152,
+      "perFrame": 166000,
+      "frames": 9
+    },
+    "bytes": 973296,
+    "loads": 39,
+    "evictions": 19,
+    "cell": [
+      1,
+      2
+    ],
+    "uploaded": 2,
+    "resident": 20,
+    "pending": 0,
+    "mirror": {
+      "fine": 13,
+      "coarse": 3,
+      "waiting": 0,
+      "triangles": 516,
+      "ranges": 10
+    },
+    "main": {
+      "fine": 6,
+      "coarse": 13,
+      "waiting": 0,
+      "triangles": 306,
+      "ranges": 8
+    }
+  },
+  {
+    "frames": 7,
+    "hash": -384788293,
+    "changed": 127343,
+    "lods": [
+      1,
+      1,
+      0,
+      0,
+      1
+    ],
+    "surfaces": {
+      "layout": {
+        "root": 3106080,
+        "bytes": 8387712,
+        "budget": 8388608,
+        "transfer": 786432,
+        "pools": [
+          {
+            "kind": "terrain",
+            "size": 13824,
+            "count": 289,
+            "slots": 149
+          },
+          {
+            "kind": "building",
+            "size": 698688,
+            "count": 18,
+            "slots": 3
+          },
+          {
+            "kind": "road",
+            "size": 864,
+            "count": 115,
+            "slots": 115
+          },
+          {
+            "kind": "river",
+            "size": 10368,
+            "count": 144,
+            "slots": 99
+          }
+        ]
+      },
+      "loads": 90,
+      "evictions": 64,
+      "rootVertices": 64710,
+      "terrain": {
+        "wanted": 12,
+        "capacity": 149,
+        "limited": 0,
+        "resident": 12
+      },
+      "building": {
+        "wanted": 3,
+        "capacity": 3,
+        "limited": 5,
+        "resident": 3
+      },
+      "road": {
+        "wanted": 0,
+        "capacity": 115,
+        "limited": 0,
+        "resident": 0
+      },
+      "river": {
+        "wanted": 11,
+        "capacity": 99,
+        "limited": 0,
+        "resident": 11
+      },
+      "pending": 0,
+      "uploaded": 0,
+      "uploadedBytes": 0,
+      "mirror": {
+        "terrain": {
+          "root": 164,
+          "fine": 3
+        },
+        "building": {
+          "root": 13,
+          "fine": 2
+        },
+        "road": {
+          "root": 73,
+          "fine": 0
+        },
+        "river": {
+          "root": 0,
+          "fine": 0
+        }
+      },
+      "main": {
+        "terrain": {
+          "root": 161,
+          "fine": 6
+        },
+        "building": {
+          "root": 13,
+          "fine": 2
+        },
+        "road": {
+          "root": 67,
+          "fine": 0
+        },
+        "river": {
+          "root": 80,
+          "fine": 5
+        }
+      }
+    },
+    "points": 603,
+    "clusters": 356,
+    "plan": {
+      "radius": 2,
+      "slots": 25,
+      "load": 3,
+      "pageBytes": 28512,
+      "bytes": 973296,
+      "settle": 9,
+      "rootBytes": 260496,
+      "budget": 2097152,
+      "perFrame": 166000,
+      "frames": 9
+    },
+    "bytes": 973296,
+    "loads": 58,
+    "evictions": 39,
+    "cell": [
+      10,
+      9
+    ],
+    "uploaded": 1,
+    "resident": 19,
+    "pending": 0,
+    "mirror": {
+      "fine": 8,
+      "coarse": 158,
+      "waiting": 0,
+      "triangles": 1149,
+      "ranges": 15
+    },
+    "main": {
+      "fine": 3,
+      "coarse": 161,
+      "waiting": 0,
+      "triangles": 972,
+      "ranges": 15
+    }
+  },
+  {
+    "frames": 1,
+    "hash": 825515758,
+    "changed": 0,
+    "lods": [
+      1,
+      1,
+      0,
+      1,
+      1
+    ],
+    "surfaces": {
+      "layout": {
+        "root": 3106080,
+        "bytes": 8387712,
+        "budget": 8388608,
+        "transfer": 786432,
+        "pools": [
+          {
+            "kind": "terrain",
+            "size": 13824,
+            "count": 289,
+            "slots": 149
+          },
+          {
+            "kind": "building",
+            "size": 698688,
+            "count": 18,
+            "slots": 3
+          },
+          {
+            "kind": "road",
+            "size": 864,
+            "count": 115,
+            "slots": 115
+          },
+          {
+            "kind": "river",
+            "size": 10368,
+            "count": 144,
+            "slots": 99
+          }
+        ]
+      },
+      "loads": 116,
+      "evictions": 76,
+      "rootVertices": 64710,
+      "terrain": {
+        "wanted": 13,
+        "capacity": 149,
+        "limited": 0,
+        "resident": 13
+      },
+      "building": {
+        "wanted": 3,
+        "capacity": 3,
+        "limited": 3,
+        "resident": 3
+      },
+      "road": {
+        "wanted": 12,
+        "capacity": 115,
+        "limited": 0,
+        "resident": 12
+      },
+      "river": {
+        "wanted": 12,
+        "capacity": 99,
+        "limited": 0,
+        "resident": 12
+      },
+      "pending": 0,
+      "uploaded": 26,
+      "uploadedBytes": 274464,
+      "mirror": {
+        "terrain": {
+          "root": 191,
+          "fine": 6
+        },
+        "building": {
+          "root": 15,
+          "fine": 3
+        },
+        "road": {
+          "root": 103,
+          "fine": 1
+        },
+        "river": {
+          "root": 0,
+          "fine": 0
+        }
+      },
+      "main": {
+        "terrain": {
+          "root": 190,
+          "fine": 6
+        },
+        "building": {
+          "root": 15,
+          "fine": 3
+        },
+        "road": {
+          "root": 103,
+          "fine": 11
+        },
+        "river": {
+          "root": 94,
+          "fine": 7
+        }
+      }
+    },
+    "points": 603,
+    "clusters": 356,
+    "plan": {
+      "radius": 2,
+      "slots": 25,
+      "load": 3,
+      "pageBytes": 28512,
+      "bytes": 973296,
+      "settle": 9,
+      "rootBytes": 260496,
+      "budget": 2097152,
+      "perFrame": 166000,
+      "frames": 9
+    },
+    "bytes": 973296,
+    "loads": 61,
+    "evictions": 42,
+    "cell": [
+      9,
+      10
+    ],
+    "uploaded": 3,
+    "resident": 19,
+    "pending": 0,
+    "mirror": {
+      "fine": 7,
+      "coarse": 195,
+      "waiting": 1,
+      "triangles": 1185,
+      "ranges": 18
+    },
+    "main": {
+      "fine": 2,
+      "coarse": 198,
+      "waiting": 0,
+      "triangles": 1089,
+      "ranges": 15
+    }
+  }
+]

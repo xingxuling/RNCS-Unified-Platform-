@@ -24,7 +24,7 @@ function settings(spec) {
   check(typeof name==='string'&&name.trim().length>0&&name.length<=72,'世界名长度须为 1–72');
   check(Number.isSafeInteger(seed)&&seed>=0&&seed<=0xffffffff,'种子超出 32 位无符号范围');
   check(palette==='cultivation'||palette==='orbital','没有此美术供体');
-  keys(goals,['transport','cooperation','landscape','production','dynamics','order','routing'],'目标');
+  keys(goals,['transport','cooperation','landscape','production','dynamics','order','routing','bank','settlement'],'目标');
   const {cooperation:c,transport:t,landscape:s}=goals;
   keys(c,['participants','synchrony','propagation','persistence'],'协作');
   keys(s,['relief','vegetation','settlement'],'景观');
@@ -88,6 +88,24 @@ function compile(spec) {
     if(solved.source.observations)manifest.habitat=require('../web/habitat.js').plan(solved.compiled.program,v.seed);
   }
   if(order){manifest.order=order.planned;manifest.source.goals.order=structuredClone(spec.goals.order);}
+  if(spec.goals.bank!==undefined){
+    const bank=spec.goals.bank;
+    keys(bank,['closed'],'河岸');
+    check(manifest.habitat && !order && !routing && v.theme==='cultivation','河岸需四站库存系统');
+    manifest.source.goals.bank={closed:bank.closed??-1};
+    manifest.habitat=require('./watershed.cjs').plan(manifest.habitat,root.createWorld(out.engine),manifest.source.goals.bank.closed);
+    manifest.dynamics.id='DY-'+hash([manifest.dynamics.id,manifest.habitat]).slice(0,24);
+  }
+  if(spec.goals.settlement!==undefined){
+    const input=spec.goals.settlement;
+    keys(input,['resources'],'聚落');
+    check(!manifest.dynamics && v.theme==='cultivation','自主聚落需地表世界，自动生成库存和居民');
+    const {habitat,program}=require('./settlement.cjs').solve(root.createWorld(out.engine),input.resources);
+    manifest.source.goals.settlement={resources:input.resources};
+    manifest.habitat=habitat;
+    manifest.dynamics={schema:'rncs.stock-flow/1',id:'DY-'+hash([program,habitat]).slice(0,24),program,
+      evidence:{sites:habitat.places.length,roads:habitat.roads.length,residents:program.agents.length}};
+  }
   manifest.id='MW-'+hash(manifest).slice(0,24);
   return manifest;
 }
