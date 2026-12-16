@@ -26,14 +26,24 @@ jobs:
           npm run build:world
       - name: Check legacy Studio and World Body
         run: node apps/rncs-studio/tests/bridge.mjs
-      - name: Install browser test harness
-        run: python -m pip install playwright -q
-      - name: Edit, save, play and build
+      - name: Build and check portable Windows launcher
         env:
           PYTHONUTF8: '1'
-        run: python apps/rncs-studio/tests/screen.py
+        run: python apps/rncs-studio/pack.py "${{ runner.temp }}/packages"
+      - name: Install browser test harness
+        run: python -m pip install playwright -q
+      - name: Edit, save, play and build in extracted release
+        env:
+          PYTHONUTF8: '1'
+        run: python apps/rncs-studio/tests/screen.py "${{ runner.temp }}/packages/verify/RNCS-Studio-0.1.0-alpha.1-Windows-x64"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: RNCS-Screenshots
           path: captures/*.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RNCS-Studio-Windows-x64
+          path: |
+            ${{ runner.temp }}/packages/*.zip
+            ${{ runner.temp }}/packages/SHA256SUMS.txt

@@ -22,17 +22,14 @@ with tempfile.TemporaryDirectory() as temp:
       errors=[]
       p.on('pageerror',lambda e:errors.append(str(e)))
       p.on('console',lambda m: print('Browser:',m.text[:350],flush=True) if m.type=='error' else None)
-      p.set_default_timeout(20000)
+      p.set_default_timeout(30000)
       click=lambda k:p.locator('[data-act="'+k+'"]:visible').first.click()
       def shot(id):
         p.mouse.move(1,1)
         p.screenshot(path=shots/(id+'.png'))
-        if id=='RNCS-Studio':
-          p.set_viewport_size({'width':1280,'height':800})
-          p.wait_for_timeout(900)
-          data=base64.b64encode(p.screenshot(type='jpeg',quality=58)).decode()
-          for i in range(0,len(data),5000):print('SHOT'+data[i:i+5000],flush=True)
-          p.set_viewport_size({'width':1600,'height':960})
+        if id in ('RNCS-Studio','RNCS-Cast','RNCS-Classic','RNCS-Logic'):
+          data=base64.b64encode(p.screenshot(type='jpeg',quality=75)).decode()
+          for i in range(0,len(data),4800):print('PREVIEW'+id+' '+data[i:i+4800],flush=True)
       try:
         p.goto(url)
         p.wait_for_function('!!window.RNCSLandscape && document.querySelector("#stat").innerText.length>0 && !document.querySelector("dialog").open')
@@ -44,6 +41,7 @@ with tempfile.TemporaryDirectory() as temp:
         assert p.locator('[data-node]').count()==8
         shot('RNCS-Logic')
         click('world')
+        p.locator('[data-item="item0"]').click()
         click('clone')
         assert p.locator('[data-item]').count()==11
         click('undo')

@@ -27,7 +27,7 @@ const kinds={hall:'楼阁',gate:'坊门',tower:'宝塔',bridge:'拱桥',pine:'�
 const type=k=>['pine','sakura'].includes(k)?'tree':k==='lamp'?'sun':k==='station'?'box':'house'
 const L=RNCSLandscape,canvas=$('#world'),hud=$('#hud'),frame=$('iframe')
 let spec,demo,tools,desktop,renderer,land,world,cam,roster,baseLen,mode='move',selected='',view='world',tab=0,pick='hall',points=[],lastSaved,drag,timer,activePane,dirty=false,busy=false,changed=false
-let fly={x:26,z:47,y:3,d:22,yaw:-.39,tilt:.31}
+let fly={x:25,z:46,y:3.6,d:23,yaw:.46,tilt:.285}
 const stack=[],future=[],collapsed=new Set(['灯具']),layers={场景物件:true,聚落路网:false,编辑辅助:true}
 const list=()=>spec.studio.objects, current=()=>list().find(x=>x.id===selected)
 const log=t=>$('#log').textContent=new Date().toLocaleTimeString()+'   '+t+'\n'+$('#log').textContent
@@ -245,7 +245,7 @@ function graph(){
 function setView(next){
  view=next;$('#diagram').hidden=view!=='graph'
  for(const v of ['world','graph'])$('[data-act="'+v+'"]').classList.toggle('on',v===view)
- if(view==='graph'){choose('');graph()}else draw()
+ if(view==='graph'){graph()}else draw()
 }
 
 const menu=$('#popup')
@@ -303,7 +303,7 @@ async function action(act,el){
   case 'world':setView('world');break
   case 'focus':if(o)jump(o.x,o.z,Math.min(50,15*o.scale),o.y+2.6*o.scale);break
   case 'camera':return popup(el,[['reset','默认透视','camera'],['above','聚落俯视','land'],['focus','聚焦选中物件','focus']])
-  case 'reset':fly={x:26,z:47,y:3,d:22,yaw:-.39,tilt:.31};$('#view').textContent='透视';setView('world');break
+  case 'reset':fly={x:25,z:46,y:3.6,d:23,yaw:.46,tilt:.285};$('#view').textContent='透视';setView('world');break
   case 'above':fly={x:38,z:42,y:0,d:62,yaw:0,tilt:1.43};$('#view').textContent='俯视';setView('world');break
   case 'light':canvas.style.filter=canvas.style.filter?'':'none';$('#lighting').textContent=canvas.style.filter?'原色':'日照';break
   case 'add':place(pick);break
