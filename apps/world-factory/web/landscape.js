@@ -1145,5 +1145,56 @@ void main(){
         else
             m.cone(x, y + 1.56 * s, z, .20 * s, .15 * s, .22 * s, 7, rgb('#72bfc0'), 0, 2);
     }
-    globalThis.RNCSLandscape = { build, createRenderer, Mesh, entity, ring, rgb, clamp, HALF };
+    // The editor, thumbnail renderer and playable client share the same vertex generator.
+    function authored(mesh,p,ground=0) {
+        if (!p.visible) return;
+        const i0=mesh.data.length, rng=random(1741);
+        if(p.kind==='hall'||p.kind==='tower') pagoda(mesh,0,0,0,1,p.levels,rng);
+        if(p.kind==='pine'||p.kind==='sakura') tree(mesh,0,0,0,1,rng,p.kind==='sakura');
+        if(p.kind==='station')station(mesh,0,0,0,1,rng);
+        if(p.kind==='gate'){
+            for(const side of [-1,1]){
+                mesh.cone(side*2,-.35,0,.34,.34,.85,8,stone);
+                mesh.cone(side*2,.46,0,.22,.18,4.25,10,wood);
+                mesh.box(side*2,4.4,0,.86,.24,.78,gold);
+                mesh.cone(side*3,4.84,0,.2,.05,.36,6,gold);
+            }
+            mesh.box(0,3.45,0,5.6,.28,.35,wood);
+            mesh.box(0,4.4,0,6,.32,.42,wood);
+            mesh.box(0,3.68,0,1,.82,.38,tile);
+            mesh.box(0,3.8,.21,.65,.56,.04,gold);
+            for(let i=-8;i<8;i++){
+                const pt=j=>[j*.44,4.72+.48*(j/8)**4,0];
+                mesh.rod(pt(i),pt(i+1),.24,tile,8);
+            }
+        }
+        if(p.kind==='bridge'){
+            for(let j=-10;j<=10;j++){
+                const y=1.25-.011*j*j;
+                mesh.box(0,y-.3,j*.55,3,.33,.58,wood,6);
+                for(const s of [-1,1]){
+                    if(j%2===0)mesh.box(s*1.4,-1,j*.55,.14,1.98+y,.14,wood);
+                    if(j<10)for(const h of [.44,.91])mesh.rod([s*1.4,y+h,j*.55],[s*1.4,1.25-.011*(j+1)**2+h,(j+1)*.55],.065,wood,5);
+                }
+            }
+        }
+        if(p.kind==='lamp'){
+            mesh.cone(0,-.12,0,.55,.44,.43,6,stone);
+            mesh.cone(0,.31,0,.24,.17,1.2,6,stone);
+            mesh.box(0,1.5,0,1,.14,1,tile);
+            mesh.box(0,1.64,0,.69,.69,.69,rgb('#ffbf61'),2);
+            for(const x of [-.38,.38])for(const z of [-.38,.38])mesh.box(x,1.62,z,.09,.75,.09,wood);
+            mesh.cone(0,2.34,0,1,.14,.56,4,tile,Math.PI/4);
+            mesh.cone(0,2.9,0,.18,.02,.39,6,gold);
+        }
+        const a=p.yaw*Math.PI/180,c=Math.cos(a),s=Math.sin(a),b=mesh.data,k=p.scale;
+        const tint=[[1,1,1],[.72,1.06,1.24],[1.26,.83,.59]][p.style];
+        for(let i=i0;i<b.length;i+=12){
+            const x=b[i],z=b[i+2],nx=b[i+3],nz=b[i+5];
+            b[i]=p.x+k*(c*x+s*z);b[i+1]=ground+p.y+k*b[i+1];b[i+2]=p.z+k*(c*z-s*x);
+            b[i+3]=c*nx+s*nz;b[i+5]=c*nz-s*nx;
+            for(let j=0;j<3;j++)b[i+6+j]*=tint[j];
+        }
+    }
+    globalThis.RNCSLandscape = { authored, build, createRenderer, Mesh, entity, ring, rgb, clamp, HALF };
 })();

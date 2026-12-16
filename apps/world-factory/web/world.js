@@ -100,6 +100,8 @@
         land = RNCSLandscape.build(world,seed,theme,args.region,args.manifest?.scene,args.manifest?.appearance);
         land.habitat=args.manifest?.habitat||null;
         if(land.habitat)RNCSHabitat.build(land.habitat,land);
+        if(!args.region||args.region.key==='0,0')for(const item of args.manifest?.studio?.objects||[])
+            RNCSLandscape.authored(land.mesh,item,land.floor(item.x,item.z));
         mapBase = null;
         meshTriangles = renderer.upload(land.mesh);
         land.mesh = null;
