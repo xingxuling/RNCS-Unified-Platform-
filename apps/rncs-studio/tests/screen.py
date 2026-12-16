@@ -23,7 +23,10 @@ with tempfile.TemporaryDirectory() as temp:
       p.on('pageerror',lambda e:errors.append(str(e)))
       p.on('console',lambda m: print('Browser:',m.text[:350],flush=True) if m.type=='error' else None)
       p.set_default_timeout(50000)
-      click=lambda k:p.locator('[data-act="'+k+'"]:visible').first.click()
+      def click(k):
+        p.wait_for_function('!busy')
+        p.locator('[data-act="'+k+'"]:visible').first.click()
+        p.wait_for_function('!busy')
       def shot(id):
         p.mouse.move(1,1)
         p.screenshot(path=shots/(id+'.png'))
@@ -92,7 +95,7 @@ with tempfile.TemporaryDirectory() as temp:
         assert json.loads(built.read_bytes())['studio']['cast'][0]['name']=='晚风'
         assert not errors,errors
       except:
-        print('Errors:',errors,'body:',p.locator('body').inner_text()[-450:],flush=True)
+        print('Errors:',errors,'busy:',p.evaluate('typeof busy!=="undefined"&&busy'),'body:',p.locator('body').inner_text()[-450:],flush=True)
         p.screenshot(path=shots/'failure.png')
         raise
       finally:b.close()

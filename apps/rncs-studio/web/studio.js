@@ -297,9 +297,13 @@ async function back(){
    next.studio.cast=cast;await recompile(next);toast('居民造型已应用到当前工程')
   }
  }
- activePane=null;frame.removeAttribute('srcdoc');frame.src='about:blank';$('#pane').hidden=true
- if(id==='play')await api('stop',{})
- draw()
+ frame.removeAttribute('srcdoc');frame.src='about:blank'
+ try{
+  if(id==='play'){
+   $('#paneTitle').textContent='正在保存并关闭本机房间…'
+   await api('stop',{})
+  }
+ }finally{activePane=null;$('#pane').hidden=true;draw()}
 }
 const jump=(x,z,d=19,y=2)=>{Object.assign(fly,{x,z,d,y,tilt:.31});setView('world')}
 async function action(act,el){
@@ -372,8 +376,9 @@ async function action(act,el){
 async function run(f){
  if(busy)return
  busy=true
+ for(const el of all('header,nav,main,#pane'))el.inert=true
  const pause=setTimeout(()=>{$('#wait').hidden=false},260)
- try{await guard(f)}finally{busy=false;clearTimeout(pause);$('#wait').hidden=true}
+ try{await guard(f)}finally{busy=false;for(const el of all('header,nav,main,#pane'))el.inert=false;clearTimeout(pause);$('#wait').hidden=true}
 }
 document.addEventListener('click',e=>{
  const b=e.target.closest('button,[data-node]')
